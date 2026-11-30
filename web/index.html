@@ -728,7 +728,6 @@
   .reader-ai-dock[hidden]{display:none}
   .reader-ai-head{display:flex;align-items:center;gap:8px;flex:none;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel-2)}
   .reader-ai-head strong{font-size:12px;font-weight:650}
-  .reader-ai-head span{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .reader-ai-head .btn{margin-left:auto;flex:none}
   .reader-ai-dock .dbody.chat{flex:1;min-height:0}
   .reader-ai-dock .chat-top{padding:8px 14px 0}
@@ -739,29 +738,21 @@
   .reader-ai-dock .scope-txt{font-size:10.5px}
   .reader-ai-dock .scope-txt span{font-size:9px}
   .reader-ai-dock .footnote{display:none}
-  .rside .rs-kicker{font-size:9.5px;letter-spacing:.12em;color:var(--muted-2);text-transform:uppercase}
-  .rside .rs-title{font-family:var(--serif);font-size:13px;font-weight:600;line-height:1.42;margin-top:3px;max-height:3.9em;overflow:hidden}
   .rside .rs-now{font-size:10.5px;color:var(--muted-2);font-variant-numeric:tabular-nums}
   .rs-lab{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:600;display:flex;align-items:center;gap:6px}
   .rs-lab .hint{letter-spacing:0;text-transform:none;font-weight:400;color:var(--muted-2);font-size:9.5px}
   .rs-lab .sp{margin-left:auto}
   .rs-tags{display:flex;flex-wrap:wrap;gap:4px}
-  .rs-add{display:flex;gap:5px}
+  .rs-add{display:flex;gap:5px;margin-top:5px}
   .rs-add select{
-    height:30px;max-width:132px;border:1px solid var(--line);border-radius:7px;
-    background:var(--panel-2);font-size:11px;padding:0 4px;outline:none;color:var(--ink);
-  }
-  .rs-add input{flex:1;min-width:0;height:30px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);padding:0 9px;font-size:11.5px;outline:none}
-  .rs-add input:focus{border-color:var(--accent);background:var(--panel);box-shadow:0 0 0 3px var(--accent-soft)}
-  .rs-add .btn{height:30px;padding:0 9px}
-  .rs-group select{
-    width:100%;height:30px;border:1px solid var(--line);border-radius:7px;
+    flex:0 1 38%;min-width:0;height:30px;border:1px solid var(--line);border-radius:7px;
     background:var(--panel-2);font-size:11.5px;padding:0 6px;outline:none;color:var(--ink);
   }
-  .rs-group select:focus{border-color:var(--accent);background:var(--panel);box-shadow:0 0 0 3px var(--accent-soft)}
-  .rs-group .groupbar{padding:0;margin:0;gap:5px}
-  .rs-group .groupbar input{flex:1;min-width:0;height:30px}
-  .rs-group .groupbar .btn{height:30px}
+  .rs-add input{flex:1;min-width:0;height:30px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);padding:0 9px;font-size:11.5px;outline:none}
+  .rs-add :is(input,select):focus{border-color:var(--accent);background:var(--panel);box-shadow:0 0 0 3px var(--accent-soft)}
+  .rs-add .btn{flex:none;height:30px;padding:0 9px;white-space:nowrap}
+  .rs-groupbar{margin:5px 0 0}
+  .rs-groupbar input{flex:1;min-width:0;height:30px}
   .rs-quick{display:flex;flex-wrap:wrap;gap:5px}
   .rs-empty{font-size:10.5px;color:var(--muted-2);line-height:1.6;margin:6px 0 0}
   .qtag.sm{height:22px;font-size:10.5px;padding:0 7px}
@@ -1909,27 +1900,16 @@ function renderReaderSide(){
 
   const p = readerPaper();
   const existing = p ? p.tags.topic : [];
-  const total = pdfView.doc ? pdfView.doc.numPages : 0;
-  const page = pdfView.current || 1;
-  const kicker = p && p.hasFile
-    ? '正在读 · 第 ' + page + (total ? ' / ' + total : '') + ' 页'
-    : '没有托管 PDF · 只能凭标题和摘要打标';
+  const newGroupMode = isNewGroupMode();
+  const groupPicker = p ? groupPickerHTML() : '';
   const tagsHTML = !p
     ? '<p class="rs-now">这一篇不在书库里，无法打标。</p>'
     :
     '<div>' +
-      '<div class="rs-kicker">' + kicker + '</div>' +
-      '<div class="rs-title">' + esc(p.title) + '</div>' +
-    '</div>' +
-      '<div>' +
-        '<div class="rs-lab">整理状态 <span class="hint">' + LABEL_STATE_LABELS[labelState(p)] + '</span>' +
-          '<button class="rs-st' + (p.starred ? ' on' : '') + ' sp" data-act="rt-star">' +
-            (p.starred ? '★ 已标' : '☆ 标星') + '</button>' +
-        '</div>' +
-    '</div>' +
-    '<div>' +
       '<div class="rs-lab">标签 <span class="hint">' + (existing.length ? existing.length + ' 个' : '还没打') + '</span>' +
-        '<span class="sp"><button class="linkbtn" data-act="rt-open-lib">标签库</button></span>' +
+        '<button class="linkbtn sp" data-act="rt-open-lib">标签库</button>' +
+        '<button class="rs-st' + (p.starred ? ' on' : '') + '" data-act="rt-star">' +
+          (p.starred ? '★ 已标' : '☆ 标星') + '</button>' +
       '</div>' +
       '<div class="rs-tags">' +
         (existing.length
@@ -1947,8 +1927,9 @@ function renderReaderSide(){
     '</div>' +
     '<div>' +
       '<div class="rs-lab">新标签</div>' +
-      '<div class="rs-group">' + groupPickerHTML() + '</div>' +
-      '<div class="rs-add" style="margin-top:5px">' +
+      (newGroupMode ? groupPicker : '') +
+      '<div class="rs-add">' +
+        (newGroupMode ? '' : groupPicker) +
         '<input id="rtValue" list="rtList" placeholder="输入标签" aria-label="新标签" autocomplete="off">' +
         '<datalist id="rtList"></datalist>' +
         '<button class="btn primary" data-act="rt-add">加上</button>' +
@@ -1969,7 +1950,7 @@ function renderReaderSide(){
   el.innerHTML =
     '<div class="reader-tags-pane"' + (tagsOn ? '' : ' hidden') + '>' + tagsHTML + '</div>' +
     '<section class="reader-ai-dock" aria-label="单篇 AI 问答"' + (aiOn ? '' : ' hidden') + '>' +
-      '<div class="reader-ai-head"><strong>单篇问答</strong><span>' + esc(p ? p.title : '当前文献') + '</span></div>' +
+      '<div class="reader-ai-head"><strong>单篇问答</strong></div>' +
       renderAI({mode:'reader'}) +
     '</section>';
 
@@ -4947,7 +4928,6 @@ function goToPage(n, smooth){
   body.scrollTo({ top: Math.max(0, ps.wrap.offsetTop - 8), behavior: smooth ? 'smooth' : 'auto' });
   updateReaderChrome();
   rememberPosition();
-  syncReaderSidePage();
 }
 
 function syncCurrentPage(){
@@ -4962,18 +4942,7 @@ function syncCurrentPage(){
     pdfView.current = cur;
     updateReaderChrome();
     rememberPosition();
-    syncReaderSidePage();
   }
-}
-
-/* 换页只更新侧栏顶部的页码，不重绘整块面板——否则输入框会被打断 */
-function syncReaderSidePage(){
-  const el = $('#readerSide .rs-kicker');
-  if(!el) return;
-  const total = pdfView.doc ? pdfView.doc.numPages : 0;
-  el.textContent = pdfView.doc
-    ? '正在读 · 第 ' + (pdfView.current || 1) + (total ? ' / ' + total : '') + ' 页'
-    : '没有托管 PDF · 只能凭标题和摘要打标';
 }
 
 function readerFitScale(rotation = pdfView.rotation){

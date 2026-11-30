@@ -414,7 +414,6 @@
 .rbtn { height:31px; }
 .rside { padding:0; gap:0; }
 .reader-tags-pane { padding:17px 18px 22px; gap:13px; }
-.rside .rs-title { font-size:16px; }
 .rs-lab { font-size:12px; letter-spacing:0; }
 .modal.open { z-index:80; }
 .modal-card { padding:20px 22px 18px; }
