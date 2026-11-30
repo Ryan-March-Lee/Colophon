@@ -129,8 +129,7 @@
   .tag-exclude-toggle{width:22px;height:22px;flex:none;border-radius:4px;color:var(--muted-2);font-size:11px}
   .tag-exclude-toggle:hover{background:var(--hover);color:var(--ink)}
   .tag-exclude-toggle[aria-pressed="true"]{background:color-mix(in srgb,var(--warn) 12%,var(--panel));color:var(--warn)}
-  .year-controls,.star-controls{display:flex;align-items:center;gap:7px;min-width:0}
-  .year-controls{flex-wrap:wrap}
+  .year-controls{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0}
   .attr-label{font-size:10.5px;color:var(--muted);flex:none}
   .metadata-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:4px 8px;margin:0 0 5px}
   .metadata-filter{display:grid;gap:4px;min-width:0}
@@ -1235,7 +1234,7 @@ function renderMetadataFilters(){
   }).join('') + '</div>';
 }
 
-function renderAttrOptions(){
+function renderStarFilter(){
   const starId = Retrieval.STAR_GROUP;
   const star = optionEval(starId,Retrieval.termKey(Retrieval.ATTR,{star:true}));
   return '<label class="filter-check" data-group="' + starId + '"><input id="starFilter" type="checkbox"' + (star?.selected ? ' checked' : '') +
@@ -1295,9 +1294,10 @@ function renderSearchGroups(metadata){
   const hasUnfiled = (state.unfiled || []).length > 0;
   const tagGroups = visibleRegular.map(g => renderTagGroup(g.id,false)).join('') + (hasUnfiled ? renderTagGroup(Retrieval.UNFILED,true) : '');
   const noGroups = !regular.length && !hasUnfiled;
-  return '<div class="star-controls">' + renderAttrOptions() + '</div>' + metadata +
-    '<div class="tag-search-bar"><h3>标签筛选</h3><div class="tag-join" role="group" aria-label="标签组合逻辑">' +
+  return metadata + '<div class="tag-search-bar"><h3>标签筛选</h3>' +
+    '<div class="tag-join" role="group" aria-label="标签组合逻辑">' +
       '<button id="tagJoinAnd" data-act="tag-join" data-op="and" aria-pressed="' + (state.tagQuery.op === 'and') + '">AND</button><button id="tagJoinOr" data-act="tag-join" data-op="or" aria-pressed="' + (state.tagQuery.op === 'or') + '">OR</button></div>' +
+      renderStarFilter() +
       (state.tagQuery.exclude.length ? '<span class="tag-excluded">排除 ' + state.tagQuery.exclude.length + '</span>' : '') + '</div>' +
     (noGroups ? '<div class="group-empty"><span>暂无标签分组</span><button class="btn tiny" data-act="new-group">＋ 新建分组</button></div>' : '<div class="group-grid">' + tagGroups + '</div>') +
     (regular.length > limit ? '<div class="group-overflow"><button id="groupsExpand" data-act="groups-expand" aria-expanded="' + state.groupsExpanded + '">' + (hiddenN ? '更多组 ' + hiddenN : '收起分组') + '</button></div>' : '');

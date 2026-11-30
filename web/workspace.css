@@ -90,15 +90,17 @@
 .rail-close, .filter-toggle, .filter-backdrop { display:none; }
 .filterzone { background:none; border:0; padding:0; overflow:visible; }
 .tag-search-bar {
+  flex-wrap:wrap;
   min-height:0;
   margin:12px 0 0;
-  padding:13px 2px 7px 8px;
-  gap:6px;
+  padding:13px 0 7px 2px;
+  gap:6px 4px;
   border-top:1px solid var(--line-2);
 }
-.tag-search-bar h3 { margin:0 auto 0 0; font-size:13px; }
+.tag-search-bar h3 { margin:0; font-size:13px; }
+.tag-search-bar .filter-check { gap:3px; margin-inline-start:auto; white-space:nowrap; }
 .tag-join { background:color-mix(in srgb, var(--ink) 5%, var(--rail)); }
-.tag-join button { height:25px; padding-inline:6px; font-size:10.5px; }
+.tag-join button { height:25px; padding-inline:3px; font-size:10.5px; }
 .tag-excluded { margin-left:0; font-size:10px; }
 .group-grid { display:grid; grid-template-columns:minmax(0, 1fr); gap:12px; }
 .query-group, .query-group.unfiled {
@@ -147,13 +149,12 @@
 .group-overflow button { min-height:30px; padding-inline:8px; color:var(--accent-2); font-size:12px; }
 .group-empty { flex-wrap:wrap; margin:6px 2px; padding:10px; font-size:12px; }
 
-.star-controls, .advanced-filters {
+.advanced-filters {
+  margin-top:8px;
   padding:10px 6px 0;
   border-top:1px solid var(--line-2);
 }
-.advanced-filters { margin-top:8px; }
 .organizing .advanced-filters { margin-top:0; }
-.star-controls { flex-wrap:wrap; gap:6px; }
 .attr-label, .advanced-filters summary { font-size:12px; color:var(--ink); font-weight:650; }
 .filter-check, .filter-option:not(.tag-option) { min-height:27px; font-size:11.5px; }
 .advanced-filters summary { cursor:pointer; padding-block:3px; }
