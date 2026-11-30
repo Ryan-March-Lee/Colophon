@@ -48,7 +48,6 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
-        "tkinter",
         "matplotlib",
         "numpy",
         "pandas",

@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -78,15 +79,7 @@ def _health(port: int, timeout: float = 0.5) -> bool:
         return False
 
 
-def _find_running(preferred: int, limit: int = 10) -> int | None:
-    """已经开着一个 Colophon 就复用它，避免起第二份服务器。"""
-    for port in range(preferred, preferred + limit):
-        if _health(port):
-            return port
-    return None
-
-
-def _configure_logging() -> None:
+def _configure_logging():
     """窗口版没有控制台，uvicorn 的日志落到 library/colophon.log。"""
     import logging
 
@@ -97,6 +90,7 @@ def _configure_logging() -> None:
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)
+    return handler
 
 
 def _start_server(port: int):
@@ -121,7 +115,7 @@ def _start_server(port: int):
     while time.time() < deadline:
         if _health(port):
             logging.getLogger("colophon").info("server ready on %s", f"http://{HOST}:{port}/")
-            return server
+            return server, thread
         if not thread.is_alive():
             raise RuntimeError("服务线程提前退出，详见 library/colophon-error.log")
         time.sleep(0.15)
@@ -199,13 +193,16 @@ def _resource_icon() -> Path | None:
 
 # ---------------------------------------------------------------- 两种启动方式
 
-def run_window(preferred_port: int) -> None:
+def run_window(preferred_port: int, store=None, disabled="") -> bool:
     import webview
 
     from app.paths import LIBRARY
+    from app.workspace_ui import WorkspaceBridge
 
+    LIBRARY.mkdir(parents=True, exist_ok=True)
+    handler = None
     try:
-        _configure_logging()
+        handler = _configure_logging()
     except OSError:
         pass
 
@@ -214,37 +211,40 @@ def run_window(preferred_port: int) -> None:
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     webview.settings["SHOW_DEFAULT_MENUS"] = False
 
-    running = _find_running(preferred_port)
-    if running is not None and _focus_existing():
-        # 另一个 Colophon 窗口已经开着：把它带上来，本进程直接退出
-        return
-
-    if running is not None:
-        port, server = running, None
-    else:
-        port = _free_port(preferred_port)
-        server = _start_server(port)
-
-    webview.create_window(
-        TITLE,
-        f"http://{HOST}:{port}/",
-        width=1480,
-        height=940,
-        min_size=(1040, 700),
-        text_select=True,
-        background_color="#f5f4ef",
-    )
-    icon = _resource_icon()
-    webview.start(
-        debug=bool(os.environ.get("COLOPHON_DEBUG")),
-        private_mode=False,
-        storage_path=str(LIBRARY / ".colophon" / "webview"),
-        **({"icon": str(icon)} if icon else {}),
-    )
-
-    if server is not None:
+    port = _free_port(preferred_port)
+    server, thread = _start_server(port)
+    stop = threading.Event()
+    bridge = WorkspaceBridge(store, LIBRARY, f"http://{HOST}:{port}/", disabled, stop)
+    try:
+        bridge._window = webview.create_window(
+            TITLE,
+            bridge._url,
+            js_api=bridge,
+            width=1480,
+            height=940,
+            min_size=(1040, 700),
+            text_select=True,
+            background_color="#f5f4ef",
+        )
+        icon = _resource_icon()
+        webview.start(
+            debug=bool(os.environ.get("COLOPHON_DEBUG")),
+            private_mode=False,
+            storage_path=str(LIBRARY / ".colophon" / "webview"),
+            **({"icon": str(icon)} if icon else {}),
+        )
+    finally:
+        stop.set()
         server.should_exit = True
-        time.sleep(0.2)
+        thread.join()  # Drain in-flight writes before releasing the workspace lock.
+        if bridge._cleanup_thread is not None:
+            bridge._cleanup_thread.join()
+        if handler is not None:
+            import logging
+
+            logging.getLogger().removeHandler(handler)
+            handler.close()
+    return bridge._requested
 
 
 def run_browser(preferred_port: int, open_browser: bool, reload: bool) -> None:
@@ -292,15 +292,93 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=None, help=f"首选端口，默认 {DEFAULT_PORT}")
     parser.add_argument("--no-browser", action="store_true", help="配合 --browser：不自动打开浏览器")
     parser.add_argument("--reload", action="store_true", help="配合 --browser：开发热重载")
+    parser.add_argument("--continue-migration", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
     _prepare_streams()
     port = _preferred_port(args.port)
 
-    if args.browser:
-        run_browser(port, open_browser=not args.no_browser, reload=args.reload)
-    else:
-        run_window(port)
+    from app import paths
+    from app.workspace import (
+        WorkspaceBusy, WorkspaceError, WorkspaceStore, config_directory,
+        exclusive_lock, validate_target, workspace_lock,
+    )
+
+    store = WorkspaceStore(config_directory(paths.FROZEN, paths.resource_root()))
+    override = bool(os.environ.get("COLOPHON_LIBRARY"))
+    desktop = not args.browser and sys.platform == "win32"
+    if not desktop:
+        state = {} if override else store.load()
+        if state.get("job"):
+            raise WorkspaceError("存在未完成的工作区任务，请通过桌面版继续。")
+        if state.get("path"):
+            paths.LIBRARY = store.active_path(state)
+        with workspace_lock(store.directory, paths.LIBRARY):
+            if args.browser:
+                if args.reload and state.get("path"):
+                    os.environ["COLOPHON_LIBRARY"] = str(paths.LIBRARY)
+                run_browser(port, open_browser=not args.no_browser, reload=args.reload)
+            else:
+                run_window(port, store, "工作区迁移目前仅在 Windows 桌面版提供。")
+        return
+
+    from app.workspace_ui import ERRORS, migration_window, readable_error, select_workspace, show_error
+
+    def open_window(disabled=""):
+        with workspace_lock(store.directory, paths.LIBRARY):
+            return run_window(port, store, disabled)
+
+    def launch():
+        if override:
+            return open_window("当前路径由 COLOPHON_LIBRARY 指定，不能在这里迁移。")
+        state = store.load()
+        if state.get("job", {}).get("phase") in {"copying", "ready", "starting"}:
+            if not migration_window(store, state, autostart=args.continue_migration and state["job"]["phase"] != "starting"):
+                return False
+            state = store.load()
+        job = state.get("job")
+        if job:
+            validate_target(job)
+        if state.get("path"):
+            try:
+                paths.LIBRARY = store.active_path(state)
+            except ERRORS as exc:
+                if job:
+                    raise
+                selected = select_workspace(store, Path(state["path"]), paths.schema_path(), recovery=readable_error(exc))
+                if selected is None:
+                    return False
+                paths.LIBRARY = selected
+        elif paths.FROZEN:
+            selected = select_workspace(store, paths.LIBRARY, paths.schema_path())
+            if selected is None:
+                return False
+            paths.LIBRARY = selected
+        return open_window()
+
+    try:
+        with exclusive_lock(store.directory / "desktop.lock"):
+            # Existing releases predate workspace locks, so reuse their visible window.
+            if _focus_existing():
+                return
+
+            restart = launch()
+    except WorkspaceBusy as exc:
+        if not _focus_existing():
+            show_error(TITLE, readable_error(exc))
+        return
+    except ERRORS as exc:
+        show_error(TITLE, readable_error(exc))
+        return
+    if restart:
+        command = [sys.executable]
+        if not paths.FROZEN:
+            command.append(str(Path(__file__).resolve()))
+        command.extend(["--port", str(port), "--continue-migration"])
+        env = os.environ.copy()
+        if paths.FROZEN:
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        subprocess.Popen(command, env=env)
 
 
 if __name__ == "__main__":

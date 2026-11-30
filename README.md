@@ -45,7 +45,7 @@ D:\Anaconda\envs\colophon\python.exe run.py
 
 产物是 `dist\Colophon-windows-x64.zip`（约 40MB）。解压后双击 `Colophon.exe` 直接开窗口，不经过浏览器；关窗即退出。exe 的入口就是 `run.py`，和 `python run.py` 是同一条代码路径。
 
-- 数据落在 exe 同级的 `library/`，整个解压目录可以搬走；`COLOPHON_LIBRARY` 仍然优先级最高。
+- 首次启动选择工作区，可使用 exe 同级的 `library/`、自选位置或打开已有书库。通过「通用设置 → 工作区」查看或迁移。
 - 再次双击不会开第二个副本，会把已开着的窗口提到前台。
 - 8765 端口被占用时自动顺延到 8766、8767……普通用户只会看到窗口，端口只是内部细节。
 - 首次运行 Windows 会提示「已保护你的电脑」，点「更多信息 → 仍要运行」；未签名程序的常规提示，要消掉得买代码签名证书。
@@ -137,7 +137,9 @@ packaging/  随包说明 + 图标生成脚本
 
 ## 数据目录
 
-默认根目录是 `library/`，可以用环境变量 `COLOPHON_LIBRARY` 指向别处：
+工作区包含数据库、导入的 PDF、备份和日志。迁移前会检查目标空间，复制期间保留原书库；中断后重新启动桌面版可以继续。新书库启动成功后自动清理已验证的旧副本。Windows 将位置和迁移记录保存在 `%LOCALAPPDATA%\ColophonSettings`。
+
+开发时默认根目录是 `library/`。环境变量 `COLOPHON_LIBRARY` 可覆盖当前路径，覆盖期间桌面版不提供迁移：
 
 ```powershell
 $env:COLOPHON_LIBRARY = "D:\Papers"

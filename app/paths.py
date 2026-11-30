@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -27,10 +28,8 @@ def schema_path() -> Path:
 
 def _writable(path: Path) -> bool:
     try:
-        path.mkdir(parents=True, exist_ok=True)
-        probe = path / ".write-test"
-        probe.write_bytes(b"")
-        probe.unlink()
+        with tempfile.NamedTemporaryFile(prefix=".colophon-write-", dir=path):
+            pass
         return True
     except OSError:
         return False
@@ -40,11 +39,15 @@ def default_library() -> Path:
     if not FROZEN:
         return resource_root() / "library"
     beside_exe = Path(sys.executable).resolve().parent / "library"
-    if _writable(beside_exe):
-        return beside_exe
-    # 放在只读目录（例如 Program Files）时退回用户目录
     base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_DATA_HOME")
     fallback = Path(base) / "Colophon" if base else Path.home() / ".colophon"
+    if (beside_exe / "library.db").is_file():
+        # Do not hide a legacy library if its directory became read-only.
+        return beside_exe
+    if (fallback / "library.db").is_file():
+        return fallback
+    if _writable(beside_exe if beside_exe.exists() else beside_exe.parent):
+        return beside_exe
     return fallback
 
 
