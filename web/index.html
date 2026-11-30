@@ -298,13 +298,8 @@
   .papers{flex:1;min-height:0;overflow-y:auto;padding:7px 12px 30px;display:flex;flex-direction:column;gap:0}
   .paper{
     display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;
-    position:relative;flex:none;min-height:54px;padding:6px 8px;border:0;border-bottom:1px solid var(--line);
-    border-radius:0;background:transparent;cursor:pointer;transition:background .12s;
-  }
-  .paper:hover{background:var(--panel)}
-  .paper.on{
-    box-shadow:inset 2px 0 0 var(--accent);
-    background:var(--accent-soft);
+    position:relative;flex:none;min-height:54px;padding:6px 8px;border:1px solid transparent;border-bottom-color:var(--line);
+    background:transparent;cursor:pointer;transition:background .12s,border-color .12s;
   }
   .paper-actions{display:grid;gap:4px}
   .paper-actions .btn{height:23px;justify-content:center;font-size:11px;white-space:nowrap}
@@ -627,15 +622,6 @@
   .share-row:has(:checked){background:var(--accent-soft)}
   .share-row small{display:block;color:var(--muted-2)}
   .share-conflicts{margin:8px 0;padding-left:20px;overflow-wrap:anywhere}
-  .paper.no-pdf{background:color-mix(in srgb,var(--warn) 9%,var(--panel));box-shadow:inset 3px 0 var(--warn)}
-  .paper.no-pdf:hover{background:color-mix(in srgb,var(--warn) 14%,var(--panel))}
-  .paper.no-pdf.on{background:var(--accent-soft);box-shadow:inset 3px 0 var(--warn),inset 0 0 0 1px var(--accent)}
-  .no-pdf-label{
-    display:inline-flex;align-items:center;gap:4px;margin:0 0 3px;padding:2px 5px;border-radius:4px;
-    background:color-mix(in srgb,var(--warn) 15%,var(--panel));color:color-mix(in srgb,var(--warn) 75%,var(--ink));
-    font-size:11px;font-weight:650;line-height:1.3;
-  }
-  .no-pdf-label .impicon{width:13px;height:13px;color:inherit}
   @media (max-width:620px){
     .share-export-card{padding:12px;max-height:90vh;height:90vh}
     .share-toolbar{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1014,7 +1000,6 @@ const state = {
   paperId:null,
   detailOpen:false,
   detailReturnTo:null,
-  detailListScroll:null,
   tab:'info',
   chat:[],
   busy:false,
@@ -1402,7 +1387,8 @@ function renderPaperMetadata(p){
   if(venue) main.push(metadataLink('venue',venue));
   const more = (authors.length > 1 ? '<div><b>其他作者</b>' + authors.slice(1).map(v => metadataLink('author',v)).join('') + '</div>' : '') +
     (orgs.length ? '<div><b>单位</b>' + orgs.map(v => metadataLink('org',v)).join('') + '</div>' : '');
-  return '<div class="paper-meta">' + main.join('<span class="meta-dot" aria-hidden="true">·</span>') + '</div>' +
+  const attachmentStatus = p.hasFile ? '' : '<span class="no-pdf-label" title="无 PDF 附件">' + importIcon('metadata') + '仅元数据</span>';
+  return '<div class="paper-meta">' + main.join('<span class="meta-dot" aria-hidden="true">·</span>') + attachmentStatus + '</div>' +
     (more ? '<details class="paper-meta-more"><summary>' + (orgs.length && authors.length > 1 ? '单位与其他作者' : orgs.length ? '查看单位' : '其他作者') + '</summary><div class="meta-more-body">' + more + '</div></details>' : '');
 }
 
@@ -1458,10 +1444,9 @@ function renderList(ps){
       '<button class="btn" data-act="fetch-meta" data-id="' + id + '"' + (state.metaBusy ? ' disabled' : '') + '>' +
       (state.metaBusy === p.id ? '抓取中…' : '抓取元数据') + '</button>' +
       '<button class="btn" data-act="edit-meta" data-id="' + id + '" aria-haspopup="dialog">手动补全</button></div>' : '';
-    return '<article class="paper' + (current ? ' on' : '') + (p.hasFile ? '' : ' no-pdf') + '" data-id="' + id + '">' +
+    return '<article class="paper' + (current ? ' on' : '') + '" data-id="' + id + '">' +
        '<div class="paper-content">' +
-         (p.hasFile ? '' : '<span class="no-pdf-label" title="无 PDF 附件">' + importIcon('metadata') + '仅元数据</span>') +
-         '<h2 class="ptitle"><button data-act="select" data-id="' + id + '" aria-controls="detail" aria-expanded="' + current + '">' + esc(p.title) + '</button></h2>' +
+         '<h2 class="ptitle"><button data-act="select" data-id="' + id + '" aria-controls="detail" aria-expanded="' + current + '" title="' + esc(p.title) + '"><span>' + esc(p.title) + '</span></button></h2>' +
          renderPaperMetadata(p) +
         (tags ? '<div class="ptags" aria-label="内容标签">' + tags + '</div>' : '') +
        '</div>' +
@@ -1475,6 +1460,7 @@ function renderList(ps){
        '</div></article>';
   }).join('');
   $$('.paper-meta-more',el).forEach(x => { x.open = expanded.has(x.closest('.paper').dataset.id); });
+  syncDetailListLayout(true);
   el.scrollTop = scroll;
 }
 
@@ -1484,7 +1470,7 @@ function renderList(ps){
 function renderDetail(){
   const el = $('#detail');
   el.hidden = !state.detailOpen;
-  $('#app').classList.toggle('show-detail',state.detailOpen);
+  syncDetailListLayout();
   syncWorkspaceFocus();
   el.setAttribute('aria-label','文献详情');
   if(el.hidden){
@@ -1511,7 +1497,8 @@ function renderDetail(){
   el.innerHTML = '<div class="dtopbar">' +
       '<span class="dtopbar-title">文献详情</span>' +
       '<button class="linkbtn note-jump" data-act="jump-note">跳到笔记</button>' +
-      '<button class="btn icon detail-close" data-act="close-detail" aria-label="关闭详情" title="关闭详情">×</button>' +
+      '<button class="btn icon detail-close" data-act="close-detail" aria-label="关闭详情" title="关闭详情">' +
+        settingsIcon('<path d="m18 6-12 12M6 6l12 12"/>') + '</button>' +
     '</div><div class="dhead" id="dhead">' +
       '<h2 class="detail-title">' + esc(p.title || '未命名') + '</h2>' +
       '<p class="detail-state">整理状态：<span class="paper-status ' + labelState(p) + '">' + LABEL_STATE_LABELS[labelState(p)] + '</span></p>' +
@@ -3291,7 +3278,6 @@ function clearAll(){
 }
 
 function selectPaper(id){
-  if(!state.detailOpen) state.detailListScroll = $('#papers').scrollTop;
   state.paperId = id;
   state.tab = 'info';
   state.detailOpen = true;
@@ -3319,13 +3305,56 @@ function closeDetail(){
   state.pendingScroll = null;
   updateDetailSelection();
   renderDetail();
-  if(state.detailListScroll !== null) $('#papers').scrollTop = state.detailListScroll;
-  state.detailListScroll = null;
   if(returnTo && !returnTo.disabled) returnTo.focus({preventScroll:true});
   else focusWorkspaceTitle();
 }
 
 const sidebarOverlay = window.matchMedia('(max-width:960px)');
+
+function syncDetailListLayout(remeasure = false){
+  const list = $('#papers');
+  const column = list.closest('.listcol');
+  const wasCompact = column.classList.contains('detail-list-compact');
+  const compact = state.detailOpen && !sidebarOverlay.matches;
+  if(compact === wasCompact && (!compact || !remeasure)) return;
+
+  const scroll = list.scrollTop;
+  const rows = $$('.paper',list);
+  column.classList.remove('detail-list-compact');
+  for(const row of rows){
+    row.style.removeProperty('--paper-height');
+    row.style.removeProperty('--paper-title-lines');
+  }
+  if(compact){
+    // Keep the full-width row heights and title line counts when the detail panel takes space.
+    const sizes = rows.map(row => {
+      const title = $('.ptitle button span',row);
+      const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
+      return [row.getBoundingClientRect().height, Math.max(1, Math.round(title.getBoundingClientRect().height / lineHeight))];
+    });
+    rows.forEach((row,index) => {
+      const [height, lines] = sizes[index];
+      row.style.setProperty('--paper-height',height + 'px');
+      row.style.setProperty('--paper-title-lines',lines);
+    });
+    column.classList.add('detail-list-compact');
+  }
+  list.scrollTop = scroll;
+}
+
+let detailLayoutFrame = 0;
+function scheduleDetailListLayout(){
+  if(!state.detailOpen || detailLayoutFrame) return;
+  detailLayoutFrame = requestAnimationFrame(() => {
+    detailLayoutFrame = 0;
+    syncDetailListLayout(true);
+  });
+}
+$('#papers').addEventListener('toggle', event => {
+  if(event.target.matches('.paper-meta-more')) scheduleDetailListLayout();
+},true);
+window.addEventListener('resize',scheduleDetailListLayout);
+
 function filterToggle(){
   return $(state.workspace === 'organize' ? '#organizeFilterToggle' : '#filterToggle');
 }
@@ -3346,6 +3375,7 @@ function syncWorkspaceFocus(){
 sidebarOverlay.addEventListener('change', event => {
   if(state.filtersOpen && !event.matches) setFiltersOpen(false,false);
   syncWorkspaceFocus();
+  scheduleDetailListLayout();
 });
 
 /* ---------- 写入：先本地生效，再落库 ---------- */
@@ -3796,7 +3826,6 @@ function renderAll(){
     if(state.tab === 'info'){
       state.detailOpen = false;
       state.detailReturnTo = null;
-      state.detailListScroll = null;
     }
   }
   syncScope(ps);
@@ -3883,7 +3912,6 @@ function resetWorkspaceDetail(){
   state.paperId = null;
   state.tab = 'info';
   state.detailReturnTo = null;
-  state.detailListScroll = null;
   state.pendingScroll = null;
 }
 
@@ -3961,7 +3989,9 @@ document.addEventListener('click', function(e){
   const el = e.target.closest('[data-act]');
   if(!el){
     const paper = e.target.closest('#papers .paper');
-    if(paper && !e.target.closest('button, summary, details')) selectPaper(paper.dataset.id);
+    if(paper && !e.target.closest('button, a, input, select, textarea, label, summary')){
+      selectPaper(paper.dataset.id);
+    }
     return;
   }
   const act = el.dataset.act;
