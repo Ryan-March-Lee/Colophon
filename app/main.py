@@ -68,6 +68,14 @@ class TagEditIn(BaseModel):
     definition: str = Field(default="", max_length=120)
 
 
+class TagRenameIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class TagRenameConfirmIn(TagRenameIn):
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class TagIn(BaseModel):
     facet: Literal["topic", "author", "org", "year"]
     name: str = Field(min_length=1, max_length=120)
@@ -108,6 +116,11 @@ class FieldsIn(BaseModel):
     orgs: list[str] | None = None
 
 
+class MetadataRefreshIn(BaseModel):
+    candidate: FieldsIn
+    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class FetchQueueIn(BaseModel):
     limit: int = Field(default=10, ge=1, le=50)
     itemId: str | None = None
@@ -140,10 +153,6 @@ class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     itemIds: list[str] = Field(default_factory=list, max_length=500)
     conversationId: str | None = None
-
-
-class SuggestIn(BaseModel):
-    limit: int = Field(default=4, ge=1, le=6)
 
 
 # ---------------------------------------------------------------- 读
@@ -323,6 +332,33 @@ def patch_tag_definition(tag_id: str, payload: TagEditIn) -> dict:
     return result
 
 
+def _tag_rename_result(tag_id: str, name: str, token: str | None = None) -> tuple[dict, bool]:
+    conn = connect()
+    try:
+        result = repo.rename_tag(conn, tag_id, name, token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        conn.close()
+    if result is None:
+        raise HTTPException(status_code=404, detail="tag not found")
+    return result
+
+
+@app.post("/api/tags/{tag_id}/rename/preview")
+def preview_tag_rename(tag_id: str, payload: TagRenameIn) -> dict:
+    plan, _ = _tag_rename_result(tag_id, payload.name)
+    return plan
+
+
+@app.patch("/api/tags/{tag_id}/rename")
+def confirm_tag_rename(tag_id: str, payload: TagRenameConfirmIn) -> dict:
+    plan, applied = _tag_rename_result(tag_id, payload.name, payload.token)
+    if not applied:
+        raise HTTPException(status_code=409, detail=plan)
+    return plan
+
+
 @app.delete("/api/tags/{tag_id}")
 def delete_tag(tag_id: str, expected_count: int = Query(ge=0)) -> dict:
     conn = connect()
@@ -441,6 +477,60 @@ def fetch_item_metadata(item_id: str) -> dict:
     return {"ok": True, "item": item, "report": report}
 
 
+@app.post("/api/items/{item_id}/metadata/refresh/preview")
+def preview_metadata_refresh(item_id: str) -> dict:
+    conn = connect()
+    try:
+        state = repo.metadata_state(conn, item_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail="item not found")
+        found = repo.get_item_file(conn, item_id)
+        report = metadata_src.resolve(
+            filename=found["name"] if found else "",
+            path=found["path"] if found else None,
+            title_hint=state["title"],
+            known_doi=state["doi"],
+            known_arxiv=state["arxiv_id"],
+            use_ai=False,
+            refresh=True,
+        )
+        matched = report.get("status") == "ok"
+        raw_candidate = (report.get("meta") or {}) if matched else {}
+        candidate = FieldsIn.model_validate(raw_candidate).model_dump(exclude_none=True)
+        with conn:
+            conn.execute("BEGIN")
+            plan = repo.metadata_refresh_plan(conn, item_id, candidate)
+        if plan is None:
+            raise HTTPException(status_code=404, detail="item not found")
+        return {
+            **plan,
+            "candidate": candidate,
+            "source": report.get("source", ""),
+            "found": matched,
+        }
+    finally:
+        conn.close()
+
+
+@app.patch("/api/items/{item_id}/metadata/refresh")
+def confirm_metadata_refresh(item_id: str, payload: MetadataRefreshIn) -> dict:
+    conn = connect()
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            plan = repo.metadata_refresh_plan(conn, item_id, payload.candidate.model_dump(exclude_none=True))
+            if plan is None:
+                raise HTTPException(status_code=404, detail="item not found")
+            if plan["token"] != payload.token:
+                raise HTTPException(status_code=409, detail=plan)
+            changes = {change["field"]: change["after"] for change in plan["changes"]}
+            if changes:
+                repo.patch_fields(conn, item_id, changes)
+            return {"updated": len(changes)}
+    finally:
+        conn.close()
+
+
 @app.post("/api/import/queue/fetch")
 def fetch_queue_metadata(payload: FetchQueueIn) -> dict:
     conn = connect()
@@ -505,6 +595,7 @@ def patch_fields(item_id: str, payload: FieldsIn) -> dict:
     conn = connect()
     try:
         try:
+            conn.execute("BEGIN IMMEDIATE")
             item = repo.patch_fields(conn, item_id, fields)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -552,21 +643,6 @@ def ai_ask(payload: AskIn) -> dict:
             payload.itemIds,
             payload.conversationId,
         )
-    except ai_src.MissingKey as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ai_src.NoContent as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except ai_src.ModelError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    finally:
-        conn.close()
-
-
-@app.post("/api/items/{item_id}/suggest-tags")
-def suggest_tags(item_id: str, payload: SuggestIn) -> dict:
-    conn = connect()
-    try:
-        return ai_src.suggest_tags(conn, item_id, payload.limit)
     except ai_src.MissingKey as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ai_src.NoContent as exc:

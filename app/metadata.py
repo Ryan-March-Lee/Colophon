@@ -1191,15 +1191,16 @@ def resolve(
     current: dict | None = None,
     conn=None,
     use_ai: bool = True,
+    *,
+    refresh: bool = False,
 ) -> dict:
-    """优先从本地 PDF 读取元数据，缺字段时再访问在线源。"""
-    current = current or {}
+    """常规补全优先读 PDF；重抓时始终查在线源并生成新的候选值。"""
+    current = {} if refresh else (current or {})
     info = read_pdf_info(path)
     hints = _hints_from_info(info, filename)
     text = pdf_text(path) if path is not None and path.exists() else ""
 
-    # 文本层是第一来源：论文首页通常直接包含标题、作者和单位。
-    # 后续在线结果只通过 _merge_meta 补空，不覆盖本地已读到的内容。
+    # 论文首页通常直接包含标题、作者和单位。
     meta: dict = {"source": ""}
     local_meta = _local_text_meta(text, filename, title_hint) if text else {}
     if local_meta:
@@ -1227,7 +1228,14 @@ def resolve(
     doi, arxiv = detect_identifiers(hay)
     stored_doi = _clean(current.get("doi") or known_doi)
     stored_arxiv = _clean(current.get("arxiv_id") or known_arxiv)
-    if stored_doi or stored_arxiv:
+    if refresh:
+        # 重抓允许修正旧编号，但不能把正文或参考文献里的编号当成本文编号。
+        head = re.split(r"(?im)^\s*(?:abstract\b|摘\s*要|references\b)", text, maxsplit=1)[0]
+        header = "\n".join(head.splitlines()[:30])
+        doi, arxiv = detect_identifiers("\n".join([" ".join(info.values()), header, filename]))
+        if not (doi or arxiv):
+            doi, arxiv = stored_doi, stored_arxiv
+    elif stored_doi or stored_arxiv:
         # 已知编号优先，避免把首页中引用的其他论文当成摘要来源。
         doi, arxiv = stored_doi, stored_arxiv
     if not doi and arxiv:
@@ -1249,17 +1257,17 @@ def resolve(
     if added:
         meta["source"] = _join_source(meta.get("source", ""), "PDF 信息")
 
-    # 本地字段不足时才访问在线源；有 DOI / arXiv 时按标识查询，否则按
-    # 本地标题（或文件名）反查 Crossref。在线结果只补空字段。
-    needs_online = bool(missing_fields(meta))
+    # 常规补全仅在缺字段时回源；重抓始终回源，并用同一套查询判断是否命中。
+    needs_online = refresh or bool(missing_fields(meta))
     if needs_online:
         online_meta: dict | None = None
         if doi or arxiv or patent:
             online_meta, lookup_errors = _lookup_online(doi, arxiv, patent, queried)
             errors.extend(lookup_errors)
-        else:
-            search_title = title_hint if not is_placeholder_title(title_hint, filename) else ""
-            search_title = _clean(search_title) or _clean(meta.get("title") or "")
+        if not (doi or arxiv or patent) or (refresh and online_meta is None):
+            saved_title = title_hint if not is_placeholder_title(title_hint, filename) else ""
+            local_title = _clean(meta.get("title") or "")
+            search_title = (local_title or _clean(saved_title)) if refresh else (_clean(saved_title) or local_title)
             search_title = search_title or _filename_title(filename)
             if search_title:
                 try:
@@ -1267,7 +1275,14 @@ def resolve(
                 except Exception as exc:
                     errors.append(f"Crossref 标题: {exc}")
 
-        if online_meta:
+        if online_meta and refresh:
+            # 回源结果优先，在线源缺少的字段仍可从 PDF 或后续数据源补齐。
+            candidate = {"source": online_meta.get("source", "")}
+            _merge_meta(candidate, online_meta, {})
+            if _merge_meta(candidate, meta, {}):
+                candidate["source"] = _join_source(candidate["source"], meta.get("source", ""))
+            meta = candidate
+        elif online_meta:
             # ``meta`` 里只有本地已读到的值；空位应允许在线结果填入。
             # current 只代表数据库旧值，不能阻止本次对空位的补全。
             added = _merge_meta(meta, online_meta, {})

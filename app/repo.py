@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 import stat
@@ -162,7 +163,7 @@ def import_queue(conn: sqlite3.Connection) -> list[dict]:
 def metadata_state(conn: sqlite3.Connection, item_id: str) -> dict | None:
     """当前元数据快照，给「只填空、不覆盖」的判断用。"""
     row = conn.execute(
-        "SELECT title, abstract, year, venue, doi, arxiv_id, needs_review FROM item "
+        "SELECT title, abstract, year, venue, doi, arxiv_id, url, needs_review FROM item "
         "WHERE id = ? AND deleted_at IS NULL",
         (item_id,),
     ).fetchone()
@@ -193,6 +194,7 @@ def metadata_state(conn: sqlite3.Connection, item_id: str) -> dict | None:
         "venue": row["venue"] or "",
         "doi": row["doi"] or "",
         "arxiv_id": row["arxiv_id"] or "",
+        "url": row["url"] or "",
         "authors": authors,
         "orgs": orgs,
         "needs_review": bool(row["needs_review"]),
@@ -340,6 +342,87 @@ def set_tag_definition(
     )
     conn.commit()
     return {"tag_id": tag_id, "definition": definition}
+
+
+def _tag_for_rename(conn: sqlite3.Connection, tag_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT t.id, t.name, t.definition, g.id AS group_id, g.name AS group_name "
+        "FROM tag t LEFT JOIN tag_group_member m ON m.tag_id = t.id "
+        "LEFT JOIN tag_group g ON g.id = m.group_id AND g.deleted_at IS NULL "
+        "WHERE t.id = ? AND t.deleted_at IS NULL",
+        (tag_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def rename_tag(
+    conn: sqlite3.Connection, tag_id: str, name: str, expected: str | None = None
+) -> tuple[dict, bool] | None:
+    """预览改名，或在同一个写事务里核对预览后应用。"""
+    name = name.strip()
+    if not name or len(name) > 120 or any(c in name for c in "\x00\r\n"):
+        raise ValueError("invalid tag name")
+
+    with conn:
+        conn.execute("BEGIN" if expected is None else "BEGIN IMMEDIATE")
+        source = _tag_for_rename(conn, tag_id)
+        if source is None:
+            return None
+
+        # 旧书库中的有效别名也可能占用输入的名字。
+        row = conn.execute(
+            "SELECT t.id FROM tag t LEFT JOIN tag_alias a "
+            "ON a.tag_id = t.id AND a.alias = ? COLLATE NOCASE "
+            "WHERE t.deleted_at IS NULL AND (t.name = ? COLLATE NOCASE OR a.alias IS NOT NULL) "
+            "ORDER BY t.name = ? COLLATE NOCASE DESC LIMIT 1",
+            (name, name, name),
+        ).fetchone()
+        target = _tag_for_rename(conn, row["id"]) if row and row["id"] != tag_id else None
+        action = "merge" if target else "rename"
+        if name == source["name"]:
+            action, target = "unchanged", None
+        survivor = target or source
+        count = conn.execute(
+            "SELECT COUNT(DISTINCT i.id) FROM item_tag it "
+            "JOIN item i ON i.id = it.item_id AND i.deleted_at IS NULL "
+            "WHERE it.tag_id IN (?, ?)",
+            (tag_id, survivor["id"]),
+        ).fetchone()[0]
+        plan = {
+            "action": action,
+            "source": source,
+            "target": target,
+            "name": target["name"] if target else name,
+            "item_count": count,
+        }
+        snapshot = json.dumps([name, plan], sort_keys=True, ensure_ascii=False)
+        plan["token"] = hashlib.sha256(snapshot.encode("utf-8")).hexdigest()
+        if expected != plan["token"] or action == "unchanged":
+            return plan, False
+
+        if target:
+            _transfer_tag_items(conn, tag_id, target["id"])
+            if not target["definition"] and source["definition"]:
+                conn.execute(
+                    "UPDATE tag SET definition = ? WHERE id = ?",
+                    (source["definition"], target["id"]),
+                )
+            # 组归属由保留的标签决定。删除来源也一并释放旧名和来源的别名。
+            conn.execute("DELETE FROM tag WHERE id = ?", (tag_id,))
+        else:
+            # 正式名称的唯一索引也覆盖历史软删行。清理同名旧行和失效别名后再改名。
+            conn.execute(
+                "DELETE FROM tag WHERE name = ? COLLATE NOCASE AND deleted_at IS NOT NULL",
+                (name,),
+            )
+            conn.execute(
+                "DELETE FROM tag_alias WHERE (tag_id = ? AND alias = ? COLLATE NOCASE) "
+                "OR (alias = ? COLLATE NOCASE AND tag_id IN "
+                "(SELECT id FROM tag WHERE deleted_at IS NOT NULL))",
+                (tag_id, source["name"], name),
+            )
+            conn.execute("UPDATE tag SET name = ? WHERE id = ?", (name, tag_id))
+        return plan, True
 
 
 def delete_tag(
@@ -620,7 +703,7 @@ def apply_metadata(
 
 
 def patch_fields(conn: sqlite3.Connection, item_id: str, fields: dict) -> dict | None:
-    """手动补全元数据。"""
+    """写入已确认的元数据。"""
     if not conn.execute(
         "SELECT 1 FROM item WHERE id = ? AND deleted_at IS NULL", (item_id,)
     ).fetchone():
@@ -639,13 +722,15 @@ def patch_fields(conn: sqlite3.Connection, item_id: str, fields: dict) -> dict |
         sets.append("year = ?")
         values.append(int(year) if year not in (None, "") else None)
 
-    if fields.get("doi"):
+    for field, label in (("doi", "DOI"), ("arxiv_id", "arXiv 编号")):
+        if not fields.get(field):
+            continue
         owner = conn.execute(
-            "SELECT id FROM item WHERE doi = ? AND id <> ?",
-            (str(fields["doi"]).strip(), item_id),
+            f"SELECT id FROM item WHERE {field} = ? COLLATE NOCASE AND id <> ?",
+            (str(fields[field]).strip(), item_id),
         ).fetchone()
         if owner:
-            raise ValueError("这个 DOI 已经在另一条文献上")
+            raise ValueError(f"这个 {label} 已经在另一条文献上")
 
     if sets:
         sets.append("updated_at = ?")
@@ -656,7 +741,10 @@ def patch_fields(conn: sqlite3.Connection, item_id: str, fields: dict) -> dict |
         )
 
     if isinstance(fields.get("authors"), list):
-        _replace_people(conn, item_id, fields["authors"], None)
+        if fields["authors"]:
+            _replace_people(conn, item_id, fields["authors"], None)
+        else:
+            conn.execute("DELETE FROM item_author WHERE item_id = ?", (item_id,))
     if isinstance(fields.get("orgs"), list):
         _replace_orgs(conn, item_id, fields["orgs"])
 
@@ -668,6 +756,49 @@ def patch_fields(conn: sqlite3.Connection, item_id: str, fields: dict) -> dict |
     _recompute_review(conn, item_id)
     conn.commit()
     return get_item(conn, item_id)
+
+
+def metadata_refresh_plan(conn: sqlite3.Connection, item_id: str, candidate: dict) -> dict | None:
+    """计算实际可写入的差异。空值、重复标识均不会覆盖书库内容。"""
+    current = metadata_state(conn, item_id)
+    if current is None:
+        return None
+
+    changes = []
+    conflicts = []
+    for field in ("title", "authors", "orgs", "year", "venue", "doi", "arxiv_id", "url", "abstract"):
+        value = candidate.get(field)
+        if field in ("authors", "orgs"):
+            table, column = ("author", "display_name") if field == "authors" else ("org", "name")
+            names = {}
+            for name in value or []:
+                name = name.strip()
+                if not name:
+                    continue
+                row = conn.execute(
+                    f"SELECT {column} FROM {table} WHERE {column} = ? COLLATE NOCASE", (name,)
+                ).fetchone()
+                # 和实体表使用同样的 ASCII 大小写去重规则及已有写法。
+                key = re.sub(r"[A-Z]", lambda match: match[0].lower(), name)
+                names.setdefault(key, row[0] if row else name)
+            value = list(names.values())
+        elif isinstance(value, str):
+            value = value.strip()
+        if not value or value == current[field]:
+            continue
+        if field in ("doi", "arxiv_id") and conn.execute(
+            f"SELECT 1 FROM item WHERE id <> ? AND {field} = ? COLLATE NOCASE", (item_id, value)
+        ).fetchone():
+            conflicts.append(field)
+            continue
+        changes.append({"field": field, "before": current[field], "after": value})
+
+    snapshot = json.dumps([item_id, current, changes, conflicts], sort_keys=True, ensure_ascii=False)
+    return {
+        "changes": changes,
+        "conflicts": conflicts,
+        "token": hashlib.sha256(snapshot.encode("utf-8")).hexdigest(),
+    }
 
 
 def mark_items_missing_metadata_for_review(conn: sqlite3.Connection) -> int:
@@ -694,7 +825,7 @@ def add_tag(
 ) -> dict | None:
     """打标。topic 时可以顺带给标签定组（group_id 或 group_name 二选一）。
 
-    手动打标应带组；AI 建议 / 导入继承不带，落到未分组。
+    手动打标可选组；不指定组时，新标签落到未分组。
     """
     if not conn.execute(
         "SELECT 1 FROM item WHERE id = ? AND deleted_at IS NULL", (item_id,)
@@ -795,6 +926,15 @@ def remove_tag(conn: sqlite3.Connection, item_id: str, facet: str, name: str) ->
     return get_item(conn, item_id)
 
 
+def _transfer_tag_items(conn: sqlite3.Connection, from_id: str, to_id: str) -> None:
+    conn.execute(
+        "INSERT OR IGNORE INTO item_tag (item_id, tag_id, source, created_at) "
+        "SELECT item_id, ?, source, created_at FROM item_tag WHERE tag_id = ?",
+        (to_id, from_id),
+    )
+    conn.execute("DELETE FROM item_tag WHERE tag_id = ?", (from_id,))
+
+
 def merge(conn: sqlite3.Connection, facet: str, from_name: str, to_name: str) -> None:
     from_name = from_name.strip()
     to_name = to_name.strip()
@@ -806,12 +946,7 @@ def merge(conn: sqlite3.Connection, facet: str, from_name: str, to_name: str) ->
         to_id = ensure_tag(conn, to_name)
         if not from_id or from_id == to_id:
             return
-        conn.execute(
-            "INSERT OR IGNORE INTO item_tag (item_id, tag_id, source, created_at) "
-            "SELECT item_id, ?, source, created_at FROM item_tag WHERE tag_id = ?",
-            (to_id, from_id),
-        )
-        conn.execute("DELETE FROM item_tag WHERE tag_id = ?", (from_id,))
+        _transfer_tag_items(conn, from_id, to_id)
         # 组归属随保留的标签走：保留的标签还没组时才继承被并掉那个的组，
         # 已经有组就保持原样（一个标签只属于一个组）。
         from_member = conn.execute(

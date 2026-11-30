@@ -103,6 +103,89 @@ class TagGroupTests(unittest.TestCase):
         self.assertEqual(groups, {"功放组": ["Doherty PA"]})
         self.assertEqual(unfiled, [])
 
+    def test_rename_preserves_tag_identity_and_releases_old_name(self):
+        group = self.repo.ensure_tag_group(self.conn, "功放组")
+        self.repo.add_tag(self.conn, self.item_id, "topic", "dpd", group_id=group)
+        tag_id = self.repo._find_tag(self.conn, "dpd")
+        self.repo.set_tag_definition(self.conn, tag_id, "数字预失真")
+        original = self.repo.list_tags(self.conn)[0]
+
+        for name, expected_name in ((" DPD ", "DPD"), ("新名字", "新名字")):
+            with self.subTest(name=name):
+                plan, applied = self.repo.rename_tag(self.conn, tag_id, name)
+                self.assertFalse(applied)
+                self.assertEqual((plan["action"], plan["name"]), ("rename", expected_name))
+                self.assertEqual(plan["source"]["group_id"], group)
+                self.assertEqual(self.repo.rename_tag(self.conn, tag_id, name, plan["token"]), (plan, True))
+        self.assertEqual(self.repo.list_tags(self.conn), [{**original, "name": "新名字"}])
+        self.assertEqual(self.repo.get_item(self.conn, self.item_id)["topicIds"], [tag_id])
+        self.assertEqual(self._snapshot(), ({"功放组": ["新名字"]}, []))
+        self.assertIsNone(self.repo._find_tag(self.conn, "dpd"))
+
+    def test_rename_collision_keeps_existing_group_and_deduplicates_without_alias(self):
+        for group_name in (None, "目标组"):
+            with self.subTest(group=group_name):
+                suffix = group_name or "未分组"
+                source_name, target_name = "旧名" + suffix, "新名" + suffix
+                second = self.repo.import_pdf(self.conn, suffix + ".pdf", b"%PDF " + suffix.encode())["item_id"]
+                source_group = self.repo.ensure_tag_group(self.conn, "来源组")
+                target_group = self.repo.ensure_tag_group(self.conn, group_name) if group_name else None
+                self.repo.add_tag(self.conn, self.item_id, "topic", source_name, group_id=source_group)
+                self.repo.add_tag(self.conn, second, "topic", source_name)
+                self.repo.add_tag(self.conn, self.item_id, "topic", target_name, group_id=target_group)
+                source = self.repo._find_tag(self.conn, source_name)
+                target = self.repo._find_tag(self.conn, target_name)
+                self.repo.set_tag_definition(self.conn, source, "来源定义")
+                if group_name:
+                    self.repo.set_tag_definition(self.conn, target, "目标定义")
+
+                plan, applied = self.repo.rename_tag(self.conn, source, target_name)
+                self.assertFalse(applied)
+                self.assertEqual((plan["action"], plan["item_count"]), ("merge", 2))
+                self.assertEqual(plan["target"]["group_id"], target_group)
+                self.assertEqual(self.repo.rename_tag(self.conn, source, target_name, plan["token"]), (plan, True))
+                for item in (self.item_id, second):
+                    topics = self.repo.get_item(self.conn, item)["topicIds"]
+                    self.assertEqual(topics.count(target), 1)
+                    self.assertNotIn(source, topics)
+                expected_group = self._snapshot()[0][group_name] if group_name else self._snapshot()[1]
+                self.assertIn(target_name, expected_group)
+                tag = next(t for t in self.repo.list_tags(self.conn) if t["id"] == target)
+                self.assertEqual(tag["definition"], "目标定义" if group_name else "来源定义")
+                self.assertIsNone(self.repo._find_tag(self.conn, source_name))
+                self.assertNotEqual(self.repo.ensure_tag(self.conn, source_name), target)
+                self.conn.commit()
+
+    def test_new_collision_requires_confirmation_and_valid_legacy_alias_resolves(self):
+        self.repo.add_tag(self.conn, self.item_id, "topic", "来源")
+        source = self.repo._find_tag(self.conn, "来源")
+        before, _ = self.repo.rename_tag(self.conn, source, "目标")
+        self.repo.add_tag(self.conn, self.item_id, "topic", "目标")
+        after, applied = self.repo.rename_tag(self.conn, source, "目标", before["token"])
+        self.assertFalse(applied)
+        self.assertEqual(after["action"], "merge")
+        self.assertEqual(self.repo._find_tag(self.conn, "来源"), source)
+
+        self.repo.merge(self.conn, "topic", "目标", "正式名称")
+        after, applied = self.repo.rename_tag(self.conn, source, "目标", after["token"])
+        self.assertFalse(applied)
+        self.assertEqual(after["name"], "正式名称")
+        self.assertEqual(self.repo.rename_tag(self.conn, source, "目标", after["token"]), (after, True))
+        self.assertIsNone(self.repo._find_tag(self.conn, "来源"))
+        self.assertEqual(self.repo._find_tag(self.conn, "目标"), after["target"]["id"])
+
+    def test_rename_can_reuse_name_with_only_a_legacy_deleted_record(self):
+        self.repo.add_tag(self.conn, self.item_id, "topic", "旧目标")
+        self.repo.merge(self.conn, "topic", "旧目标", "已合并")
+        self.repo.delete_tag(self.conn, self.repo._find_tag(self.conn, "已合并"), 1)
+        self.repo.add_tag(self.conn, self.item_id, "topic", "来源")
+        source = self.repo._find_tag(self.conn, "来源")
+
+        plan, _ = self.repo.rename_tag(self.conn, source, "旧目标")
+        self.assertEqual(plan["action"], "rename")
+        self.assertEqual(self.repo.rename_tag(self.conn, source, "旧目标", plan["token"]), (plan, True))
+        self.assertEqual(self.repo._find_tag(self.conn, "旧目标"), source)
+
     def test_delete_group_returns_tags_to_unfiled(self):
         group_id = self.repo.ensure_tag_group(self.conn, "功放组")
         self.conn.commit()

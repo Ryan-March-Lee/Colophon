@@ -6,6 +6,30 @@ from unittest.mock import patch
 from app import ai, metadata
 
 
+class MetadataRefreshTests(unittest.TestCase):
+    def test_refresh_queries_online_even_when_local_fields_are_complete(self):
+        local = {
+            "title": "Local title", "authors": ["Alice Smith"], "orgs": ["Example University"],
+            "year": 2020, "venue": "Journal", "source": "PDF",
+        }
+        online = {"title": "Publisher title", "year": 2024, "source": "Crossref"}
+        with (
+            NamedTemporaryFile(suffix=".pdf") as file,
+            patch.object(metadata, "pdf_text", return_value="Abstract: A local abstract."),
+            patch.object(metadata, "read_pdf_info", return_value={"doi": "10.1234/correct"}),
+            patch.object(metadata, "_local_text_meta", return_value=local),
+            patch.object(metadata, "_lookup_online", return_value=(online, [])) as lookup,
+        ):
+            report = metadata.resolve(
+                "paper.pdf", Path(file.name), known_doi="10.1234/old", use_ai=False, refresh=True,
+            )
+
+        self.assertEqual(lookup.call_args.args[0], "10.1234/correct")
+        self.assertEqual(report["meta"]["title"], "Publisher title")
+        self.assertEqual(report["meta"]["year"], 2024)
+        self.assertEqual(report["meta"]["orgs"], ["Example University"])
+
+
 class PdfAbstractTests(unittest.TestCase):
     def test_ieee_abstract_excludes_publication_notes_and_index_terms(self):
         text = (

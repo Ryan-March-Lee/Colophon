@@ -175,9 +175,9 @@
 .countacts { flex-wrap:wrap; gap:7px; }
 .countacts .btn, .countacts .sel { height:33px; padding-inline:10px; font-size:12px; }
 
-.listcol { --multi-ai-launcher-height:70px; }
+.listcol, .rside { --multi-ai-launcher-height:70px; }
 
-/* 多文献问 AI：入口悬浮在列表底部，面板从底部覆盖列表。 */
+/* 列表和阅读器共用底部问答入口和上滑面板。 */
 .multi-ai-launcher-slot {
   position:absolute;
   z-index:20;
@@ -250,6 +250,9 @@
 .multi-ai-panel .chat-top { padding-inline:var(--paper-gutter); }
 .multi-ai-panel .msgs { padding-inline:var(--paper-gutter); }
 .multi-ai-panel .composer-wrap { padding-inline:var(--paper-gutter); }
+@media (prefers-reduced-motion: reduce) {
+  .multi-ai-panel, .multi-ai-trigger { transition:none; }
+}
 .queue-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin-left:auto; }
 .queue-tabs { display:flex; align-items:stretch; gap:18px; }
 .queue-tabs button {
@@ -391,29 +394,22 @@
 }
 .detail-close:focus-visible { outline:none; border-color:#6c746f; }
 .detail-close svg { display:block; }
-.note-jump { font-size:12px; }
 .dhead { padding:20px 24px 30px; overscroll-behavior:contain; }
-.detail-title {
-  margin:0;
-  font-family:var(--serif);
-  font-size:25px;
-  line-height:1.22;
-  overflow-wrap:anywhere;
-}
-.detail-state { margin:7px 0 0; color:var(--muted); font-size:12px; }
-.detail-byline { margin:7px 0 0; color:var(--muted); font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
-.detail-actions { display:flex; gap:7px; flex-wrap:wrap; margin-top:14px; }
+.detail-actions { display:flex; gap:7px; flex-wrap:wrap; }
 .detail-abstract, .dmeta, .dnote { margin-top:18px; padding-top:14px; border-top:1px solid var(--line); }
 .dhead .slabel { margin:0 0 7px; color:var(--ink); font-size:13px; letter-spacing:0; }
 .dabs { font-size:14px; line-height:1.75; }
 .dmeta-info p, .note { font-size:13px; }
+.dnote-text { margin:0; font-size:13px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; }
 
 /* 阅读器和管理弹窗沿用首页的字级、纸面与操作样式。 */
 .rbody { background:var(--paper-surface); }
 .rtop { min-height:54px; }
 .rbtn { height:31px; }
-.rside { padding:0; gap:0; }
-.reader-tags-pane { padding:17px 18px 22px; gap:13px; }
+.rside { --paper-gutter:18px; padding:0; gap:0; }
+.reader-tags-pane { padding:17px 18px var(--multi-ai-launcher-height); gap:13px; }
+#readerNoteSection { padding-top:12px; border-top:1px solid var(--line); }
+#readerNoteSection .note { display:block; margin-top:6px; }
 .rs-lab { font-size:12px; letter-spacing:0; }
 .modal.open { z-index:80; }
 .modal-card { padding:20px 22px 18px; }
@@ -532,8 +528,6 @@
   .ptitle { font-size:16px; }
   .paper-tools .btn { padding-inline:5px; }
   .queue-paper-tools { flex-wrap:wrap; max-width:95px; }
-  .reader-ai-head { padding-inline:12px; }
-  .reader-ai-dock .chat-top, .reader-ai-dock .msgs, .reader-ai-dock .composer-wrap { padding-inline:12px; }
   .dhead { padding-inline:18px; }
   .modal-card { padding-inline:15px; }
 }
