@@ -14,6 +14,14 @@ from .metadata import extract_abstract, missing_fields, pdf_text
 TAG_COLORS = ["#1c7566", "#a2672c", "#7757a6", "#5b6f83", "#8a5a22", "#2f7d4f"]
 
 
+class TagGroupMismatch(ValueError):
+    def __init__(self, tag: dict):
+        self.tag_name = tag["name"]
+        self.group_id = tag["group_id"]
+        self.group_name = tag["group_name"] or "未分组"
+        super().__init__("tag belongs to another group")
+
+
 # ---------------------------------------------------------------- 读取
 
 def _row_to_item(conn: sqlite3.Connection, row: sqlite3.Row) -> dict:
@@ -344,7 +352,7 @@ def set_tag_definition(
     return {"tag_id": tag_id, "definition": definition}
 
 
-def _tag_for_rename(conn: sqlite3.Connection, tag_id: str) -> dict | None:
+def _tag_with_group(conn: sqlite3.Connection, tag_id: str) -> dict | None:
     row = conn.execute(
         "SELECT t.id, t.name, t.definition, g.id AS group_id, g.name AS group_name "
         "FROM tag t LEFT JOIN tag_group_member m ON m.tag_id = t.id "
@@ -365,7 +373,7 @@ def rename_tag(
 
     with conn:
         conn.execute("BEGIN" if expected is None else "BEGIN IMMEDIATE")
-        source = _tag_for_rename(conn, tag_id)
+        source = _tag_with_group(conn, tag_id)
         if source is None:
             return None
 
@@ -377,7 +385,7 @@ def rename_tag(
             "ORDER BY t.name = ? COLLATE NOCASE DESC LIMIT 1",
             (name, name, name),
         ).fetchone()
-        target = _tag_for_rename(conn, row["id"]) if row and row["id"] != tag_id else None
+        target = _tag_with_group(conn, row["id"]) if row and row["id"] != tag_id else None
         action = "merge" if target else "rename"
         if name == source["name"]:
             action, target = "unchanged", None
@@ -822,6 +830,7 @@ def add_tag(
     name: str,
     group_id: str | None = None,
     group_name: str | None = None,
+    require_group_match: bool = False,
 ) -> dict | None:
     """打标。topic 时可以顺带给标签定组（group_id 或 group_name 二选一）。
 
@@ -834,6 +843,26 @@ def add_tag(
     name = name.strip()
     if not name:
         raise ValueError("empty name")
+    if facet == "topic":
+        with conn:
+            if require_group_match and not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            target_group = group_id or None
+            if not target_group and group_name and group_name.strip():
+                target_group = ensure_tag_group(conn, group_name)
+            if require_group_match:
+                existing_id = _find_tag(conn, name)
+                existing = _tag_with_group(conn, existing_id) if existing_id else None
+                if existing and existing["group_id"] != target_group:
+                    raise TagGroupMismatch(existing)
+            tag_id = ensure_tag(conn, name, group_id=target_group)
+            conn.execute(
+                "INSERT OR IGNORE INTO item_tag (item_id, tag_id, source, created_at) "
+                "VALUES (?, ?, 'user', ?)",
+                (item_id, tag_id, now()),
+            )
+            _recompute_review(conn, item_id)
+        return get_item(conn, item_id)
 
     if facet == "year":
         try:
@@ -843,16 +872,6 @@ def add_tag(
         conn.execute(
             "UPDATE item SET year = ?, updated_at = ? WHERE id = ?",
             (year, now(), item_id),
-        )
-    elif facet == "topic":
-        target_group = group_id
-        if not target_group and group_name and group_name.strip():
-            target_group = ensure_tag_group(conn, group_name)
-        tag_id = ensure_tag(conn, name, group_id=target_group)
-        conn.execute(
-            "INSERT OR IGNORE INTO item_tag (item_id, tag_id, source, created_at) "
-            "VALUES (?, ?, 'user', ?)",
-            (item_id, tag_id, now()),
         )
     elif facet == "author":
         author_id = ensure_author(conn, name)

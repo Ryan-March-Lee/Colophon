@@ -92,6 +92,27 @@ class TagGroupTests(unittest.TestCase):
         groups, _ = self._snapshot()
         self.assertEqual(groups, {"空组": []})
 
+    def test_reader_reuses_same_group_tag_and_rejects_cross_group_names(self):
+        source = self.repo.ensure_tag_group(self.conn, "方法")
+        target = self.repo.ensure_tag_group(self.conn, "主题")
+        tag = self.repo.ensure_tag(self.conn, "DPD", group_id=source)
+        self.repo.ensure_tag(self.conn, "旧标签")
+        self.conn.commit()
+
+        for name, group_id, expected_group in (("dpd", target, source), ("旧标签", source, None)):
+            with self.subTest(name=name):
+                with self.assertRaises(self.repo.TagGroupMismatch) as conflict:
+                    self.repo.add_tag(self.conn, self.item_id, "topic", name,
+                                      group_id=group_id, require_group_match=True)
+                self.assertEqual(conflict.exception.group_id, expected_group)
+                self.assertEqual(self.repo.get_item(self.conn, self.item_id)["topicIds"], [])
+
+        item = self.repo.add_tag(self.conn, self.item_id, "topic", "dpd",
+                                 group_id=source, require_group_match=True)
+        self.assertEqual(item["topicIds"], [tag])
+        self.assertEqual(item["tags"]["topic"], ["DPD"])
+        self.assertEqual(self._snapshot(), ({"方法": ["DPD"], "主题": []}, ["旧标签"]))
+
     def test_merge_inherits_group_from_merged_tag(self):
         group_id = self.repo.ensure_tag_group(self.conn, "功放组")
         self.conn.commit()

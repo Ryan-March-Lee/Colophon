@@ -1,118 +1,65 @@
-/**
- * 回归：阅读器里「新建组 → 打标签」这条路径。
- *
- * 曾经的 bug：`groupFrom()` 只看 `state.groupNew`（工作台/详情页共用的标志），
- * 不看 `state.readerGroupNew`。在阅读器里进了「新建组」模式后，`#rtGroup`
- * 下拉已经被输入框替换、取不到值，于是返回 null，标签被静默丢进未分组，
- * 用户填的组名一次都没用上。
- *
- * 现在打标只剩阅读器一个入口，三个面板各持一份「新建组」状态的复杂度也一起没了：
- * `groupFrom` 只读 `#rtGroup` / `#rtNewName`，状态只有 `state.readerGroupNew`。
- * 这个测试锁住的就是那四种返回值（含 `undefined` 与 `null` 的区别）。
- *
- * 这个测试直接从 web/index.html 里抽出那四个函数跑，用最小 DOM 桩，
- * 不需要浏览器。运行：`node tests/group_logic.test.js`
- */
-const fs = require("fs");
-const path = require("path");
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const {test} = require('node:test');
 
-const htmlPath = path.join(__dirname, "..", "web", "index.html");
-const html = fs.readFileSync(htmlPath, "utf8");
-const start = html.lastIndexOf("<script>");
-const end = html.lastIndexOf("</script>");
-if (start < 0 || end < 0) throw new Error("找不到 <script> 块");
-const code = html.slice(start + 8, end);
-
-function grab(name) {
-  const re = new RegExp("\\nfunction " + name + "[\\s\\S]*?\\n}\\n", "m");
-  const m = code.match(re);
-  if (!m) throw new Error("抽不到函数：" + name);
-  return m[0];
+const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+const script = html.slice(html.lastIndexOf('<script>') + 8, html.lastIndexOf('</script>'));
+new vm.Script(script);
+function grab(name){
+  const match = script.match(new RegExp(`\nfunction ${name}\\([\\s\\S]*?\n}\n`));
+  assert.ok(match, name);
+  return match[0];
 }
 
-const snippet = [
-  grab("isNewGroupMode"),
-  grab("setNewGroupMode"),
-  grab("groupPickerHTML"),
-  grab("groupFrom"),
-].join("\n");
+const functions = ['findGroupDef', 'groupPickerHTML', 'loadGroupPref', 'rememberGroup',
+  'selectReaderGroup', 'readerGroupTagsHTML', 'readerTagPickerHTML'];
+const setup = new Function('state', 'Retrieval', 'localStorage', 'esc',
+  functions.map(grab).join('\n') + '\nreturn {' + functions.join(',') + '};');
 
-// ---- 最小桩 ----
-const state = { readerGroupNew: false, groups: [], groupSel: null };
-const fields = {};
-const nodes = {
-  rtGroup: { value: "" },
-  rtNewName: { value: "" },
-};
-
-function $find(sel) {
-  const id = sel.replace("#", "");
-  if (!(id in fields)) fields[id] = nodes[id] || null;
-  return fields[id];
+function picker(){
+  const state = {groups:[], unfiled:[], groupSel:null, readerTagEditor:null};
+  const storage = new Map();
+  const api = setup(state, {UNFILED:'@unfiled'}, {
+    getItem:key => storage.get(key), setItem:(key, value) => storage.set(key, value)
+  }, String);
+  return {state, api};
 }
 
-const factory = new Function(
-  "state",
-  "$",
-  "esc",
-  "localStorage",
-  "document",
-  snippet + "\nreturn { isNewGroupMode, setNewGroupMode, groupPickerHTML, groupFrom };"
-);
-const api = factory(
-  state,
-  $find,
-  (s) => String(s),
-  { getItem: () => null, setItem: () => {} },
-  { querySelector: () => null }
-);
-
-let failures = 0;
-function check(name, actual, expected) {
-  const ok = JSON.stringify(actual) === JSON.stringify(expected);
-  console.log((ok ? "PASS " : "FAIL ") + name);
-  if (!ok) {
-    failures += 1;
-    console.log("  got     " + JSON.stringify(actual));
-    console.log("  expected " + JSON.stringify(expected));
-  }
-}
-
-// 1. 新建组 + 有组名 → 必须带着组名，绝不能返回 null
-api.setNewGroupMode(true);
-check("rt: 新建组模式已打开", api.isNewGroupMode(), true);
-nodes.rtNewName.value = "算法组";
-check("rt: 有组名 → {name}", api.groupFrom("rt"), {
-  id: null,
-  name: "算法组",
-  isNew: true,
+test('首次选组，空库突出新建，旧的未分组标签仍可选', () => {
+  const {state, api} = picker();
+  assert.match(api.groupPickerHTML(), /class="btn primary"[^>]*>＋ 新建分组/);
+  assert.doesNotMatch(api.groupPickerHTML(), /<select/);
+  state.unfiled.push({name:'旧标签'});
+  assert.match(api.groupPickerHTML(), /<option value="" disabled selected>选择分组/);
+  assert.match(api.groupPickerHTML(), /<option value="@unfiled">未分组/);
+  api.selectReaderGroup('@unfiled');
+  assert.equal(api.loadGroupPref(), '@unfiled');
+  assert.match(api.readerTagPickerHTML([], null), />旧标签<\/button>/);
 });
 
-// 2. 新建组 + 组名空 → undefined（调用方提示并停下，不静默进未分组）
-nodes.rtNewName.value = "   ";
-check("rt: 组名空 → undefined", api.groupFrom("rt"), undefined);
+test('新建分组表单结束后，空组只显示一个新建标签入口', () => {
+  const {state, api} = picker();
+  state.readerTagEditor = {kind:'group', draft:'新组'};
+  assert.match(api.readerTagPickerHTML([], null), /创建分组/);
+  assert.doesNotMatch(api.readerTagPickerHTML([], null), /rtNewTag/);
+  state.groups.push({id:'new', name:'新组', tags:[]});
+  api.selectReaderGroup('new');
+  const panel = api.readerTagPickerHTML([], null);
+  assert.match(panel, /<option value="new" selected>/);
+  assert.match(panel, />＋ 新建标签<\/button>/);
+  assert.doesNotMatch(panel, /rt-quick|<form/);
+});
 
-// 3. 回到选组模式：未分组 / 选中某个组
-api.setNewGroupMode(false);
-nodes.rtGroup.value = "";
-check("rt: 选未分组 → {id:null}", api.groupFrom("rt"), { id: null });
-
-nodes.rtGroup.value = "grp_x";
-check("rt: 选组 → {id}", api.groupFrom("rt"), { id: "grp_x" });
-
-// 4. 面板重建后控件不在 → null，调用方不猜
-api.setNewGroupMode(true);
-delete fields["rtNewName"];
-delete nodes["rtNewName"];
-check("rt: 控件不在 → null", api.groupFrom("rt"), null);
-
-// 5. 「＋ 新建组…」是下拉里的哨兵值，不是组 id
-api.setNewGroupMode(false);
-nodes.rtGroup.value = "__new";
-check("rt: 选到「新建组…」→ null（等面板切换）", api.groupFrom("rt"), null);
-
-if (failures) {
-  console.error("\n" + failures + " 项失败");
-  process.exit(1);
-}
-console.log("\n全部通过");
+test('组内展示全部标签，已加气泡禁用，加号在末尾', () => {
+  const {api} = picker();
+  const tags = Array.from({length:15}, (_, i) => ({name:'Tag ' + i, count:15 - i}));
+  const panel = api.readerGroupTagsHTML(['Tag 5'], null, {name:'方法', tags});
+  assert.equal((panel.match(/data-act="rt-quick"/g) || []).length, 15);
+  assert.match(panel, /data-name="Tag 5"[^>]* disabled aria-label="Tag 5，已添加"[^>]*><span[^>]*>✓/);
+  assert.match(panel, /id="rtNewTag"[^>]*>＋<\/button><\/div>$/);
+  const updated = api.readerGroupTagsHTML([], null, {name:'方法', tags:tags.map(tag => ({...tag, count:0}))});
+  const order = markup => Array.from(markup.matchAll(/data-name="([^"]+)"/g), match => match[1]);
+  assert.deepEqual(order(panel), order(updated));
+});

@@ -82,6 +82,8 @@ class TagIn(BaseModel):
     # 只在 facet="topic" 时生效；都给或都不给都合法（都不给 = 未分组）
     group_id: str | None = None
     group_name: str | None = Field(default=None, max_length=120)
+    # 阅读器使用明确的分组，检查已有同名标签的归属。
+    require_group_match: bool = False
 
 
 class GroupIn(BaseModel):
@@ -402,7 +404,14 @@ def add_tag(item_id: str, payload: TagIn) -> dict:
                 payload.name,
                 group_id=payload.group_id,
                 group_name=payload.group_name,
+                require_group_match=payload.require_group_match,
             )
+        except repo.TagGroupMismatch as exc:
+            raise HTTPException(status_code=409, detail={
+                "tag_name": exc.tag_name,
+                "group_id": exc.group_id,
+                "group_name": exc.group_name,
+            }) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     finally:

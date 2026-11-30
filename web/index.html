@@ -403,8 +403,6 @@
     font-size:11px;
   }
   .qtag:hover{background:color-mix(in srgb,var(--c) 16%,transparent);border-color:color-mix(in srgb,var(--c) 46%,transparent)}
-  .qtag b{font-weight:600;font-size:9.5px;opacity:.6}
-  .qtag.has{opacity:.42;cursor:default}
   /* chat */
   .dbody.chat{display:flex;flex-direction:column;overflow:hidden;padding:0}
   .chat-top{padding:12px 20px 0;flex:none}
@@ -746,20 +744,23 @@
   .rs-lab{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:600;display:flex;align-items:center;gap:6px}
   .rs-lab .hint{letter-spacing:0;text-transform:none;font-weight:400;color:var(--muted-2);font-size:9.5px}
   .rs-lab .sp{margin-left:auto}
-  .rs-tags{display:flex;flex-wrap:wrap;gap:4px}
-  .rs-add{display:flex;gap:5px;margin-top:5px}
-  .rs-add select{
-    flex:0 1 38%;min-width:0;height:30px;border:1px solid var(--line);border-radius:7px;
-    background:var(--panel-2);font-size:11.5px;padding:0 6px;outline:none;color:var(--ink);
+  .rs-tags,.rs-quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .rs-tags .tag{min-height:26px;height:auto;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .rs-tags .tagx{align-self:stretch;flex:none;min-width:20px}
+  .rs-tag-picker{border-top:1px solid var(--line);padding-top:12px}
+  .rs-add{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+  .rs-add :is(input,select){
+    flex:1;min-width:0;height:34px;border:1px solid var(--line-2);border-radius:7px;
+    background:var(--panel-2);padding:0 9px;font-size:12px;color:var(--ink)
   }
-  .rs-add input{flex:1;min-width:0;height:30px;border:1px solid var(--line);border-radius:7px;background:var(--panel-2);padding:0 9px;font-size:11.5px;outline:none}
-  .rs-add :is(input,select):focus{border-color:var(--accent);background:var(--panel);box-shadow:0 0 0 3px var(--accent-soft)}
-  .rs-add .btn{flex:none;height:30px;padding:0 9px;white-space:nowrap}
-  .rs-groupbar{margin:5px 0 0}
-  .rs-groupbar input{flex:1;min-width:0;height:30px}
-  .rs-quick{display:flex;flex-wrap:wrap;gap:5px}
-  .rs-empty{font-size:10.5px;color:var(--muted-2);line-height:1.6;margin:6px 0 0}
-  .qtag.sm{height:22px;font-size:10.5px;padding:0 7px}
+  .rs-add .btn{flex:none;min-height:32px;padding:0 9px;white-space:nowrap}
+  .rs-add .linkbtn{white-space:nowrap}
+  .rs-quick .qtag{min-height:30px;height:auto;max-width:100%;padding:4px 10px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+  .rs-quick .qtag:disabled{color:var(--muted);background:color-mix(in srgb,var(--c) 4%,var(--panel));border-color:var(--line);cursor:default}
+  .rs-quick .rs-plus{min-width:30px;justify-content:center;color:var(--muted);background:transparent;border:1px dashed var(--line-2)}
+  .rs-quick .rs-plus:not(:disabled):hover{color:var(--accent-2);background:var(--accent-soft);border-color:var(--accent)}
+  .reader-tags-pane :is(button,input,select):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .rs-message{margin:6px 0 0;color:var(--warn);font-size:11px;line-height:1.5}
   .rs-st{font-size:10.5px;padding:3px 8px;border:1px solid var(--line);border-radius:99px;color:var(--muted);background:var(--panel-2)}
   .rs-st.on{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));color:var(--accent-2);font-weight:650}
   .rpage{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:66px;text-align:center}
@@ -1015,7 +1016,7 @@ const state = {
   groupSel:null,      // 阅读器打标面板当前的组 id
   readerTags:true,    // 阅读器右侧的打标栏是否展开
   readerAiOpen:false,
-  readerGroupNew:false,  // 阅读器侧栏正在内联新建组（全应用唯一的组状态）
+  readerTagEditor:null,
   readerItemId:null   // 阅读器里正在读的条目（loadPdf 完成前也有效）
 };
 
@@ -1784,116 +1785,81 @@ function topicColor(name){
   return 'var(--c-topic)';
 }
 
-/* 打标只有一个面板：阅读器右侧栏。组状态也只有一份。 */
-function isNewGroupMode(){
-  return !!state.readerGroupNew;
-}
-
-function setNewGroupMode(on){
-  state.readerGroupNew = !!on;
-}
-
 function groupPickerHTML(){
-  if(isNewGroupMode()){
-    return '<div class="groupbar rs-groupbar">' +
-      '<input id="rtNewName" placeholder="新组名，如「功放组」" autocomplete="off" maxlength="120">' +
-      '<button class="btn primary" data-act="create-group">建组</button>' +
-      '<button class="linkbtn" data-act="cancel-new-group">取消</button>' +
-    '</div>';
+  const groups = [...state.groups];
+  if(state.unfiled.length || state.groupSel === Retrieval.UNFILED){
+    groups.push(findGroupDef(Retrieval.UNFILED));
   }
-  const groups = state.groups || [];
-  const pick = state.groupSel;
-  const opts = ['<option value="">未分组</option>'].concat(
-    groups.map(g => '<option value="' + g.id + '"' + (g.id === pick ? ' selected' : '') + '>'
-      + esc(g.name) + '</option>')
-  ).concat(['<option value="__new">＋ 新建组…</option>']).join('');
-  return '<select id="rtGroup" aria-label="标签所属的组">' + opts + '</select>';
+  const opts = groups.map(g => '<option value="' + esc(g.id) + '"' +
+    (g.id === state.groupSel ? ' selected' : '') + '>' + esc(g.name) + '</option>').join('');
+  return '<div class="rs-add">' + (groups.length ?
+    '<select id="rtGroup" aria-label="标签分组"' + (state.readerTagEditor?.busy ? ' disabled' : '') + '><option value="" disabled' +
+    (state.groupSel ? '' : ' selected') + '>选择分组</option>' + opts + '</select>' : '') +
+    '<button id="rtNewGroup" class="' + (groups.length ? 'linkbtn' : 'btn primary') +
+    '" data-act="rt-new-group">＋ 新建分组</button></div>';
 }
 
-/**
- * 读出阅读器侧栏当前要归入的组。
- *
- * 返回 `{id}` / `{id:null}`（未分组） / `{id:null, name, isNew:true}`（新建组）。
- * 新建组模式下**组名没填就返回 undefined**，让调用方提示并停下，
- * 而不是静默把标签丢进未分组——这正是标签建不出组的根源。
- * `null` = 控件不在（面板正在切换），调用方不猜。
- */
-function groupFrom(){
-  if(isNewGroupMode()){
-    const input = $('#rtNewName');
-    if(!input) return null;
-    const name = input.value.trim();
-    return name ? { id:null, name:name, isNew:true } : undefined;
-  }
-  const sel = $('#rtGroup');
-  if(!sel) return null;
-  const value = sel.value;
-  if(!value) return { id:null };
-  if(value === '__new') return null;
-  return { id:value };
-}
-
-/* ---------- 打标加速：上次用过的组 + 本组快捷标签 ---------- */
 function loadGroupPref(){
   try{
     const saved = localStorage.getItem('colophon.group');
-    if(saved && (state.groups || []).some(g => g.id === saved)) return saved;
+    if(saved === Retrieval.UNFILED ? state.unfiled.length : saved && findGroupDef(saved)) return saved;
   }catch(err){ /* localStorage 不可用时退化为不记忆 */ }
   return null;
 }
 
 function rememberGroup(id){
   if(!id) return;
+  state.groupSel = id;
   try{ localStorage.setItem('colophon.group', id); }catch(err){}
 }
 
-function currentGroup(){
-  if(!state.groupSel) return null;
-  return (state.groups || []).find(g => g.id === state.groupSel) || null;
+function selectReaderGroup(id){
+  rememberGroup(id);
+  state.readerTagEditor = null;
 }
 
-function quickTagsHTML(p){
-  const g = currentGroup();
-  const emptyCls = 'rs-quick rs-empty';
-  if(!g){
-    if(!(state.groups || []).length){
-      return '<p class="' + emptyCls + '">还没有组。先建一个组，之后同类标签就能一键加。</p>';
-    }
-    return '<p class="' + emptyCls + '">现在归入的是「未分组」。选一个组，里面的标签就会排在这里供一键复用。</p>';
-  }
-  if(!g.tags.length){
-    return '<p class="' + emptyCls + '">「' + esc(g.name) + '」还是空的。第一次打标签后，它会出现在这里供下次一键复用。</p>';
-  }
-  const onPaper = new Set(p.tags.topic);
-  const picks = g.tags
-    .slice()
-    .sort((a,b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'))
-    .slice(0, 12);
-  return '<div class="rs-quick">' + picks.map(function(t){
+function focusReaderGroupTags(){
+  ($('.rs-quick [data-act="rt-quick"]:not(:disabled)') || $('#rtNewTag') || $('#rtGroup'))?.focus();
+}
+
+function readerGroupTagsHTML(existing, pending, g){
+  const onPaper = new Set(existing);
+  const tags = g.tags.slice().sort((a,b) => a.name.localeCompare(b.name, 'zh'));
+  return '<div class="rs-quick" role="group" aria-label="' + esc(g.name) + '的标签">' + tags.map(function(t){
     const has = onPaper.has(t.name);
-    return '<button class="qtag sm' + (has ? ' has' : '') + '"' +
+    return '<button class="qtag' + (has ? ' has' : '') + '"' +
       ' data-act="rt-quick" data-name="' + esc(t.name) + '"' +
-      ' style="--c:' + (g.color || 'var(--c-topic)') + '"' +
-      (has ? ' disabled' : '') +
-      ' title="' + esc(t.name) + ' · 已有 ' + t.count + ' 篇">' +
-      esc(t.name) + '<b>' + t.count + '</b>' +
+      ' style="--c:' + esc(g.color || t.color || 'var(--c-topic)') + '"' +
+      (has || pending?.has(t.name) ? ' disabled aria-label="' + esc(t.name) + (has ? '，已添加' : '，保存中') + '"' : '') +
+      (t.definition ? ' title="' + esc(t.definition) + '"' : '') + '>' +
+      (has ? '<span aria-hidden="true">✓</span>' : '') + esc(t.name) +
     '</button>';
-  }).join('') + '</div>';
+  }).join('') + '<button id="rtNewTag" class="qtag rs-plus" data-act="rt-new-tag"' +
+    ' aria-label="新建标签" title="新建标签">' + (tags.length ? '＋' : '＋ 新建标签') + '</button></div>';
 }
 
-/* 阅读器输入框的补全：按当前组优先排列 */
-function paintQuickOptions(listId){
-  const list = $('#' + listId);
-  if(!list) return;
-  const g = currentGroup();
-  const inGroup = g ? g.tags.map(t => t.name) : [];
-  const rest = (state.groups || [])
-    .filter(x => !g || x.id !== g.id)
-    .flatMap(x => x.tags.map(t => t.name))
-    .concat((state.unfiled || []).map(t => t.name))
-    .filter(n => inGroup.indexOf(n) === -1);
-  const all = inGroup.concat(rest);
-  list.innerHTML = all.map(n => '<option value="' + esc(n) + '"></option>').join('');
+function readerTagPickerHTML(existing, pending){
+  const editor = state.readerTagEditor;
+  const group = findGroupDef(state.groupSel);
+  const creatingGroup = editor?.kind === 'group';
+  let body = creatingGroup ? '' : groupPickerHTML() + (group ? readerGroupTagsHTML(existing, pending, group) : '');
+  if(editor){
+    const label = creatingGroup ? '分组名称' : '标签名称';
+    const submit = creatingGroup ? '创建分组' : '创建并添加';
+    body += '<form id="rtEditor" class="rs-add">' +
+      '<input id="rtName" aria-label="' + label + '" placeholder="' + label +
+      '" autocomplete="off" maxlength="120" value="' + esc(editor.draft) + '"' +
+      (editor.busy ? ' readonly' : '') + '>' +
+      '<button class="btn primary" type="submit"' + (editor.busy ? ' disabled' : '') + '>' +
+      (editor.busy ? '保存中…' : submit) + '</button>' +
+      '<button class="linkbtn" type="button" data-act="rt-cancel-editor"' +
+      (editor.busy ? ' disabled' : '') + '>取消</button></form>';
+    if(editor.message){
+      body += '<p id="rtMessage" class="rs-message" role="status">' + esc(editor.message) +
+        (editor.groupId && findGroupDef(editor.groupId) ? ' <button class="linkbtn" data-act="rt-switch-group">切换到该组</button>' : '') + '</p>';
+    }
+  }
+  return '<div class="rs-tag-picker"><div class="rs-lab">添加标签</div>' + body + '</div>';
 }
 /* ---------- 阅读器右侧打标栏 ---------- */
 function readerPaper(){
@@ -1920,9 +1886,9 @@ function readerAISession(){
 function renderReaderSide(){
   const el = $('#readerSide');
   const tagsPane = $('.reader-tags-pane', el);
-  const oldNote = $('#readerNote', el);
-  const noteFocused = oldNote && document.activeElement === oldNote;
-  const noteScroll = oldNote?.scrollTop ?? 0;
+  const active = document.activeElement;
+  const inTagsPane = tagsPane.contains(active);
+  const activeId = inTagsPane ? active.id : '';
   const tagsOn = state.readerTags !== false;
   const layoutChanged = el.hidden !== !tagsOn;
   el.hidden = !tagsOn;
@@ -1933,14 +1899,14 @@ function renderReaderSide(){
   const tagsScroll = tagsPane.scrollTop;
 
   const p = readerPaper();
-  const existing = p ? p.tags.topic : [];
-  const newGroupMode = isNewGroupMode();
-  const groupPicker = p ? groupPickerHTML() : '';
+  const pending = p ? readerPendingTags.get(p.id) : null;
+  const existing = p ? [...new Set([...p.tags.topic, ...Array.from(pending || [])
+    .filter(([, adding]) => adding).map(([name]) => name)])] : [];
   const tagsHTML = !p
     ? '<p class="rs-now">这一篇不在书库里，无法打标。</p>'
     :
     '<div>' +
-      '<div class="rs-lab">标签 <span class="hint">' + (existing.length ? existing.length + ' 个' : '还没打') + '</span>' +
+      '<div class="rs-lab">本文标签 <span class="hint">' + (existing.length ? existing.length + ' 个' : '') + '</span>' +
         '<button class="linkbtn sp" data-act="rt-open-lib">标签库</button>' +
         '<button class="rs-st' + (p.starred ? ' on' : '') + '" data-act="rt-star">' +
           (p.starred ? '★ 已标' : '☆ 标星') + '</button>' +
@@ -1953,23 +1919,15 @@ function renderReaderSide(){
               return '<span class="tag" style="--c:' + topicColor(t) + '"' +
                 (def ? ' title="' + esc(def) + '"' : '') + '>' +
                 '<span class="taglabel">' + esc(t) + '</span>' +
-                '<button class="tagx" data-act="rt-del-tag" data-name="' + esc(t) + '" title="从这篇移除">×</button>' +
+                '<button class="tagx" data-act="rt-del-tag" data-name="' + esc(t) +
+                '" aria-label="从本文移除标签「' + esc(t) + '」" title="从本文移除"' +
+                (pending?.has(t) ? ' disabled' : '') + '>×</button>' +
               '</span>';
             }).join('')
           : '<span class="none">还没有标签</span>') +
       '</div>' +
     '</div>' +
-    '<div>' +
-      '<div class="rs-lab">新标签</div>' +
-      (newGroupMode ? groupPicker : '') +
-      '<div class="rs-add">' +
-        (newGroupMode ? '' : groupPicker) +
-        '<input id="rtValue" list="rtList" placeholder="输入标签" aria-label="新标签" autocomplete="off">' +
-        '<datalist id="rtList"></datalist>' +
-        '<button class="btn primary" data-act="rt-add">加上</button>' +
-      '</div>' +
-      quickTagsHTML(p) +
-    '</div>' +
+    readerTagPickerHTML(existing, pending) +
     '<section id="readerNoteSection"' + (canEditReaderNote(p.id) ? '' : ' hidden') + '>' +
       '<label class="rs-lab" for="readerNote">我的笔记 <span class="hint">' + (apiOnline ? '自动保存' : '未连接') + '</span></label>' +
       '<textarea class="note" id="readerNote" data-item-id="' + esc(p.id) + '" rows="5" placeholder="摘录、疑问、可以借鉴的地方…">\n' + esc(p.note) + '</textarea>' +
@@ -1977,21 +1935,25 @@ function renderReaderSide(){
 
   tagsPane.innerHTML = tagsHTML;
 
-  const note = $('#readerNote', el);
-  if(noteFocused && note && oldNote.dataset.itemId === p.id && canEditReaderNote(p.id)){
-    note.focus({preventScroll:true});
-    note.setSelectionRange(oldNote.selectionStart, oldNote.selectionEnd, oldNote.selectionDirection);
-    note.scrollTop = noteScroll;
+  const nextActive = activeId ? document.getElementById(activeId) :
+    inTagsPane && active.dataset.name ? $$("[data-act='" + active.dataset.act + "']", tagsPane)
+      .find(button => button.dataset.name === active.dataset.name) : null;
+  if(nextActive && !nextActive.closest('[hidden]') &&
+     (activeId !== 'readerNote' || active.dataset.itemId === p?.id)){
+    nextActive.focus({preventScroll:true});
+    if(typeof active.selectionStart === 'number'){
+      nextActive.setSelectionRange(active.selectionStart, active.selectionEnd, active.selectionDirection);
+      nextActive.scrollTop = active.scrollTop;
+    }
   }
   tagsPane.scrollTop = tagsScroll;
-  if(p) paintQuickOptions('rtList');
 }
 
 function toggleReaderSide(){
   state.readerTags = state.readerTags === false;
   if(!state.readerTags && state.readerAiOpen) closeReaderAI(false);
   renderReaderSide();
-  const target = state.readerTags ? $('#rtValue') : $('#readerTagsBtn');
+  const target = state.readerTags ? ($('#rtName') || $('#rtGroup') || $('#rtNewGroup')) : $('#readerTagsBtn');
   target?.focus({preventScroll:true});
 }
 
@@ -2044,32 +2006,151 @@ function closeReaderAI(restoreFocus = true){
   if(restoreFocus) $('#readerAiLauncher .multi-ai-trigger')?.focus({preventScroll:true});
 }
 
-async function readerAddTag(){
-  const p = readerPaper();
-  const input = $('#rtValue');
-  if(!p || !input) return;
-  const value = input.value.trim();
-  if(!value){ input.focus(); return; }
-  const ok = await addTag('topic', value, p.id);
-  if(ok) input.value = '';
+function openReaderTagEditor(kind){
+  if(state.readerTagEditor?.busy) return;
+  if(state.readerTagEditor?.kind !== kind) state.readerTagEditor = {kind, draft:'', message:''};
   renderReaderSide();
-  setTimeout(function(){ const i = $('#rtValue'); if(i) i.focus(); }, 0);
-  return ok;
+  $('#rtName')?.focus();
 }
 
-function readerRemoveTag(name){
-  const p = readerPaper();
-  if(!p || !name) return;
-  p.topicIds = (p.topicIds || []).filter((id,i) => p.tags.topic[i] !== name);
-  p.tags.topic = p.tags.topic.filter(function(t){ return t !== name; });
+function cancelReaderTagEditor(){
+  const editor = state.readerTagEditor;
+  if(!editor || editor.busy) return;
+  state.readerTagEditor = null;
   renderReaderSide();
-  renderAll();
-  if(!apiOnline) return;
-  fetch('/api/items/' + encodeURIComponent(p.id) + '/tags?facet=topic&name=' +
-    encodeURIComponent(name), {method:'DELETE'})
-    .then(function(res){ if(!res.ok) throw new Error('save'); return refreshPapers(); })
-    .then(function(){ renderReaderSide(); })
-    .catch(function(){ toast('保存失败，改动只在本页'); });
+  $(editor.kind === 'group' ? '#rtNewGroup' : '#rtNewTag')?.focus({preventScroll:true});
+}
+
+async function submitReaderTagEditor(){
+  const editor = state.readerTagEditor;
+  const paper = readerPaper();
+  if(!editor || editor.busy || !paper) return;
+  const name = editor.draft.trim();
+  const creatingGroup = editor.kind === 'group';
+  const groupId = state.groupSel;
+  editor.groupId = null;
+  if(!name){
+    editor.message = creatingGroup ? '请输入分组名称。' : '请输入标签名称。';
+    renderReaderSide();
+    $('#rtName')?.focus();
+    return;
+  }
+
+  if(!creatingGroup && !findGroupDef(groupId)){
+    editor.message = '请先选择标签分组。';
+    renderReaderSide();
+    $('#rtName')?.focus();
+    return;
+  }
+
+  editor.busy = true;
+  editor.message = '';
+  renderReaderSide();
+  try{
+    if(creatingGroup){
+      // SQLite NOCASE folds ASCII letters only.
+      const foldName = value => value.replace(/[A-Z]/g, letter => letter.toLowerCase());
+      const duplicate = state.groups.find(group => foldName(group.name) === foldName(name));
+      if(duplicate) throw Object.assign(new Error('「' + duplicate.name + '」已存在。'), {groupId:duplicate.id});
+      const group = await requestTagGroup(name);
+      const active = state.readerTagEditor === editor;
+      if(active) selectReaderGroup(group.id);
+      renderAll();
+      if(state.readerOpen) renderReaderSide();
+      if(active) $('#rtNewTag')?.focus();
+      return;
+    }
+    await saveReaderTag(paper, name, {groupId});
+    if(state.readerTagEditor !== editor) return;
+    state.readerTagEditor = null;
+    renderReaderSide();
+    $('#rtNewTag')?.focus();
+  }catch(error){
+    if(state.readerTagEditor !== editor) return;
+    editor.busy = false;
+    editor.message = error instanceof TypeError ? '保存失败，请重试。' : error.message;
+    editor.groupId = error.groupId;
+    renderReaderSide();
+    $('#rtName')?.focus();
+  }
+}
+
+const readerPendingTags = new Map();
+let readerTagWrites = Promise.resolve();
+
+async function saveReaderTag(paper, name, {groupId, remove = false, quick = false}){
+  if(!apiOnline) throw new Error('未连接本地服务，请重试');
+  const pending = readerPendingTags.get(paper.id) || new Map();
+  readerPendingTags.set(paper.id, pending);
+  if(pending.has(name)) throw new Error('这个标签正在保存，请稍后重试');
+  // A quick add shows the chip while its write is queued.
+  pending.set(name, quick);
+  renderReaderSide();
+
+  const save = readerTagWrites.then(async () => {
+    const url = '/api/items/' + encodeURIComponent(paper.id) + '/tags';
+    const res = remove ? await fetch(url + '?' + new URLSearchParams({facet:'topic', name}), {method:'DELETE'}) :
+      await fetch(url, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({facet:'topic', name, group_id:groupId === Retrieval.UNFILED ? null : groupId,
+           require_group_match:true})
+      });
+    if(res.status === 409){
+      const {detail} = await res.json();
+      await refreshGroups();
+      throw Object.assign(new Error('标签「' + detail.tag_name + '」已在「' + detail.group_name + '」中'), {
+        groupId:detail.group_id || Retrieval.UNFILED
+      });
+    }
+    if(!res.ok) throw new Error('标签保存失败，请重试');
+    const saved = await res.json();
+    removeDeletedTagsFromPapers([saved]);
+    const current = PAPERS.find(p => p.id === paper.id);
+    if(current){
+      current.tags.topic = saved.tags.topic;
+      current.topicIds = saved.topicIds;
+      current.needsReview = saved.needsReview;
+    }
+    if(!await refreshGroups() && !remove){
+      const group = findGroupDef(groupId);
+      const index = saved.tags.topic.indexOf(name);
+      const id = saved.topicIds[index];
+      if(group && id && !findTagById(id)){
+        group.tags.push({id, name, count:1});
+        if(groupId !== Retrieval.UNFILED) group.count = group.tags.length;
+      }
+    }
+  });
+  readerTagWrites = save.catch(() => {});
+  try{
+    await save;
+  }finally{
+    pending.delete(name);
+    if(!pending.size) readerPendingTags.delete(paper.id);
+    renderAll();
+    if(state.readerOpen) renderReaderSide();
+  }
+}
+
+async function editReaderPaperTag(el, remove = false){
+  const p = readerPaper();
+  if(!p || el.disabled) return;
+  const name = el.dataset.name;
+  const tags = $$('.rs-quick [data-act="rt-quick"]');
+  const index = tags.indexOf(el);
+  const nextName = tags.slice(index + 1).find(button => !button.disabled)?.dataset.name;
+  try{
+    const saving = saveReaderTag(p, name, {groupId:state.groupSel, remove, quick:!remove});
+    if(remove){
+      ($('#rtGroup') || $('#rtNewGroup'))?.focus({preventScroll:true});
+    }else{
+      const available = $$('.rs-quick [data-act="rt-quick"]:not(:disabled)');
+      (available.find(button => button.dataset.name === nextName) || $('#rtNewTag'))?.focus({preventScroll:true});
+    }
+    await saving;
+  }catch(error){
+    toast(esc(error instanceof TypeError ? '标签保存失败，请重试' : error.message));
+  }
 }
 
 function aiScope(){
@@ -3530,86 +3611,6 @@ function scheduleSave(itemId, patch){
   }, 600);
 }
 
-async function addTag(facet, value, itemId, opts){
-  const p = itemId ? PAPERS.find(x => x.id === itemId) : PAPERS.find(x => x.id === state.paperId);
-  if(!p || !value) return false;
-  value = value.trim();
-  if(!value) return false;
-  if(p.tags[facet].indexOf(value) !== -1){
-    toast('这篇已经有「' + esc(value) + '」了');
-    return false;
-  }
-
-  let target = null;
-  if(facet === 'topic'){
-    if(opts && opts.keepGroup){
-      // 快捷打标沿用标签在库里的分组。
-      target = { id:null };
-    } else {
-      target = groupFrom();
-      if(target === undefined){
-        toast('新组还没名字。填好组名再按回车，或点「取消」回到选组。');
-        const nameInput = $('#rtNewName');
-        if(nameInput) nameInput.focus();
-        return false;
-      }
-      if(target === null){
-        toast('还没选定组，请先选一个组或新建组。');
-        return false;
-      }
-    }
-  }
-
-  // 先落本地，界面立刻有反馈
-  if(facet === 'year') p.tags.year = [value];
-  else p.tags[facet].push(value);
-
-  if(!apiOnline){
-    renderAll();
-    toast('未连接本地服务，改动只在本页');
-    return true;
-  }
-
-  try{
-    const res = await fetch('/api/items/' + encodeURIComponent(p.id) + '/tags', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({
-        facet: facet,
-        name: value,
-        group_id: target.id || undefined,
-        group_name: target.name || undefined
-      })
-    });
-    if(!res.ok) throw new Error('save');
-    // 新建组成功后，面板切回选组模式，并把新组设为当前组
-    if(target.isNew && target.name){
-      await refreshGroups();
-      const created = (state.groups || []).find(function(g){ return g.name === target.name; });
-      if(created){
-        state.groupSel = created.id;
-        rememberGroup(created.id);
-      }
-      setNewGroupMode(false);
-    }
-    await refreshPapers();
-    await refreshGroups();
-    renderAll();
-    if(state.readerOpen) renderReaderSide();
-    toast('已加入 <b>' + labelOf(facet) + '：' + esc(value) + '</b>' +
-      (target.isNew && target.name ? '，新组「' + esc(target.name) + '」' : ''));
-    return true;
-  }catch(err){
-    // 落库失败：把本地加上的撤回，界面不能显示一条没存住的数据
-    if(facet === 'year') p.tags.year = [];
-    else p.tags[facet] = p.tags[facet].filter(function(t){ return t !== value; });
-    renderAll();
-    if(state.readerOpen) renderReaderSide();
-    toast('保存失败，改动已撤回');
-    return false;
-  }
-}
-
 /* ---------- 组 ---------- */
 const deletedTagIds = new Set();
 
@@ -3629,11 +3630,8 @@ async function refreshGroups(){
     const filters = state.searchFacets.groupFilters;
     Object.keys(filters).forEach(id => { if(!valid.has(id)) delete filters[id]; });
     state.eval = null;
-    // 记住的组被删了：清掉，回落到未分组，不把标签静默塞进别的组
-    if(state.groupSel && !state.groups.some(g => g.id === state.groupSel)){
-      state.groupSel = null;
-    }
-    if(!state.groupSel) state.groupSel = loadGroupPref();
+    if(!findGroupDef(state.groupSel)) state.groupSel = loadGroupPref();
+    return true;
   }catch(err){ /* 组读不到不影响主流程 */ }
 }
 
@@ -3643,22 +3641,26 @@ async function fetchTags(){
   return res.json();
 }
 
+async function requestTagGroup(name, color){
+  if(!apiOnline) throw new Error('未连接本地服务，请重试');
+  const res = await fetch('/api/groups', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name, color})
+  });
+  if(!res.ok) throw new Error('分组创建失败，请重试');
+  const group = await res.json();
+  if(!await refreshGroups() && !findGroupDef(group.id)){
+    state.groups.push({...group, color:color || '', tags:[], count:0});
+  }
+  return group;
+}
+
 async function createGroup(name, color){
-  if(!apiOnline){ toast('未连接本地服务'); return null; }
   try{
-    const res = await fetch('/api/groups', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({name: name, color: color || undefined})
-    });
-    if(!res.ok) throw new Error('group');
-    const data = await res.json();
-    await refreshGroups();
-    state.groupSel = data.id;
-    rememberGroup(data.id);
-    return data.id;
+    const group = await requestTagGroup(name, color);
+    rememberGroup(group.id);
+    return group.id;
   }catch(err){
-    toast('建组失败，请重试');
+    toast(esc(err instanceof TypeError ? '分组创建失败，请重试' : err.message));
     return null;
   }
 }
@@ -3954,27 +3956,6 @@ async function setTagDefinition(tagId, definition){
   }catch(err){
     toast('保存失败，请重试');
   }
-}
-
-async function commitNewGroup(){
-  const input = $('#rtNewName');
-  const name = input ? input.value.trim() : '';
-  if(!name){
-    toast('组名不能为空');
-    if(input) input.focus();
-    return;
-  }
-  const id = await createGroup(name);
-  if(!id) return;
-  setNewGroupMode(false);
-  state.groupSel = id;
-  renderAll();
-  if(state.readerOpen) renderReaderSide();
-  toast('已新建组 <b>' + esc(name) + '</b>');
-  setTimeout(function(){
-    const i = $('#rtValue');
-    if(i) i.focus();
-  }, 0);
 }
 
 function syncScope(ps){
@@ -4325,16 +4306,8 @@ document.addEventListener('click', function(e){
     confirmCleanBatch();
     return;
   }
-  else if(act === 'create-group'){
-    commitNewGroup();
-  }
   else if(act === 'new-group'){
     openLibraryDialog('create-group', null, '');
-  }
-  else if(act === 'cancel-new-group'){
-    setNewGroupMode(false);
-    renderAll();
-    if(state.readerOpen) renderReaderSide();
   }
   /* ---------- 阅读器里的打标签 ---------- */
   else if(act === 'reader-tags'){ toggleReaderSide(); }
@@ -4352,20 +4325,19 @@ document.addEventListener('click', function(e){
       focusReaderAI();
     }
   }
-  else if(act === 'rt-add'){
-    readerAddTag();
-    return;
+  else if(act === 'rt-new-group'){ openReaderTagEditor('group'); }
+  else if(act === 'rt-new-tag'){ openReaderTagEditor('tag'); }
+  else if(act === 'rt-cancel-editor'){ cancelReaderTagEditor(); }
+  else if(act === 'rt-switch-group'){
+    const groupId = state.readerTagEditor?.groupId;
+    if(groupId){ selectReaderGroup(groupId); renderReaderSide(); focusReaderGroupTags(); }
   }
   else if(act === 'rt-quick'){
-    const p = readerPaper();
-    if(!p || el.disabled) return;
-    addTag('topic', el.dataset.name, p.id, {keepGroup:true}).then(function(){
-      renderReaderSide();
-    });
+    editReaderPaperTag(el);
     return;
   }
   else if(act === 'rt-del-tag'){
-    readerRemoveTag(el.dataset.name);
+    editReaderPaperTag(el, true);
     return;
   }
   else if(act === 'rt-star'){
@@ -4517,6 +4489,11 @@ document.addEventListener('click', function(e){
 });
 
 document.addEventListener('submit', function(e){
+  if(e.target.id === 'rtEditor'){
+    e.preventDefault();
+    submitReaderTagEditor();
+    return;
+  }
   if(e.target.id === 'tagRenameForm'){
     e.preventDefault();
     submitTagRename(state.dialog);
@@ -4569,16 +4546,11 @@ document.addEventListener('change', function(e){
     renderAll();
   }
   if(e.target.id === 'rtGroup'){
-    if(e.target.value === '__new'){
-      setNewGroupMode(true);
+    if(findGroupDef(e.target.value)){
+      selectReaderGroup(e.target.value);
       renderReaderSide();
-      setTimeout(function(){ const i = $('#rtNewName'); if(i) i.focus(); }, 0);
-      return;
     }
-    state.groupSel = e.target.value || null;
-    if(state.groupSel) rememberGroup(state.groupSel);
-    renderReaderSide();
-    setTimeout(function(){ const i = $('#rtValue'); if(i) i.focus(); }, 0);
+    return;
   }
   if(e.target.matches('[data-import-check]') && !importView.importing){
     const path = e.target.dataset.path;
@@ -4596,6 +4568,15 @@ document.addEventListener('change', function(e){
 });
 
 document.addEventListener('input', function(e){
+  if(e.target.id === 'rtName'){
+    if(state.readerTagEditor){
+      state.readerTagEditor.draft = e.target.value;
+      state.readerTagEditor.message = '';
+      state.readerTagEditor.groupId = null;
+      $('#rtMessage')?.remove();
+    }
+    return;
+  }
   if(e.target.id === 'tagRenameInput'){
     state.dialog.draft = e.target.value;
     return;
@@ -4735,13 +4716,15 @@ document.addEventListener('keydown', function(e){
     if(e.target.closest('#readerAiPanel')) return;
   }
   if(state.readerOpen && !state.modalOpen){
-    // 正在侧栏输入时，Esc 只退出输入框，不关阅读器——否则打了一半的标签会丢
-    if(e.key === 'Escape' && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
-      document.activeElement.blur();
+    if(e.isComposing || e.keyCode === 229) return;
+    if(e.key === 'Escape'){
+      e.preventDefault();
+      if(state.readerTagEditor && e.target.closest('.rs-tag-picker')) cancelReaderTagEditor();
+      else if(e.target.matches('input,textarea,select')) e.target.blur();
+      else closeReader();
       return;
     }
-    if(e.key === 'Escape'){ e.preventDefault(); closeReader(); return; }
-    if(e.target.id === 'readerNote') return;
+    if(e.target.closest('.reader-tags-pane') || e.ctrlKey || e.metaKey || e.altKey) return;
     if(e.key === 'ArrowRight'){ e.preventDefault(); goToPage(pdfView.current + 1, true); return; }
     if(e.key === 'ArrowLeft'){ e.preventDefault(); goToPage(pdfView.current - 1, true); return; }
     if(e.key === '+' || e.key === '='){ e.preventDefault(); zoomBy(1.15); return; }
@@ -4780,16 +4763,6 @@ document.addEventListener('keydown', function(e){
   if(e.key === '/' && !state.modalOpen && !state.readerOpen && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
     e.preventDefault();
     $('#search').focus();
-  }
-  if(e.key === 'Enter' && e.target.id === 'rtValue'){
-    e.preventDefault();
-    readerAddTag();
-    return;
-  }
-  if(e.key === 'Enter' && e.target.id === 'rtNewName'){
-    e.preventDefault();
-    commitNewGroup();
-    return;
   }
   if(e.key === 'Enter' && e.target.id === 'libNewGroupName'){
     e.preventDefault();
@@ -4926,9 +4899,11 @@ function openReader(itemId = state.paperId){
   const p = PAPERS.find(x => x.id === itemId);
   if(!p) return;
   if(state.readerAiOpen) closeReaderAI(false);
-  if(state.readerItemId !== p.id) $('#readerAiPanel').replaceChildren();
+  if(state.readerItemId !== p.id){
+    $('#readerAiPanel').replaceChildren();
+    state.readerTagEditor = null;
+  }
   state.readerOpen = true;
-  state.readerGroupNew = false;
   state.readerItemId = p.id;
   $('#reader').hidden = false;
   $('#readerTitle').innerHTML =
@@ -4948,7 +4923,7 @@ function closeReader(){
   const refreshDetail = state.detailOpen && state.paperId === state.readerItemId;
   rememberPosition();
   state.readerOpen = false;
-  state.readerGroupNew = false;
+  state.readerTagEditor = null;
   state.readerItemId = null;
   closeReaderAI(false);
   state.readerAiPendingScroll = false;
