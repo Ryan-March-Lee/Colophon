@@ -237,19 +237,35 @@ SYSTEM_PROMPT = (
     "用中文回答，简洁、具体；必要时用短列表。"
 )
 
+READER_SYSTEM_PROMPT = (
+    "你是 Colophon 的阅读助手。只根据给出的文献摘录直接回答问题，不要引入库外知识。"
+    "不要附加引用编号、页码标注或出处列表。"
+    "如果摘录不足以回答，直接说「这篇文献的摘录里没有足够的信息」，不要编造。"
+    "用中文回答，简洁、具体；必要时用短列表。"
+)
 
-def build_messages(question: str, excerpts: list[dict], total: int) -> list[dict]:
+
+def build_messages(
+    question: str, excerpts: list[dict], total: int, *, include_citations: bool = True
+) -> list[dict]:
     blocks = []
+    if not include_citations and excerpts:
+        paper = excerpts[0]
+        year = f"（{paper['year']}）" if paper.get("year") else ""
+        blocks.append(f"文献：{paper['title']}{year}")
     for index, excerpt in enumerate(excerpts, start=1):
         where = "摘要" if excerpt["kind"] == "abstract" else f"第 {excerpt['page']} 页"
-        year = f"（{excerpt['year']}）" if excerpt.get("year") else ""
-        blocks.append(f"[{index}] {excerpt['title']}{year} · {where}\n{excerpt['text']}")
+        if include_citations:
+            year = f"（{excerpt['year']}）" if excerpt.get("year") else ""
+            blocks.append(f"[{index}] {excerpt['title']}{year} · {where}\n{excerpt['text']}")
+        else:
+            blocks.append(f"{where}\n{excerpt['text']}")
     user = (
         f"当前范围：{total} 篇文献。\n\n问题：{question}\n\n"
         "文献摘录：\n\n" + "\n\n".join(blocks)
     )
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": SYSTEM_PROMPT if include_citations else READER_SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
 
@@ -468,6 +484,8 @@ def ask(
     question: str,
     item_ids: list[str],
     conversation_id: str | None = None,
+    *,
+    include_citations: bool = True,
 ) -> dict:
     question = question.strip()
     if not question:
@@ -492,32 +510,36 @@ def ask(
     if not excerpts:
         raise NoContent("这些文献还没有可读的摘要或全文")
 
-    messages = build_messages(question, excerpts, len(ids))
+    include_citations = include_citations or len(ids) > 1
+    messages = build_messages(question, excerpts, len(ids), include_citations=include_citations)
     answer, model = chat(conn, messages)
 
-    citations = [
-        {
-            "itemId": excerpt["itemId"],
-            "title": excerpt["title"],
-            "page": excerpt["page"],
-            "kind": excerpt["kind"],
-        }
-        for excerpt in excerpts
-    ]
+    citations = []
+    if include_citations:
+        citations = [
+            {
+                "itemId": excerpt["itemId"],
+                "title": excerpt["title"],
+                "page": excerpt["page"],
+                "kind": excerpt["kind"],
+            }
+            for excerpt in excerpts
+        ]
 
-    # 只留回答里实际引用的来源，并按首次出现重新编号，存库与展示保持一致
-    used: list[int] = []
-    def renumber(match: re.Match) -> str:
-        index = int(match.group(1)) - 1
-        if index < 0 or index >= len(citations):
-            return match.group(0)
-        if index not in used:
-            used.append(index)
-        return f"[{used.index(index) + 1}]"
+        # 只留回答里实际引用的来源，并按首次出现重新编号，存库与展示保持一致
+        used: list[int] = []
 
-    answer = re.sub(r"\[(\d+)\]", renumber, answer)
-    if used:
-        citations = [citations[index] for index in used]
+        def renumber(match: re.Match) -> str:
+            index = int(match.group(1)) - 1
+            if index < 0 or index >= len(citations):
+                return match.group(0)
+            if index not in used:
+                used.append(index)
+            return f"[{used.index(index) + 1}]"
+
+        answer = re.sub(r"\[(\d+)\]", renumber, answer)
+        if used:
+            citations = [citations[index] for index in used]
 
     if conversation_id:
         found = conn.execute(

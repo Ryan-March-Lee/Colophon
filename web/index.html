@@ -2109,7 +2109,7 @@ function renderAI(options = {}){
           '<path d="M5.5 7V5.4a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.3"/>' +
         '</svg>' +
       '</span>' +
-      '<div class="scope-txt"><b>只读当前文献</b><span>回答只基于这篇文献，并逐条标出出处</span></div>' +
+      '<div class="scope-txt"><b>只读当前文献</b></div>' +
       '<div class="scope-acts">' +
         (messages.length && !busy ? '<button class="linkbtn" data-act="' + clearAction + '">清空</button>' : '') +
       '</div>' +
@@ -2197,13 +2197,15 @@ function msgHTML(m){
 function fmtAI(text, cites){
   let h = esc(text || '');
   h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  h = h.replace(/\[(\d+)\]/g, function(match, i){
-    const citation = cites[parseInt(i, 10) - 1];
-    if(!citation) return match;
-    const itemId = citation.itemId || citation;
-    const page = citation.page || 0;
-    return '<button class="cite" data-act="cite" data-id="' + esc(itemId) + '" data-page="' + page + '">[' + i + ']</button>';
-  });
+  if(cites.length){
+    h = h.replace(/\[(\d+)\]/g, function(match, i){
+      const citation = cites[parseInt(i, 10) - 1];
+      if(!citation) return match;
+      const itemId = citation.itemId || citation;
+      const page = citation.page || 0;
+      return '<button class="cite" data-act="cite" data-id="' + esc(itemId) + '" data-page="' + page + '">[' + i + ']</button>';
+    });
+  }
   h = h.replace(/\n/g, '<br>');
   return h;
 }
@@ -2245,7 +2247,8 @@ async function send(text, options = {}){
       body: JSON.stringify({
         question: text,
         itemIds: scope.map(p => p.id),
-        conversationId: readerMode ? session.conversationId : state.conversationId
+        conversationId: readerMode ? session.conversationId : state.conversationId,
+        includeCitations: !readerMode
       })
     });
     const data = await res.json().catch(function(){ return {}; });
@@ -2260,20 +2263,22 @@ async function send(text, options = {}){
       rememberConversation();
     }
     let answer = String(data.answer || '');
-    let citations = Array.isArray(data.citations) ? data.citations : [];
-    const used = [];
-    answer = answer.replace(/\[(\d+)\]/g, function(match, digit){
-      const index = parseInt(digit, 10) - 1;
-      if(index < 0 || index >= citations.length) return match;
-      let position = used.indexOf(index);
-      if(position === -1){
-        used.push(index);
-        position = used.length - 1;
+    let citations = !readerMode && Array.isArray(data.citations) ? data.citations : [];
+    if(citations.length){
+      const used = [];
+      answer = answer.replace(/\[(\d+)\]/g, function(match, digit){
+        const index = parseInt(digit, 10) - 1;
+        if(index < 0 || index >= citations.length) return match;
+        let position = used.indexOf(index);
+        if(position === -1){
+          used.push(index);
+          position = used.length - 1;
+        }
+        return '[' + (position + 1) + ']';
+      });
+      if(used.length){
+        citations = used.map(function(index){ return citations[index]; });
       }
-      return '[' + (position + 1) + ']';
-    });
-    if(used.length){
-      citations = used.map(function(index){ return citations[index]; });
     }
     messages.pop();
     messages.push({

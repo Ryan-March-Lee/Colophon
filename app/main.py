@@ -153,6 +153,7 @@ class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     itemIds: list[str] = Field(default_factory=list, max_length=500)
     conversationId: str | None = None
+    includeCitations: bool = True
 
 
 # ---------------------------------------------------------------- 读
@@ -642,6 +643,7 @@ def ai_ask(payload: AskIn) -> dict:
             payload.question,
             payload.itemIds,
             payload.conversationId,
+            include_citations=payload.includeCitations,
         )
     except ai_src.MissingKey as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

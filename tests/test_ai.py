@@ -58,6 +58,25 @@ class AIAnswerTests(unittest.TestCase):
             ("assistant", result["answer"], json.dumps(result["citations"], ensure_ascii=False)),
         ])
 
+    def test_pdf_reader_answers_from_passages_without_citations(self):
+        self.conn.execute(
+            "INSERT INTO passage (id, item_id, kind, page, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ("psg_test", "itm_test", "page", 5, "Paper text.", ""),
+        )
+        with patch.object(ai, "chat", return_value=("Direct answer.", "test-model")) as chat:
+            result = ai.ask(self.conn, "What does this paper discuss?", ["itm_test"], include_citations=False)
+
+        messages = chat.call_args.args[1]
+        self.assertIn("不要附加引用编号、页码标注或出处列表", messages[0]["content"])
+        self.assertIn("Example paper", messages[1]["content"])
+        self.assertIn("Paper text.", messages[1]["content"])
+        self.assertNotIn("[1]", messages[1]["content"])
+        self.assertIn("第 5 页", messages[1]["content"])
+        self.assertEqual(result["answer"], "Direct answer.")
+        self.assertEqual(result["citations"], [])
+        row = self.conn.execute("SELECT cites_json FROM message WHERE role = 'assistant'").fetchone()
+        self.assertEqual(row["cites_json"], "[]")
+
 
 if __name__ == "__main__":
     unittest.main()
