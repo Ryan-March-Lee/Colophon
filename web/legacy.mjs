@@ -1822,9 +1822,9 @@ async function fetchAllMissing(){
 }
 
 let transferPanel = null;
-let transfer = null;
+let shareImport = null;
 
-export function setTransfer(services){ transfer = services; }
+export function setShareImport(service){ shareImport = service; }
 
 export function transferOptions(){
   const isOpen = panel => state.modalOpen && state.modalMode === 'transfer' && transferPanel === panel;
@@ -1848,6 +1848,7 @@ export function transferOptions(){
       },
     },
     escapeHTML:esc,
+    isOnline:() => apiOnline,
     notify:message => toast(esc(message)),
     refreshLibrary:refreshPapers,
   };
@@ -3251,20 +3252,14 @@ document.addEventListener('click', function(e){
   else if(act === 'dialog-cancel'){
     closeDialog();
   }
-  else if(act === 'import'){ openShare('choose', el); }
-  else if(act === 'export-share'){ openShare('select', el); }
+  else if(act === 'import'){ if(!state.modalOpen) shareImport.open(el); }
+  else if(act === 'export-share'){ if(!state.modalOpen) openShare(el); }
   else if(act === 'share-close'){ closeShare(); }
-  else if(act === 'share-browse'){
-    if(el.dataset.kind === 'pdf') transfer.pdfImport.open(shareView.anchor);
-    else browseSharePackage();
-  }
   else if(act === 'share-all'){ toggleShareSelection(); }
   else if(act === 'share-reset'){ resetShareFilters(); }
   else if(act === 'share-confirm'){ shareView.mode = 'confirm'; renderShareModal(); }
   else if(act === 'share-back'){ shareView.mode = 'select'; renderShareModal(); }
   else if(act === 'share-download'){ downloadShare(); }
-  else if(act === 'share-commit'){ runShareImport(shareView.path, shareView.preview.token); }
-  else if(act === 'share-repreview'){ runShareImport(shareView.path); }
   else if(act === 'reconnect'){ boot(); }
 });
 
@@ -4060,28 +4055,26 @@ async function refreshPapers(){
 
 const shareView = {mode:null, anchor:null, busy:false};
 
-function openShare(mode, anchor){
+function openShare(anchor){
   if(!apiOnline){ toast('连不上本地服务'); return; }
-  if(mode === 'select' && !PAPERS.length){ toast('书库没有可导出的文献'); return; }
-  Object.assign(shareView, {mode, anchor, message:'', preview:null, path:null});
-  if(mode === 'select'){
-    const organizing = state.workspace === 'organize';
-    const all = PAPERS.slice();
-    Object.assign(shareView, {
-      papers:all, scope:organizing ? state.queue : 'tagged', sort:state.sort, selected:new Set(),
-      groups:false, notes:false, facets:structuredClone(activeFacets()), range:{},
-      filter:{q:organizing ? state.organizeQ : state.q,
-        tagQuery:organizing ? {op:'and',include:[],exclude:[]} : structuredClone(tagQuery.get())},
-      choices:metadataGroups(all,initialFacets()),
-    });
-  }
+  if(!PAPERS.length){ toast('书库没有可导出的文献'); return; }
+  const organizing = state.workspace === 'organize';
+  const all = PAPERS.slice();
+  Object.assign(shareView, {
+    mode:'select', anchor, message:'',
+    papers:all, scope:organizing ? state.queue : 'tagged', sort:state.sort, selected:new Set(),
+    groups:false, notes:false, facets:structuredClone(activeFacets()), range:{},
+    filter:{q:organizing ? state.organizeQ : state.q,
+      tagQuery:organizing ? {op:'and',include:[],exclude:[]} : structuredClone(tagQuery.get())},
+    choices:metadataGroups(all,initialFacets()),
+  });
   state.modalOpen = true;
   state.modalMode = 'share';
   renderShareModal();
 }
 
 function closeShare(){
-  if(shareView.busy) return;
+  if(state.modalMode !== 'share' || shareView.busy) return;
   state.modalOpen = false;
   renderModal();
   shareView.anchor?.focus();
@@ -4131,16 +4124,12 @@ function renderShareFilters(){
 }
 
 function renderShareModal(){
-  const {mode, selected, scope, sort, filter, preview, path, busy, message} = shareView;
+  const {mode, selected, scope, sort, filter, busy, message} = shareView;
   const modal = $('#modal');
-  const title = {choose:'导入文献',select:'选择要导出的文献',confirm:'确认导出分享包',preview:'预览导入'}[mode];
+  const title = mode === 'select' ? '选择要导出的文献' : '确认导出分享包';
   const close = '<button class="btn icon" data-act="share-close" aria-label="关闭"' + (busy ? ' disabled' : '') + '>×</button>';
   let body;
-  if(mode === 'choose'){
-    body = '<div class="share-choice">' +
-      '<button data-act="share-browse" data-kind="pdf"><span class="share-choice-icon">' + importIcon('folder') + '</span><strong>PDF 或文件夹</strong><small>本地 PDF</small></button>' +
-      '<button data-act="share-browse" data-kind="share"><span class="share-choice-icon">' + importIcon('package') + '</span><strong>文献分享包</strong><small>.colophon.json</small></button></div>';
-  }else if(mode === 'select'){
+  if(mode === 'select'){
     body = '<div class="share-toolbar"><label class="share-search">' + importIcon('search') + '<input type="search" id="shareSearch" aria-label="搜索文献" placeholder="搜索文献" value="' + esc(filter.q) + '"></label>' +
       shareSelect('shareScope',scope,'检索范围',[['all','全库'],...Object.entries(LABEL_STATE_LABELS)]) +
       shareSelect('shareSort',sort,'排序',[['year-desc','年份 新→旧'],['year-asc','年份 旧→新']]) + '</div>' +
@@ -4150,24 +4139,16 @@ function renderShareModal(){
       '<button class="linkbtn" data-act="share-all">全选当前结果</button></div><div class="share-results" id="shareResults"></div></section></div>' +
       '<div class="importfoot"><span class="importsum" id="shareCount" role="status"></span>' +
       '<button class="btn primary" data-act="share-confirm">下一步</button></div>';
-  }else if(mode === 'confirm'){
+  }else{
     body = '<div class="share-body share-options"><p>导出 ' + selected.size + ' 篇文献，包含文献信息和标签。</p>' +
       '<div>分享包不包含 PDF、正文或星标。</div>' +
       '<label><input type="checkbox" id="shareGroups"' + (shareView.groups ? ' checked' : '') + (busy ? ' disabled' : '') + '> 包含标签分组</label>' +
       '<label><input type="checkbox" id="shareNotes"' + (shareView.notes ? ' checked' : '') + (busy ? ' disabled' : '') + '> 包含我的笔记</label></div>' +
       '<div class="importfoot"><button class="btn" data-act="share-back"' + (busy ? ' disabled' : '') + '>返回选择</button>' +
       '<button class="btn primary" data-act="share-download"' + (busy ? ' disabled' : '') + '>' + (busy ? '正在导出…' : '导出分享包') + '</button></div>';
-  }else{
-    const {added, merged, conflicts, hasNotes} = preview;
-    body = '<div class="share-body"><p>' + esc(path.split(/[\\/]/).at(-1)) + '</p><p>新增 ' + added + ' 篇 · 合并 ' + merged +
-      ' 篇 · 跳过冲突 ' + conflicts.length + ' 篇</p>' + (hasNotes ? '<p>此分享包含有个人笔记，仅填充本地空笔记。</p>' : '') +
-      (conflicts.length ? '<ul class="share-conflicts">' + conflicts.map(rec => '<li>' + esc(rec.title + '：' + rec.reason) + '</li>').join('') + '</ul>' : '') + '</div>' +
-      '<div class="importfoot"><button class="btn" data-act="share-browse" data-kind="share"' + (busy ? ' disabled' : '') + '>重新选文件</button>' +
-      (message ? '<button class="btn" data-act="share-repreview"' + (busy ? ' disabled' : '') + '>重新预览</button>' : '') +
-      '<button class="btn primary" data-act="share-commit"' + (busy || message || !added && !merged ? ' disabled' : '') + '>' + (busy ? '正在处理…' : '确认导入') + '</button></div>';
   }
   modal.classList.add('open');
-  const variant = {choose:' share-choice-card',select:' share-export-card'}[mode] || '';
+  const variant = mode === 'select' ? ' share-export-card' : '';
   modal.innerHTML = '<div class="modal-card import-card' + variant + '" role="dialog" aria-modal="true" aria-labelledby="shareTitle" tabindex="-1">' +
     '<div class="mhead"><h3 id="shareTitle">' + title + '</h3>' + close + '</div>' + body +
     (message ? '<p class="impmessage" role="status">' + esc(message) + '</p>' : '') + '</div>';
@@ -4326,42 +4307,6 @@ async function downloadShare(){
     shareView.busy = false;
     shareView.message = '导出失败：' + err.message;
     renderShareModal();
-  }
-}
-
-function browseSharePackage(){
-  shareView.message = '';
-  transfer.browser.open(shareView.anchor, {
-    kind:'share', status:() => shareView,
-    onNavigate:() => { shareView.message = ''; },
-    onSelect:([path]) => runShareImport(path),
-  });
-}
-
-async function runShareImport(path, token){
-  if(!path || shareView.busy) return;
-  shareView.busy = true;
-  shareView.message = '';
-  renderModal();
-  let data;
-  try{
-    data = await transfer.requestJSON('/api/share/import', {path,token});
-  }catch(err){
-    shareView.message = err.message;
-  }finally{
-    shareView.busy = false;
-  }
-  if(!data){
-    renderModal();
-  }else if(!token){
-    Object.assign(shareView,{mode:'preview',path,preview:data,message:''});
-    transferPanel = null;
-    state.modalMode = 'share';
-    renderShareModal();
-  }else{
-    closeShare();
-    toast('分享包已导入：新增 ' + data.added + ' 篇，合并 ' + data.merged + ' 篇，跳过冲突 ' + data.conflicts.length + ' 篇');
-    await refreshPapers();
   }
 }
 

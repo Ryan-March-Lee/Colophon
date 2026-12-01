@@ -150,7 +150,10 @@ export function createFileBrowser({dialog, requestJSON, escapeHTML:esc}){
     else if(act === 'import-up') loadLocation(location?.parent);
     else if(act === 'import-enter') loadLocation(path);
     else if(act === 'import-all') toggleSelection();
-    else if(act === 'import-selected') session.onSelect([...selected], session.anchor);
+    else if(act === 'import-selected'){
+      const paths = [...selected];
+      session.onSelect(session.kind === 'share' ? paths[0] : paths, session.anchor);
+    }
     else if(act === 'import-folder') session.onFolder(location.path);
   });
 

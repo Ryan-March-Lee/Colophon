@@ -8,6 +8,7 @@ import {createTagLibrary} from './library/tags.mjs';
 import {createTagQuery} from './features/search/tag-query.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
+import {createShareImport} from './features/transfer/share-import.mjs';
 import {transferJSON} from './features/transfer/request.mjs';
 import * as legacy from './legacy.mjs';
 
@@ -46,7 +47,8 @@ import * as legacy from './legacy.mjs';
   const requestJSON = (url, payload) => transferJSON(request, url, payload);
   const browser = createFileBrowser({...transfer, requestJSON});
   const pdfImport = createPdfImport({...transfer, browser, requestJSON});
-  legacy.setTransfer({browser, pdfImport, requestJSON});
+  const shareImport = createShareImport({...transfer, browser, pdfImport, requestJSON});
+  legacy.setShareImport(shareImport);
   document.documentElement.dataset.appStartup = 'starting';
   legacy.boot()
     .then(() => {
