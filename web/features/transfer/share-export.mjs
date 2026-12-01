@@ -1,5 +1,6 @@
 import * as Retrieval from '../../retrieval.mjs';
 import {transferIcon as importIcon} from './icons.mjs';
+import {parseFilterYearRange} from '../search/year-filter.mjs';
 
 export function createShareExport({dialog, request, escapeHTML:esc, isOnline, notify, getSnapshot, sortPapers, scopeLabels, savePendingPatch}){
   const {root:modal} = dialog;
@@ -13,9 +14,13 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     // Keep an owned copy so library edits and search changes cannot modify this draft.
     const snapshot = structuredClone(getSnapshot());
     if(!snapshot.papers.length){ notify('书库没有可导出的文献'); return; }
+    const [from, to] = snapshot.groupFilters[Retrieval.YEAR_GROUP]?.terms.find(term => term.range)?.range ?? [];
+    const sortOptions = [['year-desc','年份 新→旧'],['year-asc','年份 旧→新']];
+    if(snapshot.sort === 'queue') sortOptions.unshift(['queue','队列顺序']);
     shareView = {
       ...snapshot, anchor, mode:'select', busy:false, message:'',
-      selected:new Set(), groups:false, notes:false, range:{},
+      selected:new Set(), groups:false, notes:false,
+      yearDraft:{from:String(from ?? ''), to:String(to ?? '')}, sortOptions,
     };
     dialog.open(panel);
     renderShareModal();
@@ -44,7 +49,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
   }
 
   function renderShareFilters(){
-    const {choices, filter, papers, range, tagGroups} = shareView;
+    const {choices, filter, papers, yearDraft, tagGroups} = shareView;
     const year = groupFilter(Retrieval.YEAR_GROUP);
     const years = [...new Set(papers.map(p => p.year).filter(Number.isInteger))].sort((a,b) => b-a);
     const section = (id, label, body, controls = '', searchable = false) =>
@@ -52,11 +57,9 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
       '<div class="share-filter-panel">' + controls + (searchable ? '<input type="search" data-share-find aria-label="查找' + label + '" placeholder="查找' + label + '">' : '') +
       '<div class="share-terms">' + (body || '<p class="share-filter-empty">暂无选项</p>') + '</div>' +
       (searchable ? '<p class="share-filter-empty" data-share-find-empty hidden>没有匹配的选项</p>' : '') + '</div></details>';
-    const yearRange = '<div class="share-year-range"><label>起始年份<input type="number" id="shareYearFrom" value="' + esc(range.from ?? '') + '"></label>' +
-      '<label>结束年份<input type="number" id="shareYearTo" value="' + esc(range.to ?? '') + '"></label></div>';
-    const ranges = year.terms.filter(term => typeof term === 'object').map(term =>
-      shareCheck(term.range.join(' 至 '),'year-range',term.range.join(','),true)).join('');
-    const yearOptions = ranges + shareCheck('包含未知年份','unknown','',year.includeUnknown) +
+    const yearRange = '<div class="share-year-range"><label>起始年份<input type="text" inputmode="numeric" autocomplete="off" id="shareYearFrom" value="' + esc(yearDraft.from) + '"></label>' +
+      '<label>结束年份<input type="text" inputmode="numeric" autocomplete="off" id="shareYearTo" value="' + esc(yearDraft.to) + '"></label></div>';
+    const yearOptions = shareCheck('包含未知年份','unknown','',year.includeUnknown) +
       years.map(value => shareCheck(value,'@year',value,year.terms.includes(value))).join('');
     const metadata = choices.map(choice => {
       const terms = groupFilter(choice.group_id).terms.map(x => Retrieval.termKey(Retrieval.META,x));
@@ -83,7 +86,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     if(mode === 'select'){
       body = '<div class="share-toolbar"><label class="share-search">' + importIcon('search') + '<input type="search" id="shareSearch" aria-label="搜索文献" placeholder="搜索文献" value="' + esc(filter.q) + '"></label>' +
         shareSelect('shareScope',scope,'检索范围',[['all','全库'],...Object.entries(scopeLabels)]) +
-        shareSelect('shareSort',sort,'排序',[['year-desc','年份 新→旧'],['year-asc','年份 旧→新']]) + '</div>' +
+        shareSelect('shareSort',sort,'排序',shareView.sortOptions) + '</div>' +
         '<div class="share-workspace"><aside class="share-filters" aria-label="筛选文献"><div class="share-filter-heading"><strong>筛选</strong>' +
         '<button class="linkbtn" data-act="share-reset">清除筛选</button></div><div class="share-filter-list">' + renderShareFilters() + '</div></aside>' +
         '<section class="share-list" aria-label="检索结果"><div class="share-list-head"><span id="shareResultCount"></span>' +
@@ -108,15 +111,15 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
   }
 
   function shareResults(){
-    const {papers, scope, filter, sort, range, choices} = shareView;
+    const {papers, scope, filter, sort, choices} = shareView;
     const year = groupFilter(Retrieval.YEAR_GROUP);
     const groups = [
       {kind:Retrieval.YEAR, group_id:Retrieval.YEAR_GROUP, terms:year.terms.slice(), includeUnknown:year.includeUnknown},
       ...choices.map(g => ({kind:g.kind, group_id:g.group_id, op:'any', terms:groupFilter(g.group_id).terms})),
       {kind:Retrieval.ATTR, group_id:Retrieval.STAR_GROUP, terms:groupFilter(Retrieval.STAR_GROUP).terms},
     ];
-    if(range.from != null && range.to != null) groups[0].terms.push({range:[range.from,range.to]});
-    return Retrieval.evaluate(papers,{...filter,mode:scope,groups}).matched.slice().sort((a,b) => sortPapers(a,b,sort));
+    const {matched} = Retrieval.evaluate(papers,{...filter,mode:scope,groups});
+    return sort === 'queue' ? matched : matched.slice().sort((a,b) => sortPapers(a,b,sort));
   }
 
   function paintShareResults(){
@@ -130,9 +133,9 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     results.scrollTop = 0;
     for(const badge of $$('[data-share-count]')){
       const key = badge.dataset.shareCount;
-      const {filter,range} = shareView;
+      const {filter} = shareView;
       const count = key === 'tags' ? filter.tagQuery.include.length + filter.tagQuery.exclude.length :
-        groupFilter(key).terms.length + (key === Retrieval.YEAR_GROUP && range.from != null && range.to != null ? 1 : 0);
+        groupFilter(key).terms.length;
       badge.textContent = count || '';
       if(key === Retrieval.YEAR_GROUP && !groupFilter(key).includeUnknown) badge.textContent = count + 1;
     }
@@ -165,7 +168,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
 
   function resetShareFilters(){
     shareView.groupFilters = {};
-    shareView.range = {};
+    shareView.yearDraft = {from:'',to:''};
     shareView.filter = {q:'',tagQuery:{op:'and',include:[],exclude:[]}};
     renderShareModal();
   }
@@ -183,7 +186,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
   }
 
   function changeShareOption(input){
-    const {filter, selected, range} = shareView;
+    const {filter, selected} = shareView;
     const {value, checked, id} = input;
     const opt = input.dataset.shareOption;
     if(opt === 'item'){
@@ -199,7 +202,6 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     if(id === 'shareScope') shareView.scope = value;
     else if(id === 'shareSort') shareView.sort = value;
     else if(id === 'shareTagJoin') filter.tagQuery.op = value;
-    else if(id === 'shareYearFrom' || id === 'shareYearTo') range[id === 'shareYearFrom' ? 'from' : 'to'] = value ? Number(value) : null;
     else if(opt === 'include' || opt === 'exclude'){
       filter.tagQuery[opt] = filter.tagQuery[opt].filter(tag => tag !== value);
       if(checked){
@@ -210,12 +212,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
       }
     }else if(opt === 'unknown') groupFilter(Retrieval.YEAR_GROUP).includeUnknown = checked;
     else if(opt === 'star') groupFilter(Retrieval.STAR_GROUP).terms = checked ? [{star:true}] : [];
-    else if(opt === 'year-range'){
-      const year = groupFilter(Retrieval.YEAR_GROUP);
-      const term = {range:value.split(',').map(Number)};
-      year.terms = year.terms.filter(t => t.range?.join(',') !== value);
-      if(checked) year.terms.push(term);
-    }else if(opt){
+    else if(opt){
       const group = groupFilter(opt);
       const kind = opt === Retrieval.YEAR_GROUP ? Retrieval.YEAR : Retrieval.META;
       const term = kind === Retrieval.YEAR ? Number(value) : value;
@@ -223,6 +220,18 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
       group.terms = group.terms.filter(t => Retrieval.termKey(kind,t) !== key);
       if(checked) group.terms.push(term);
     }else return;
+    paintShareResults();
+  }
+
+  function changeYearRange(input){
+    const {yearDraft} = shareView;
+    yearDraft[input.id === 'shareYearFrom' ? 'from' : 'to'] = input.value;
+    const term = parseFilterYearRange(yearDraft.from,yearDraft.to);
+    const year = groupFilter(Retrieval.YEAR_GROUP);
+    const current = year.terms.find(t => t.range);
+    if(term ? current && current.range[0] === term.range[0] && current.range[1] === term.range[1] : !current) return;
+    year.terms = year.terms.filter(Number.isInteger);
+    if(term) year.terms.unshift(term);
     paintShareResults();
   }
 
@@ -290,7 +299,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     else if(input.id === 'shareSearch'){
       shareView.filter.q = input.value;
       paintShareResults();
-    }
+    }else if(input.id === 'shareYearFrom' || input.id === 'shareYearTo') changeYearRange(input);
   });
 
   return {open};

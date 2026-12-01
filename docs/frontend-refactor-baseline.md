@@ -1,6 +1,6 @@
 # Frontend refactor baseline
 
-This baseline is for phase 1 of [the frontend refactor](frontend-refactor-plan.md). Keep the sample library separate from the development library.
+This document records the phase 1 baseline and phase 2 transfer checks for [the frontend refactor](frontend-refactor-plan.md). Keep the sample library separate from the development library.
 
 ## Reproducible inputs
 
@@ -48,10 +48,22 @@ Use two installer builds with sequential versions and the same test public key. 
 
 ## Phase 2 transfer checks
 
-Run against a fresh temporary library as above. Copy the fixtures to a separate inputs directory. Prepare two byte-distinct copies of the PDF in that directory and a third in a subdirectory; adding a different PDF comment after `%%EOF` is sufficient. For the share tests, work on copies of the JSON fixture.
+With the application dependencies installed, install Playwright and run the browser checks from the repository root.
+
+```powershell
+python -m pip install playwright
+python -m playwright install chromium
+python tests/phase2_transfer_browser.py
+```
+
+To use an installed Chromium-based browser, pass `--browser-path` with its executable path in place of installing Chromium. The script copies the fixtures, starts its own local service on a random port, and cleans up the service and temporary library at the end. Use `--temp-dir` to choose the parent directory for the temporary library.
+
+The script checks that failed navigation preserves the current location and selection, and that a later failed submission shows its own error. It also checks the dialog's first Tab and Shift+Tab, focus while busy, and fallback focus when the original button is removed. For export, it compares the ordered IDs of search and both queues, including tied and unknown years. It checks that an inherited range is editable, and that missing, inverted, out-of-bounds and noninteger bounds are ignored.
+
+For a manual run, use a fresh temporary library as above. Copy the fixtures to a separate inputs directory. Prepare two byte-distinct copies of the PDF in that directory and a third in a subdirectory. Adding a different PDF comment after `%%EOF` is sufficient. For the share tests, work on copies of the JSON fixture.
 
 1. **PDF import:** open Import from the empty library, close it from the backdrop, and verify focus returns. Choose PDF and verify that the first listing opens Desktop when available. Browse to the inputs directory, select both PDFs, and import. Reopen and import the directory recursively: expect one new PDF and two duplicates. On a delayed directory request, close with Escape and reopen before the response; the old response must not replace the reopened listing. A failed import should keep the selected PDFs available for retry. While an import request is in flight, Escape must not close the dialog.
 2. **Share import:** select a malformed JSON package and verify the error leaves the file picker usable. Preview the valid fixture, cancel with Escape, and verify that the library is unchanged. Preview again and confirm. To test conflict and retry, give the original fixture a DOI before its first import, then create a second package with the same share ID and a different DOI plus a new item. Preview shows one conflict and one addition. Change the second package after preview, then confirm: the old token must be rejected without a write. Re-preview and confirm, and verify that only the new item is added.
-3. **Share export:** import a complete tagged fixture (fill `orgs` and assign a grouped tag) with a note. Search for it, change the sort and a facet, then open Export. Check that the initial search, sort, facets and results match the search page. Change the export filters after selecting an item; hidden selections should persist, and returning to the search page should show its original filters. Repeat from the pending-metadata and untagged queues with a search active. Download with group and note options enabled and again with both defaults; inspect the packages for the selected items and optional fields. A failed export should keep the selection and options available for retry.
+3. **Share export:** import a complete tagged fixture (fill `orgs` and assign a grouped tag) with a note. Search for it, change the sort and a facet, then open Export. Check that the initial search, sort, facets and results match the search page. Change the export filters after selecting an item. Hidden selections should persist, and returning to the search page should show its original filters. Repeat from the pending-metadata and untagged queues with a search active. The initial order should match each queue, and a year sort selected in export should only affect the dialog. Download with group and note options enabled and again with both defaults, then inspect the packages for the selected items and optional fields. A failed export should keep the selection and options available for retry.
 
 For all three flows, check Escape, Tab/Shift+Tab and focus restoration to the initiating button where applicable. When importing from the empty-library button, successful refresh removes that button and focus moves to the header Import button. Under `/static/features/transfer/`, all six loaded `.mjs` files should return HTTP 200 with a JavaScript MIME type.

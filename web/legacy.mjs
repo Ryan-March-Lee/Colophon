@@ -3,6 +3,7 @@
    ============================================================ */
 import * as Retrieval from './retrieval.mjs';
 import {transferIcon as importIcon} from './features/transfer/icons.mjs';
+import {parseFilterYear, parseFilterYearRange} from './features/search/year-filter.mjs';
 const METADATA_FACETS = [
   {key:'year', label:'年份'},
   {key:'author', label:'作者'},
@@ -1828,6 +1829,13 @@ let shareExport = null;
 export function setShareImport(service){ shareImport = service; }
 export function setShareExport(service){ shareExport = service; }
 
+function restoreTransferFocus(anchor){
+  if(anchor?.isConnected) anchor.focus({preventScroll:true});
+  if(document.activeElement === anchor) return;
+  const action = anchor?.dataset.act === 'export-share' ? 'export-share' : 'import';
+  $('header [data-act="' + action + '"]')?.focus({preventScroll:true});
+}
+
 export function transferOptions(){
   const isOpen = panel => state.modalOpen && state.modalMode === 'transfer' && transferPanel === panel;
   return {
@@ -1846,7 +1854,7 @@ export function transferOptions(){
         state.modalOpen = false;
         state.modalMode = null;
         renderModal();
-        anchor?.focus();
+        restoreTransferFocus(anchor);
       },
     },
     escapeHTML:esc,
@@ -1855,8 +1863,8 @@ export function transferOptions(){
     async refreshLibrary(){
       const focusedImport = document.activeElement?.matches('#papers [data-act="import"]') && document.activeElement;
       await refreshPapers();
-      if(focusedImport && !focusedImport.isConnected && document.activeElement === document.body){
-        $('.import-btn')?.focus();
+      if(focusedImport && !focusedImport.isConnected && !state.modalOpen && document.activeElement === document.body){
+        restoreTransferFocus(focusedImport);
       }
     },
   };
@@ -1871,7 +1879,7 @@ export function shareExportOptions(){
       return {
         papers:PAPERS,
         scope:organizing ? state.queue : 'tagged',
-        sort:state.sort,
+        sort:organizing ? 'queue' : state.sort,
         groupFilters:activeFacets().groupFilters,
         filter:{q:organizing ? state.organizeQ : state.q,
           tagQuery:organizing ? {op:'and',include:[],exclude:[]} : tagQuery.get()},
@@ -2301,21 +2309,15 @@ function renderFilterChange(focusId){
   if(focusId) document.getElementById(focusId)?.focus({preventScroll:true});
 }
 
-function parseFilterYear(value){
-  const text = value.trim();
-  return /^[0-9]{1,4}$/.test(text) ? Number(text) : null;
-}
-
 function updateYearRange(){
   const draft = activeFacets().yearDraft;
-  const from = parseFilterYear(draft.yearFrom), to = parseFilterYear(draft.yearTo);
+  const term = parseFilterYearRange(draft.yearFrom, draft.yearTo);
   const filter = getGroupFilter(Retrieval.YEAR_GROUP);
   const current = filter.terms.find(t => t.range);
-  const valid = from !== null && to !== null && from <= to;
-  if(valid ? current && current.range[0] === from && current.range[1] === to : !current) return;
+  if(term ? current && current.range[0] === term.range[0] && current.range[1] === term.range[1] : !current) return;
 
   filter.terms = filter.terms.filter(Number.isInteger);
-  if(valid) filter.terms.unshift({range:[from,to]});
+  if(term) filter.terms.unshift(term);
   renderFilterChange();
 }
 
@@ -3493,13 +3495,18 @@ document.addEventListener('keydown', function(e){
   }
   if(state.modalOpen && (['transfer','delete-paper','tag-rename','meta-refresh','meta'].includes(state.modalMode) || state.dialog?.kind === 'delete-tag' || isTagMoveDialog())){
     if(e.key === 'Tab'){
-      const controls = $$('#modal button:not(:disabled), #modal input:not(:disabled), #modal select:not(:disabled), #modal textarea:not(:disabled), #modal summary')
-        .filter(el => el.getClientRects().length && (el.type !== 'radio' || el.checked || !$('#modal input[type="radio"]:checked')));
+      const modal = $('#modal');
+      const checkedRadio = $('input[type="radio"]:checked',modal);
+      const controls = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary',modal)
+        .filter(el => (!el.hasAttribute('tabindex') || el.tabIndex >= 0) && el.getClientRects().length &&
+          (el.type !== 'radio' || el.checked || !checkedRadio));
       const first = controls[0], last = controls[controls.length - 1];
-      if(!controls.length || !$('#modal').contains(document.activeElement) ||
-          document.activeElement === (e.shiftKey ? first : last)){
+      const active = document.activeElement;
+      if(!controls.length || !modal.contains(active) || active === (e.shiftKey ? first : last) ||
+          (state.modalMode === 'transfer' && !controls.includes(active))){
         e.preventDefault();
-        (e.shiftKey ? last : first)?.focus();
+        const target = e.shiftKey ? last : first;
+        (target || $('.modal-card[tabindex]',modal))?.focus({preventScroll:true});
       }
     }
     return;

@@ -152,9 +152,12 @@ export function createFileBrowser({dialog, requestJSON, escapeHTML:esc}){
     else if(act === 'import-all') toggleSelection();
     else if(act === 'import-selected'){
       const paths = [...selected];
+      directoryError = '';
       session.onSelect(session.kind === 'share' ? paths[0] : paths, session.anchor);
+    }else if(act === 'import-folder'){
+      directoryError = '';
+      session.onFolder(location.path);
     }
-    else if(act === 'import-folder') session.onFolder(location.path);
   });
 
   root.addEventListener('change', event => {

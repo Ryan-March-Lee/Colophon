@@ -94,6 +94,8 @@ node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_wr
 
 **阶段 2 执行记录（2026-12-02）**　文件浏览、PDF 导入、分享包导入与导出已迁至 [`web/features/transfer/`](../web/features/transfer/)，由 `app.mjs` 装配。现有页面继续协调遮罩和键盘，并提供书库刷新与导出初始化快照。使用隔离书库在 Edge 验证了三个流程及新模块的 HTTP 状态与 MIME；Python 108 项、Node 22 项和 630 项检索断言通过。见[阶段 2 浏览器复跑步骤](frontend-refactor-baseline.md#phase-2-transfer-checks)。
 
+**阶段 2 审查收尾**　修复了旧目录错误覆盖提交错误、弹窗反向 Tab 越界及关闭时入口失效的问题。导出面板继承当前检索页排序或整理队列顺序，两处年份输入统一校验。浏览器回归脚本已纳入仓库，覆盖上述问题和三条传输流程，并在 Edge 中使用临时书库复验通过。见[自动验收命令](frontend-refactor-baseline.md#phase-2-transfer-checks)。
+
 ## 阶段 3：收拢书库读写与检索
 
 ### 3.1 提取文献写入队列
