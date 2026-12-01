@@ -2,6 +2,7 @@
    数据：全部从 /api/items 读取；连不上就显示重连提示，没有演示数据
    ============================================================ */
 import * as Retrieval from './retrieval.mjs';
+import {transferIcon as importIcon} from './features/transfer/icons.mjs';
 const METADATA_FACETS = [
   {key:'year', label:'年份'},
   {key:'author', label:'作者'},
@@ -1820,12 +1821,44 @@ async function fetchAllMissing(){
   toast(summary);
 }
 
+let transferPanel = null;
+let transfer = null;
+
+export function setTransfer(services){ transfer = services; }
+
+export function transferOptions(){
+  const isOpen = panel => state.modalOpen && state.modalMode === 'transfer' && transferPanel === panel;
+  return {
+    dialog:{
+      root:$('#modal'),
+      isOpen,
+      open(panel){
+        transferPanel = panel;
+        state.modalOpen = true;
+        state.modalMode = 'transfer';
+        clearLibraryDrag();
+      },
+      close(panel, anchor){
+        if(!isOpen(panel)) return;
+        transferPanel = null;
+        state.modalOpen = false;
+        state.modalMode = null;
+        renderModal();
+        anchor?.focus();
+      },
+    },
+    escapeHTML:esc,
+    notify:message => toast(esc(message)),
+    refreshLibrary:refreshPapers,
+  };
+}
+
 function renderModal(){
   const modal = $('#modal');
   clearLibraryDrag();
   if(!state.modalOpen){ modal.classList.remove('open'); modal.innerHTML = ''; return; }
   if(state.modalMode === 'delete-paper'){ renderDeletePaperDialog(); return; }
-  if(state.modalMode === 'import'){ renderImportModal(); return; }
+  if(state.modalMode === 'transfer'){ transferPanel.render(); return; }
   if(state.modalMode === 'share'){ renderShareModal(); return; }
   if(state.modalMode === 'meta'){ renderMetaModal(); return; }
   if(state.modalMode === 'meta-refresh'){ renderMetadataRefresh(); return; }
@@ -2945,7 +2978,7 @@ document.addEventListener('click', function(e){
   const metadataMenu = $('#detail .dmeta-menu[open]');
   if(metadataMenu && !metadataMenu.contains(e.target)) metadataMenu.open = false;
   if(e.target.id === 'modal'){
-    if(state.modalMode === 'import') closeImportBrowser();
+    if(state.modalMode === 'transfer') transferPanel.close();
     else if(state.modalMode === 'share') closeShare();
     else if(state.modalMode === 'clean') closeClean();
     else if(state.modalMode === 'meta-refresh') closeMetadataRefresh();
@@ -3221,7 +3254,10 @@ document.addEventListener('click', function(e){
   else if(act === 'import'){ openShare('choose', el); }
   else if(act === 'export-share'){ openShare('select', el); }
   else if(act === 'share-close'){ closeShare(); }
-  else if(act === 'share-browse'){ openImportBrowser(shareView.anchor, el.dataset.kind); }
+  else if(act === 'share-browse'){
+    if(el.dataset.kind === 'pdf') transfer.pdfImport.open(shareView.anchor);
+    else browseSharePackage();
+  }
   else if(act === 'share-all'){ toggleShareSelection(); }
   else if(act === 'share-reset'){ resetShareFilters(); }
   else if(act === 'share-confirm'){ shareView.mode = 'confirm'; renderShareModal(); }
@@ -3229,16 +3265,6 @@ document.addEventListener('click', function(e){
   else if(act === 'share-download'){ downloadShare(); }
   else if(act === 'share-commit'){ runShareImport(shareView.path, shareView.preview.token); }
   else if(act === 'share-repreview'){ runShareImport(shareView.path); }
-  else if(act === 'import-close'){ closeImportBrowser(); }
-  else if(act === 'import-roots'){ loadImportLocation(); }
-  else if(act === 'import-up'){ loadImportLocation(importView.location?.parent); }
-  else if(act === 'import-enter'){ loadImportLocation(el.dataset.path); }
-  else if(act === 'import-all'){ toggleImportSelection(); }
-  else if(act === 'import-selected'){
-    if(importView.kind === 'share') runShareImport([...importView.selected][0]);
-    else runLocalImport({paths:[...importView.selected]});
-  }
-  else if(act === 'import-folder'){ runLocalImport({folder:importView.location?.path}); }
   else if(act === 'reconnect'){ boot(); }
 });
 
@@ -3293,13 +3319,6 @@ document.addEventListener('change', function(e){
   if(e.target.id === 'sort'){
     state.sort = e.target.value;
     renderAll();
-  }
-  if(e.target.matches('[data-import-check]') && !importView.importing){
-    const path = e.target.dataset.path;
-    if(importView.kind === 'share') importView.selected.clear();
-    if(e.target.checked) importView.selected.add(path);
-    else importView.selected.delete(path);
-    paintImportSelection();
   }
   if(e.target.id === 'attachInput'){
     const id = pdfView.itemId || state.paperId;
@@ -3423,7 +3442,7 @@ document.addEventListener('keydown', function(e){
   }
   if(e.key === 'Escape' && state.modalOpen){
     if(e.isComposing || e.keyCode === 229) return;
-    if(state.modalMode === 'import'){ closeImportBrowser(); return; }
+    if(state.modalMode === 'transfer'){ transferPanel.close(); return; }
     if(state.modalMode === 'share'){ closeShare(); return; }
     if(state.modalMode === 'meta-refresh'){ closeMetadataRefresh(); return; }
     if(state.modalMode === 'meta'){ closeMetaEdit(); return; }
@@ -3473,7 +3492,7 @@ document.addEventListener('keydown', function(e){
       return;
     }
   }
-  if(state.modalOpen && (['import','share','delete-paper','tag-rename','meta-refresh','meta'].includes(state.modalMode) || state.dialog?.kind === 'delete-tag' || isTagMoveDialog())){
+  if(state.modalOpen && (['transfer','share','delete-paper','tag-rename','meta-refresh','meta'].includes(state.modalMode) || state.dialog?.kind === 'delete-tag' || isTagMoveDialog())){
     if(e.key === 'Tab'){
       const controls = $$('#modal button:not(:disabled), #modal input:not(:disabled), #modal select:not(:disabled), #modal textarea:not(:disabled), #modal summary')
         .filter(el => el.getClientRects().length && (el.type !== 'radio' || el.checked || !$('#modal input[type="radio"]:checked')));
@@ -4039,204 +4058,6 @@ async function refreshPapers(){
   }
 }
 
-const importView = {
-  anchor:null, kind:'pdf', location:null, roots:[], selected:new Set(), loading:false,
-  importing:false, message:'', sequence:0
-};
-
-function openImportBrowser(anchor, kind = 'pdf'){
-  importView.anchor = anchor;
-  importView.kind = kind;
-  importView.selected.clear();
-  state.modalOpen = true;
-  state.modalMode = 'import';
-  loadImportLocation(importView.location?.path, !importView.location);
-}
-
-function closeImportBrowser(){
-  if(importView.importing) return;
-  importView.sequence++;
-  importView.loading = false;
-  state.modalOpen = false;
-  renderModal();
-  importView.anchor?.focus();
-}
-
-async function importResponse(url, options){
-  const res = await fetch(url, {
-    ...options, headers:{...options?.headers, 'X-Colophon-Import':'1'}
-  });
-  const data = await res.json().catch(() => null);
-  if(!res.ok || !data){
-    throw new Error(typeof data?.detail === 'string' ? data.detail : '请求失败（HTTP ' + res.status + '）');
-  }
-  return data;
-}
-
-async function loadImportLocation(path, startAtDesktop = false){
-  if(importView.importing) return;
-  const seq = ++importView.sequence;
-  importView.loading = true;
-  importView.message = '';
-  renderImportModal();
-  try{
-    const listLocation = path => importResponse('/api/fs/list?kind=' + importView.kind + (path ? '&path=' + encodeURIComponent(path) : ''));
-    const data = await listLocation(path);
-    if(seq !== importView.sequence) return;
-    importView.location = data;
-    importView.selected.clear();
-    if(!data.path) importView.roots = data.roots;
-    const desktop = startAtDesktop && importView.roots.find(entry => entry.kind === 'desktop');
-    if(desktop){
-      const contents = await listLocation(desktop.path);
-      if(seq === importView.sequence) importView.location = contents;
-    }
-  }catch(err){
-    if(seq === importView.sequence) importView.message = err.message;
-  }finally{
-    if(seq === importView.sequence){
-      importView.loading = false;
-      renderImportModal();
-    }
-  }
-}
-
-function importIcon(kind){
-  const paths = {
-    search:'<circle cx="6.75" cy="6.75" r="3.75"/><path d="m9.5 9.5 3 3"/>',
-    chevron:'<path d="m6 4 4 4-4 4"/>',
-    package:'<path d="m8 1.75 5.5 3v6.5L8 14.25l-5.5-3v-6.5zm-5.5 3L8 8l5.5-3.25M8 8v6.25M5.25 3.25l5.5 3"/>',
-    metadata:'<path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8h4m-4 3h4"/>',
-    desktop:'<rect x="2" y="2.5" width="12" height="8.5" rx="1"/><path d="M8 11v3m-3 0h6"/>',
-    downloads:'<path d="M8 2v8m-3-3 3 3 3-3M3 11v2.5h10V11"/>',
-    documents:'<path d="M4 2h5l3 3v9H4zM9 2v3h3M6 8h4m-4 3h4"/>',
-    home:'<path d="m2 7 6-5 6 5m-10-1v8h8V6m-6 8v-4h4v4"/>',
-    drive:'<rect x="2" y="4" width="12" height="8" rx="1"/><path d="M2 9h12m-3 1.5h1"/>',
-    folder:'<path d="M2 12.5V4h4.5L8 5.5h6v7z"/>',
-    up:'<path d="M8 13V3M4 7l4-4 4 4"/>'
-  };
-  return '<svg class="impicon" viewBox="0 0 16 16" fill="none" stroke="currentColor"' +
-    ' stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (paths[kind] || paths.folder) + '</svg>';
-}
-
-function renderImportModal(){
-  const modal = $('#modal');
-  const {location, selected, loading, importing, message} = importView;
-  const busy = loading || importing;
-  const disabled = busy ? ' disabled' : '';
-  const sharing = importView.kind === 'share';
-  const locationName = importView.roots.find(entry => entry.path === location?.path)?.name;
-  const shortcut = entry => '<button data-act="import-enter" data-path="' + esc(entry.path) + '"' + disabled +
-    (entry.path === location?.path ? ' aria-current="location"' : '') + ' title="' + esc(entry.path) + '">' +
-    importIcon(entry.kind) + '<span class="impname">' + esc(entry.name) + '</span></button>';
-  const sidebar = importView.roots.filter(entry => entry.kind !== 'drive').map(shortcut).join('') +
-    (importView.roots.some(entry => entry.kind === 'drive') ? '<h4>此电脑</h4>' +
-      importView.roots.filter(entry => entry.kind === 'drive').map(shortcut).join('') : '');
-  const directoryRow = (entry, hint) =>
-    '<button class="improw" data-act="import-enter" data-path="' + esc(entry.path) + '"' + disabled + '>' +
-      importIcon(entry.kind) + '<span class="impname">' + esc(entry.name) + '</span>' +
-      '<span class="impsize">' + esc(hint) + '</span></button>';
-  let rows = '';
-  if(location?.path){
-    rows = location.dirs.map(entry => directoryRow(entry, '文件夹')).join('') +
-      location.files.map(file => '<label class="improw" title="' + esc(file.name) + '">' +
-        '<input type="' + (sharing ? 'radio' : 'checkbox') + '" name="import-file" data-import-check data-path="' + esc(file.path) + '"' +
-        (selected.has(file.path) ? ' checked' : '') + disabled + '>' +
-        '<span class="impname">' + esc(file.name) + '</span><span class="impsize">' + (sharing ? '分享包' : 'PDF') + '</span></label>').join('');
-  }else if(location){
-    rows = location.roots.map(entry => directoryRow(entry, entry.path)).join('');
-  }
-
-  modal.classList.add('open');
-  modal.innerHTML = '<div class="modal-card import-card" role="dialog" aria-modal="true" aria-labelledby="importTitle">' +
-    '<div class="mhead"><h3 id="importTitle">' + (sharing ? '导入文献分享包' : '导入 PDF 或文件夹') + '</h3>' +
-      '<button class="btn icon" data-act="import-close" aria-label="关闭" title="关闭"' +
-        (importing ? ' disabled' : '') + '>×</button></div>' +
-    '<div class="importbar"><button class="btn tiny icon" data-act="import-roots" title="常用位置" aria-label="常用位置"' +
-      disabled + '>' + importIcon('home') + '</button>' +
-      '<button class="btn tiny icon" data-act="import-up" title="上一级" aria-label="上一级"' +
-      (location?.parent && !busy ? '' : ' disabled') + '>' + importIcon('up') + '</button>' +
-      '<div class="importpath" title="' + esc(location?.path || '') + '">' +
-      esc(locationName ? locationName + (locationName !== location.path ? '  ›  ' + location.path : '') : location?.path || '常用位置') + '</div></div>' +
-    '<div class="importpane"><nav class="importnav" aria-label="常用位置与磁盘">' + sidebar + '</nav>' +
-      '<div class="importbody" aria-busy="' + busy + '">' +
-      '<div class="impcolumns"><span>名称</span><span>' + (location?.path ? '类型' : '位置') + '</span></div>' +
-       ((busy ? '' : rows) || '<div class="impempty">' + (loading ? '正在读取…' : importing ? '正在处理…' : location?.path ? '没有子文件夹或' + (sharing ? '分享包' : ' PDF') : '没有可显示的位置') +
-      '</div>') + '</div></div>' +
-    (message ? '<p class="impmessage" role="status">' + esc(message) + '</p>' : '') +
-    '<div class="importfoot"><div class="importsum"><span id="importCount" role="status"></span>' +
-       (location?.files.length && !busy && !sharing ? ' · <button class="linkbtn" data-act="import-all"></button>' : '') + '</div>' +
-      '<div class="importacts"><button class="btn primary" data-act="import-selected"></button>' +
-       (sharing ? '' : '<button class="btn" data-act="import-folder"' + (location?.path && !busy ? '' : ' disabled') +
-         '>导入当前文件夹（含子文件夹）</button>') + '</div></div></div>';
-  paintImportSelection();
-  if(!modal.contains(document.activeElement)){
-    const card = $('.import-card', modal);
-    card.tabIndex = -1;
-    card.focus({preventScroll:true});
-  }
-}
-
-function paintImportSelection(){
-  const {location, selected, loading, importing} = importView;
-  const count = selected.size;
-  $('#importCount').textContent = importing ? '正在导入…' : loading ? '正在读取…' : location?.path
-    ? (location.truncated ? '仅显示前 ' : '') + location.files.length + (importView.kind === 'share' ? ' 个分享包 · 已选 ' : ' 个 PDF · 已选 ') + count
-    : '选择一个位置';
-  const button = $('[data-act="import-selected"]');
-  button.disabled = !count || loading || importing;
-  button.textContent = importView.kind === 'share' ? '预览导入' : '导入选中的 PDF' + (count ? '（' + count + '）' : '');
-  const all = $('[data-act="import-all"]');
-  if(all) all.textContent = count === location.files.length ? '取消全选' : '全选';
-}
-
-function toggleImportSelection(){
-  const {location, selected, loading, importing} = importView;
-  if(loading || importing || !location?.files.length) return;
-  const checked = selected.size !== location.files.length;
-  selected.clear();
-  if(checked) location.files.forEach(file => selected.add(file.path));
-  $$('[data-import-check]').forEach(input => { input.checked = checked; });
-  paintImportSelection();
-}
-
-async function runLocalImport(payload){
-  if(importView.loading || importView.importing || (!payload.folder && !payload.paths?.length)) return;
-  importView.importing = true;
-  importView.message = '';
-  renderImportModal();
-  let data;
-  try{
-    data = await importResponse('/api/import/paths', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
-    });
-  }catch(err){
-    importView.message = '导入失败：' + err.message;
-  }finally{
-    importView.importing = false;
-  }
-  if(!data){
-    renderImportModal();
-    return;
-  }
-
-  const parts = [];
-  if(data.imported) parts.push(data.imported + ' 篇已入库，可在「文献整理」中处理');
-  if(data.attached) parts.push(data.attached + ' 篇已补上 PDF');
-  if(data.duplicates) parts.push(data.duplicates + ' 篇重复跳过');
-  if(data.errors.length) parts.push(data.errors.length + ' 项失败');
-  const summary = parts.join(' · ') || '没有找到可导入的 PDF';
-  if(!data.imported && !data.attached && !data.duplicates){
-    importView.message = summary + (data.errors[0]?.reason ? '：' + data.errors[0].reason : '');
-    renderImportModal();
-    return;
-  }
-
-  closeImportBrowser();
-  toast(summary);
-  if(data.imported || data.attached) await refreshPapers();
-}
-
 const shareView = {mode:null, anchor:null, busy:false};
 
 function openShare(mode, anchor){
@@ -4508,33 +4329,33 @@ async function downloadShare(){
   }
 }
 
+function browseSharePackage(){
+  shareView.message = '';
+  transfer.browser.open(shareView.anchor, {
+    kind:'share', status:() => shareView,
+    onNavigate:() => { shareView.message = ''; },
+    onSelect:([path]) => runShareImport(path),
+  });
+}
+
 async function runShareImport(path, token){
-  if(!path || importView.importing || shareView.busy) return;
-  const browsing = state.modalMode === 'import';
-  if(browsing){
-    importView.importing = true;
-    importView.message = '';
-    renderImportModal();
-  }else{
-    shareView.busy = true;
-    shareView.message = '';
-    renderShareModal();
-  }
+  if(!path || shareView.busy) return;
+  shareView.busy = true;
+  shareView.message = '';
+  renderModal();
   let data;
   try{
-    data = await importResponse('/api/share/import', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({path,token})
-    });
+    data = await transfer.requestJSON('/api/share/import', {path,token});
   }catch(err){
-    (browsing ? importView : shareView).message = err.message;
+    shareView.message = err.message;
   }finally{
-    importView.importing = false;
     shareView.busy = false;
   }
   if(!data){
     renderModal();
   }else if(!token){
     Object.assign(shareView,{mode:'preview',path,preview:data,message:''});
+    transferPanel = null;
     state.modalMode = 'share';
     renderShareModal();
   }else{
