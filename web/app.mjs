@@ -9,6 +9,7 @@ import {createTagQuery} from './features/search/tag-query.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
+import {createShareExport} from './features/transfer/share-export.mjs';
 import {transferJSON} from './features/transfer/request.mjs';
 import * as legacy from './legacy.mjs';
 
@@ -49,6 +50,11 @@ import * as legacy from './legacy.mjs';
   const pdfImport = createPdfImport({...transfer, browser, requestJSON});
   const shareImport = createShareImport({...transfer, browser, pdfImport, requestJSON});
   legacy.setShareImport(shareImport);
+  const shareExport = createShareExport({
+    ...transfer, request, savePendingPatch:writes.save,
+    ...legacy.shareExportOptions(),
+  });
+  legacy.setShareExport(shareExport);
   document.documentElement.dataset.appStartup = 'starting';
   legacy.boot()
     .then(() => {

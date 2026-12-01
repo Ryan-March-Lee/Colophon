@@ -12,7 +12,7 @@ export function createFileBrowser({dialog, requestJSON, escapeHTML:esc}){
   let loading = false;
   let directoryError = '';
   const selected = new Set();
-  const panel = {render, close};
+  const panel = {close};
 
   function open(anchor, options){
     const previousLocation = location;

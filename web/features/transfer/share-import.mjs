@@ -2,7 +2,7 @@ import {transferIcon} from './icons.mjs';
 
 export function createShareImport({dialog, browser, pdfImport, requestJSON, escapeHTML:esc, isOnline, notify, refreshLibrary}){
   const {root} = dialog;
-  const panel = {render, close};
+  const panel = {close};
   let view = null;
 
   function open(anchor){
