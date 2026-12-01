@@ -1,0 +1,23 @@
+{
+  "format": "colophon-library-share",
+  "version": 1,
+  "items": [
+    {
+      "id": "phase1-sample-paper",
+      "title": "Frontend refactor sample paper",
+      "abstract": "A local fixture used to verify sharing-package preview and import.",
+      "year": 2024,
+      "venue": "Colophon test fixture",
+      "doi": null,
+      "arxiv_id": null,
+      "url": null,
+      "language": "en",
+      "authors": ["Colophon Test"],
+      "orgs": [],
+      "tag_ids": [],
+      "pdf_hashes": []
+    }
+  ],
+  "tags": [],
+  "groups": []
+}

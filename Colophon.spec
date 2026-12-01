@@ -1,13 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 打包配置：onedir 绿色包。
+"""Collect the desktop application files for the Windows installer.
 
-    python -m PyInstaller --noconfirm --clean Colophon.spec
+    .\build.ps1 -Version 0.1.0
 
-产物在 dist/Colophon/；入口和开发时一样是 run.py，所以双击 exe 与
-`python run.py` 走同一条代码路径。把整个目录压缩发给同事即可。
+The collected directory is an intermediate build, not a release asset.
 """
 
 from pathlib import Path
+import sys
 
 from PyInstaller.utils.hooks import collect_all
 
@@ -17,12 +17,16 @@ datas = [
     (str(ROOT / "web"), "web"),
     (str(ROOT / "docs"), "docs"),
     (str(ROOT / "app" / "schema.sql"), "app"),
+    (str(ROOT / "build" / "colophon-build.json"), "."),
 ]
 
 # pymupdf 在 app/metadata.py 里是函数内导入，PyInstaller 扫不到，
 # 需要显式收集原生库；pypdf 同理但更简单。
 binaries = []
 hiddenimports = [
+    "jaraco.text",
+    "jaraco.classes",
+    "platformdirs",
     "uvicorn.logging",
     "uvicorn.loops.auto",
     "uvicorn.protocols.http.auto",
@@ -57,6 +61,19 @@ a = Analysis(
     ],
     noarchive=False,
 )
+
+# A user PATH can resolve native dependencies from another application (such as MATLAB).
+# When building in a venv based on Conda, use the base interpreter's matching DLLs.
+runtime_bin = Path(sys.base_prefix) / "Library" / "bin"
+if (Path(sys.base_prefix) / "conda-meta").is_dir():
+    a.binaries = [
+        (name, str(runtime_bin / name), kind)
+        if name.lower().startswith(("libssl-", "libcrypto-")) and (runtime_bin / name).is_file()
+        else (name, str(runtime_bin / name), kind)
+        if name.lower() == "libexpat.dll" and (runtime_bin / name).is_file()
+        else (name, source, kind)
+        for name, source, kind in a.binaries
+    ]
 
 pyz = PYZ(a.pure)
 

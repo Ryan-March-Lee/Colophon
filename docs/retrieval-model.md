@@ -71,7 +71,7 @@
 
 **一次遍历算全部**。禁止沿用现在的写法（`web/index.html` 的 `countFor` 对每个标签值重算一遍全库过滤）。
 
-实现位置：`web/retrieval.js` 的 `evaluate(items, filters)`。布尔求值、项计数和组脚在同一次 `items` 循环里算完。近失（§3）分别测试单项调整。
+实现位置：`web/retrieval.mjs` 的 `evaluate(items, filters)`。布尔求值、项计数和组脚在同一次 `items` 循环里算完。近失（§3）分别测试单项调整。
 
 | 位置 | 含义 |
 |---|---|
@@ -156,7 +156,7 @@
 匹配字段：`title`、`abstract`、`venue`、作者全名、标签名、**`note_md`**。
 
 - 现在是子串、大小写不敏感，与布尔条件 AND。
-- **`note_md` 必须进检索**：与标题、摘要、出处、作者全名、标签名一起，落在 `web/retrieval.js` 的检索文本里（一次预处理，搜索时不再拼字符串）。
+- **`note_md` 必须进检索**：与标题、摘要、出处、作者全名、标签名一起，落在 `web/retrieval.mjs` 的检索文本里（一次预处理，搜索时不再拼字符串）。
 - 一篇文献**没有**「一句话概括」字段：概括一篇文献等于丢掉它涉及的细节，而标签才是它的身份。
 - 全文（PDF 文本层）在接入后单独加入，并标注「全文」来源。
 
@@ -253,7 +253,7 @@ CREATE INDEX IF NOT EXISTS ix_tgm_group ON tag_group_member(group_id, position);
 
 `§11.7` 依赖前 6 步，因为组区要有内容才看得出对不对。
 
-**7a（检索内核）已完成**：`web/retrieval.js`（纯函数，不碰 DOM）+ `tests/retrieval.test.js`（逐条死语义 + 与朴素实现穷举对拍）+ `tests/test_retrieval_contract.py`（`/api/items` 带 `topicIds`，标签 id 不随改名 / 合并漂移）。`§11.7` 剩下的只有版面：组区、表达式条、紧凑行、详情抽屉。
+**7a（检索内核）已完成**：`web/retrieval.mjs`（纯函数，不碰 DOM）+ `tests/retrieval.test.mjs`（逐条死语义 + 与朴素实现穷举对拍）+ `tests/test_retrieval_contract.py`（`/api/items` 带 `topicIds`，标签 id 不随改名 / 合并漂移）。`§11.7` 剩下的只有版面：组区、表达式条、紧凑行、详情抽屉。
 
 ### 11.1 打标加速的规则
 
@@ -350,7 +350,7 @@ CREATE INDEX IF NOT EXISTS ix_tgm_group ON tag_group_member(group_id, position);
   - `undefined` — 处于新建组模式但组名还没填，**调用方必须停下列出提示**
   - `null` — 面板控件不在（正在切换），调用方不猜
 
-这一条是踩过坑写下的：`groupFrom` 曾经只检查工作台的 `groupNew`，在阅读器里新建组时返回 `null`，标签被静默丢进未分组，用户填的组名完全没用上。收成一个入口后这类 bug 结构上就没了，但 `undefined` / `null` 的区分仍然要留着。回归测试在 `tests/group_logic.test.js`（`node tests/group_logic.test.js`）。
+这一条是踩过坑写下的：`groupFrom` 曾经只检查工作台的 `groupNew`，在阅读器里新建组时返回 `null`，标签被静默丢进未分组，用户填的组名完全没用上。收成一个入口后这类 bug 结构上就没了，但 `undefined` / `null` 的区分仍然要留着。回归测试在 `tests/group_logic.test.mjs`（`node --test tests/group_logic.test.mjs`）。
 
 ### 15.6 不做的
 

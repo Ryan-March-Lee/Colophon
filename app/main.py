@@ -20,12 +20,13 @@ from . import metadata as metadata_src
 from . import repo, sharing
 from .db import init_db, connect
 from .paths import resource_root
+from .release import installed_build
 
 RESOURCE = resource_root()
 WEB = RESOURCE / "web"
 DOCS = RESOURCE / "docs"
 
-app = FastAPI(title="Colophon", version="0.1.0")
+app = FastAPI(title="Colophon", version=installed_build().version)
 init_db()
 _review_conn = connect()
 try:
@@ -162,7 +163,7 @@ class AskIn(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "app": "Colophon", "version": "0.1.0", "apiRevision": API_REVISION}
+    return {"ok": True, "app": "Colophon", "version": app.version, "apiRevision": API_REVISION}
 
 
 @app.get("/api/items")
@@ -272,6 +273,7 @@ def create_group(payload: GroupIn) -> dict:
     conn = connect()
     try:
         try:
+            conn.execute("BEGIN IMMEDIATE")
             group_id = repo.ensure_tag_group(conn, payload.name, payload.color or "")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

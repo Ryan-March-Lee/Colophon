@@ -10,8 +10,8 @@ __pycache__/
 *.db-shm
 
 # 运行时书库（用户数据）
-library/
-!library/.gitkeep
+/library/*
+!/library/.gitkeep
 
 .DS_Store
 Thumbs.db

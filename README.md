@@ -35,26 +35,31 @@ PowerShell 如果没执行过 `conda init`，`conda activate` 会报错，这时
 D:\Anaconda\envs\colophon\python.exe run.py
 ```
 
-## 分发给同事（Windows 绿色包）
+## 安装与更新（Windows x64）
 
-同事不需要装 Python，也不需要拉仓库。打一个 zip 就行：
+从 [GitHub Releases](https://github.com/Ryan-March-Lee/Colophon/releases) 下载 `Colophon-Setup-<版本>-windows-x64.exe`。安装只针对当前 Windows 用户，正常安装不需要管理员权限；安装后从开始菜单打开 Colophon。需要 WebView2 Runtime（Windows 11 通常预装，缺少时可从 [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) 安装）。
+
+- 首次启动可使用默认书库 `%LOCALAPPDATA%\Colophon`，也可打开已有书库或选择自定义位置。通过「通用设置 → 工作区」查看或迁移。
+- 从旧绿色包迁移时，关闭旧程序，再在安装版中选择「打开已有书库」，指向旧包的 `library` 目录。如果该目录位于新安装目录内，先完整复制到安装目录之外，再打开副本。绿色包仍可继续使用已有的同级书库。
+- 「通用设置 → 关于与更新」显示当前版本。点击「检查更新」查看新版本说明，再下载；下载完成后可继续工作，只有点击「重启并更新」才会安装。安装前会在书库的 `backups/` 备份 SQLite 数据库。断网时不影响书库的日常使用。
+- 在 Windows「已安装的应用」中卸载。卸载和升级都保留书库与工作区配置。如果应用正在运行，请先关闭窗口。
+- 运行日志在书库目录的 `colophon.log`，启动失败时查看 `colophon-error.log`。安装器当前没有 Windows Authenticode 签名；应用内更新使用独立的签名清单来校验安装包。
+
+### 本地构建
+
+安装 Inno Setup 6，并准备好项目的 Python 环境：
 
 ```powershell
-.\build.ps1
+.\build.ps1 -Version 0.1.0
 ```
 
-产物是 `dist\Colophon-windows-x64.zip`（约 40MB）。解压后双击 `Colophon.exe` 直接开窗口，不经过浏览器；关窗即退出。exe 的入口就是 `run.py`，和 `python run.py` 是同一条代码路径。
+产物在 `dist\Colophon-Setup-0.1.0-windows-x64.exe`，`dist\Colophon\` 是中间产物。本地构建未设置更新公钥时不会检查线上更新。
 
-- 首次启动选择工作区，可使用 exe 同级的 `library/`、自选位置或打开已有书库。通过「通用设置 → 工作区」查看或迁移。
-- 再次双击不会开第二个副本，会把已开着的窗口提到前台。
-- 8765 端口被占用时自动顺延到 8766、8767……普通用户只会看到窗口，端口只是内部细节。
-- 首次运行 Windows 会提示「已保护你的电脑」，点「更多信息 → 仍要运行」；未签名程序的常规提示，要消掉得买代码签名证书。
-- 起不来时看 `library/colophon-error.log`，运行日志在同目录 `colophon.log`。
-- 每个同事填自己的模型 Key，Key 只写进他本地的 `library/library.db`。
+### 首次配置发布
 
-发版：`git tag v0.1.0; git push origin v0.1.0`。GitHub Actions 会在 windows-latest 上自动打包并把 zip 挂到 Release（`.github/workflows/release.yml`），同事直接从 Releases 页下载。当前只覆盖 Windows；要支持 macOS 需要另加 macos runner（PyInstaller 不能交叉编译）。
-
-打包相关文件：`Colophon.spec`（onedir 配置，`web/`、`docs/`、`app/schema.sql`、PyMuPDF 原生库和 pywebview 的 WebView2 组件都已收集）、`build.ps1`（本地构建 + 压缩）、`packaging/HOW-TO-USE.txt`（随 zip 发给同事的说明）、`packaging/make_icon.py`（生成 `web/favicon.ico`，窗口 / 任务栏 / exe 图标共用）。
+1. 在仓库外的私有目录执行 `python packaging/release_assets.py keygen <私钥文件>`。命令只打印公钥；生成的私钥文件不得提交或分享。备份同一把私钥，更新已安装的版本仍需要它。
+2. 在 GitHub 仓库 Settings → Secrets and variables → Actions 中，将打印的公钥设置为变量 `COLOPHON_UPDATE_PUBLIC_KEY`，将私钥文件内容设置为 Secret `COLOPHON_UPDATE_PRIVATE_KEY`。
+3. 推送 `vMAJOR.MINOR.PATCH` 格式的 tag 后，[发布流程](.github/workflows/release.yml) 会构建安装包，在草稿 Release 上传安装包和签名清单，上传成功后再发布。安装包和清单应随该版本一起保留。首次公开发布前，建议先用两个构建验证升级和原书库可用性。
 
 ## 现在能用
 
@@ -70,7 +75,7 @@ D:\Anaconda\envs\colophon\python.exe run.py
 - 导入 PDF 后可在「文献整理」中阅读、补全、打标；元数据抓取是单独动作，不阻塞导入。
 - **元数据标签与内容标签**：列表依次显示年份 / 作者 / 单位 / 期刊、标题、全部内容标签。作者和单位有多个时可展开；内容标签不折叠。年份来自单一主年份字段，可排序，也可选不连续的几个年份或连续区间。作者、单位、期刊各自可多选，同类任一命中，不同类同时满足。
 - 首页只检索已打标文献，提供关键词搜索、排序，以及年份、星标、作者、单位、期刊和标签筛选。标签默认 AND，可切换 OR；点标签旁的「−」可排除含该标签的文献，再点一次取消排除。从「文献整理」返回时，保留搜索词、筛选条件和列表位置。
-- 检索内核一次遍历（`web/retrieval.js`）；标签计数按已打标文献中的单项命中数计算。
+- 检索内核一次遍历（`web/retrieval.mjs`）；标签计数按已打标文献中的单项命中数计算。
 - 在「通用设置 → 外观设置」切换日间 / 夜间主题，选择会自动保留。
 - 标签增删、星标、笔记 → 写回 SQLite。旧书库升级时会自动删除阅读状态字段和索引。
 - 每篇只存「摘要」与「笔记」，**没有逐篇的一句话概括**：一篇文献的细节写不进一行，硬写就是为了凑一行而丢信息。短文本只落在标签的一句话定义上。
@@ -98,7 +103,7 @@ D:\Anaconda\envs\colophon\python.exe run.py
 - 元数据三级流水线：内嵌信息直接命中 IEEE 论文（2005 / DOI）与 WO 专利（2009）；无文本层的专利首页能渲染成 PNG；用本地假模型验证了「识图补标题作者 → 保留待补全 → 手动确认清除」「文本模式请求体」「模型读到的 DOI 回源核对」和「标题反查相似度阈值」。
 - 手动补全：PATCH 保存后按缺失字段自动更新「待补全」标记。
 - AI 问答：用本地假模型验证了检索 → 调用 → 来源编号重排 → 对话存库 → 刷新恢复的整条链路；无 Key 时禁止提问并指到设置。
-- 绿色包：`dist\Colophon-windows-x64.zip` 解压后双击 exe 直接开窗口（标题 Colophon、带应用图标），页面、PDF.js 与 `/api/items` 都正常加载，书库建在 exe 旁；导入 PDF 成功，元数据抓取读到 PDF 内嵌的 WO 专利信息（说明打包后 PyMuPDF 原生库可用）；8765 被占用时自动换到 8766；关窗后进程退出、不留残余；重复双击只保留一个窗口和一个服务。
+- Windows 桌面窗口直接启动本地服务；首选端口被占用时自动顺延，重复打开会把已有窗口带到前台。
 - 桌面窗口里的 PDF.js：探针实测 pdf.js 3.11 + WebWorker 在 WebView2 中打开 22 页论文，`getPage` 1ms、整页渲染 312ms，画布有真实像素；`localStorage`（上次页码、最近对话）在 `private_mode=False` 下落盘可复用。注意窗口被隐藏时 Chromium 会暂停 rAF，渲染要等窗口显示。 
 
 ## 还是占位
@@ -111,21 +116,20 @@ D:\Anaconda\envs\colophon\python.exe run.py
 
 ```powershell
 python -m unittest discover -s tests -q     # 后端：分组、清洗、元数据、检索数据契约
-node tests/group_logic.test.js              # 打标面板的组状态（新建组不静默丢组名）
-node tests/retrieval.test.js                # 检索内核：死语义 + 与朴素实现穷举对拍
+node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_writes.test.mjs tests/tag_library.test.mjs
 ```
 
 ## 结构
 
 ```
 app/        FastAPI + SQLite + 元数据抓取（app/metadata.py）+ 范围问答与标签建议（app/ai.py）
-web/        前端单页 + PDF.js（web/vendor/pdfjs）+ 图标 web/favicon.ico
+web/        页面入口与渐进迁移的 ES 模块；检索、阅读器打标、书库写入、设置；含 PDF.js 与图标
 docs/       v1 规格、检索模型（冻结稿）、三条流程、组件清单
 library/    运行时书库（自动创建，已 gitignore）
 run.py      唯一入口：默认桌面窗口，--browser 走浏览器
-Colophon.spec  PyInstaller 打包配置（onedir 绿色包，默认窗口版）
-build.ps1   本地打包脚本 → dist\Colophon-windows-x64.zip
-packaging/  随包说明 + 图标生成脚本
+Colophon.spec  PyInstaller 桌面程序打包配置
+build.ps1   本地构建 → dist\Colophon-Setup-<版本>-windows-x64.exe
+packaging/  Inno Setup 安装脚本、更新清单签名、图标生成脚本
 ```
 
 - 规格：`docs/v1-spec.md`
@@ -151,4 +155,4 @@ $env:COLOPHON_LIBRARY = "D:\Papers"
 2. 标签建议加缓存与「一次生成全部未打标」。
 3. 接文本层：文本选择与复制（为以后的高亮留接口，但 v1 不上高亮）。
 4. 元数据抓取加缓存 / 离线标记，避免重复请求源站。
-5. 桌面窗口收尾：窗口尺寸/位置记忆、右键菜单与下载行为确认、安装器（Inno Setup）与代码签名。
+5. 桌面窗口收尾：窗口尺寸/位置记忆、右键菜单与下载行为确认、Windows Authenticode 代码签名。

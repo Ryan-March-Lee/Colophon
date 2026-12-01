@@ -29,21 +29,20 @@
    terms 是已选，options 是界面上能点的全集（省略时 = terms）。
    saved_view.filter_json 存已选条件，不存 options——options 由标签库 / 数据现算。
    ============================================================ */
-(function (root) {
-  "use strict";
+"use strict";
 
-  var TAG = "tag";
-  var YEAR = "year";
-  var ATTR = "attr";
-  var META = "meta";
+export const TAG = "tag";
+export const YEAR = "year";
+export const ATTR = "attr";
+export const META = "meta";
 
-  var UNFILED = "@unfiled";
-  var YEAR_GROUP = "@year";
-  var STAR_GROUP = "@star";
-  var GROUP_DEFAULTS = { tag: UNFILED, year: YEAR_GROUP, attr: STAR_GROUP };
-  var MODES = { untagged: true, review: true, tagged: true };
+export const UNFILED = "@unfiled";
+export const YEAR_GROUP = "@year";
+export const STAR_GROUP = "@star";
+export const GROUP_DEFAULTS = { tag: UNFILED, year: YEAR_GROUP, attr: STAR_GROUP };
+const MODES = { untagged: true, review: true, tagged: true };
 
-  function metadataValues(item, field) {
+export function metadataValues(item, field) {
     if (field === "author") return item.authors || [];
     if (field === "org") return (item.tags && item.tags.org) || [];
     if (field === "venue") return item.venue ? [item.venue] : [];
@@ -54,14 +53,14 @@
     return String(value).toLowerCase();
   }
 
-  function labelState(item) {
+export function labelState(item) {
     var ids = Array.isArray(item.topicIds) ? item.topicIds : [];
     var topics = item.tags && Array.isArray(item.tags.topic) ? item.tags.topic : [];
     if (item.needsReview) return "review";
     return ids.length || topics.length ? "tagged" : "untagged";
   }
 
-  function emptyFilters() {
+export function emptyFilters() {
     return { q: "", mode: null, authors: [], groups: [] };
   }
 
@@ -86,7 +85,7 @@
 
   /* 项的稳定身份：用于判断「这个选项已选中了吗」。
      标签用 id（改名、合并都不影响视图），年份用区间，属性用取值。 */
-  function termKey(kind, term) {
+export function termKey(kind, term) {
     if (kind === TAG) return String(term);
     if (kind === META) return metadataKey(term);
     if (kind === YEAR) {
@@ -185,7 +184,7 @@
     });
   }
 
-  function evaluate(items, filters) {
+export function evaluate(items, filters) {
     var f = filters || emptyFilters();
     var list = Array.isArray(items) ? items : [];
     var q = String(f.q || "").trim().toLowerCase();
@@ -354,7 +353,7 @@
 
   /* §3 近失：只对当前选中的项做单点移除测试，不组合、不猜测、不改写条件。
      若未勾选「包含未知年份」，也测试勾选。 */
-  function rescue(items, filters, limit) {
+export function rescue(items, filters, limit) {
     var f = filters || emptyFilters();
     var max = typeof limit === "number" && limit > 0 ? limit : 5;
     var base = evaluate(items, f);
@@ -419,27 +418,3 @@
     });
     return out.slice(0, max);
   }
-
-  var api = {
-    TAG: TAG,
-    YEAR: YEAR,
-    ATTR: ATTR,
-    META: META,
-    UNFILED: UNFILED,
-    YEAR_GROUP: YEAR_GROUP,
-    STAR_GROUP: STAR_GROUP,
-    GROUP_DEFAULTS: GROUP_DEFAULTS,
-    emptyFilters: emptyFilters,
-    metadataValues: metadataValues,
-    labelState: labelState,
-    termKey: termKey,
-    evaluate: evaluate,
-    rescue: rescue
-  };
-
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = api;
-  } else {
-    root.ColophonRetrieval = api;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : this);

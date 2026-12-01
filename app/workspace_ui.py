@@ -11,9 +11,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .workspace import Paused, WorkspaceError, finish_cleanup, migrate, validate_target
+from .updater import UpdateError
 
 
 ERRORS = (WorkspaceError, OSError, sqlite3.Error)
+BRIDGE_ERRORS = (*ERRORS, UpdateError)
 
 
 def readable_error(exc):
@@ -200,7 +202,7 @@ def show_error(title, text):
 class WorkspaceBridge:
     """Desktop-only operations, exposed to the application's own WebView."""
 
-    def __init__(self, store, path, url, reason, stop):
+    def __init__(self, store, path, url, reason, stop, updater):
         self._store = store
         self._path = path
         self._url = url
@@ -208,6 +210,7 @@ class WorkspaceBridge:
         self._window = None
         self._preview = None
         self._requested = False
+        self._updater = updater
         self._busy = threading.Lock()
         self._stop = stop
         self._cleanup_thread = None
@@ -222,8 +225,38 @@ class WorkspaceBridge:
         try:
             self._guard()
             return operation()
-        except ERRORS as exc:
+        except BRIDGE_ERRORS as exc:
             return {"error": readable_error(exc)}
+
+    def update_status(self):
+        return self._call(self._updater.status)
+
+    def update_check(self):
+        return self._call(self._updater.check)
+
+    def update_download(self):
+        return self._call(self._updater.download)
+
+    def update_install(self):
+        def install():
+            if not self._busy.acquire(blocking=False):
+                raise UpdateError("工作区正在处理其他操作，请稍后重试。")
+            try:
+                if self._requested or self._store.load().get("job"):
+                    raise UpdateError("请先完成工作区迁移和清理，再安装更新。")
+                installer = self._updater.prepare_install()
+                self._requested = installer
+                try:
+                    self._window.destroy()
+                except Exception:
+                    self._requested = False
+                    self._updater.cancel_install()
+                    raise UpdateError("无法关闭应用，请稍后重试。") from None
+                return {}
+            finally:
+                self._busy.release()
+
+        return self._call(install)
 
     def workspace_info(self):
         def info():
@@ -270,6 +303,8 @@ class WorkspaceBridge:
             if not self._busy.acquire(blocking=False):
                 raise WorkspaceError("正在检查工作区，请稍后重试。")
             try:
+                if self._requested:
+                    raise WorkspaceError("应用正在退出，请稍后重试。")
                 if self._reason or not self._preview:
                     raise WorkspaceError(self._reason or "请先选择迁移目标。")
                 self._store.begin(self._path, Path(self._preview["target"]))

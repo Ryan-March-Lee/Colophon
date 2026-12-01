@@ -1,0 +1,76 @@
+export function toggleTagSelection(tagQuery, id, exclude) {
+  const selected = exclude ? tagQuery.exclude : tagQuery.include;
+  const other = exclude ? tagQuery.include : tagQuery.exclude;
+  const index = selected.indexOf(id);
+  if (index >= 0) {
+    selected.splice(index, 1);
+    return;
+  }
+  const previous = other.indexOf(id);
+  if (previous >= 0) other.splice(previous, 1);
+  selected.push(id);
+}
+
+export function createTagQuery() {
+  let query = {op:'and', include:[], exclude:[]};
+
+  const api = {
+    get:() => ({op:query.op, include:query.include.slice(), exclude:query.exclude.slice()}),
+    selection(id) {
+      if (query.exclude.includes(id)) return 'exclude';
+      if (query.include.includes(id)) return 'include';
+      return '';
+    },
+    toggle(id, exclude) {
+      toggleTagSelection(query, id, exclude);
+    },
+    setOperator(op) {
+      query.op = op === 'or' ? 'or' : 'and';
+    },
+    clear() {
+      query = {op:'and', include:[], exclude:[]};
+    },
+    retain(validIds) {
+      query.include = query.include.filter(id => validIds.has(id));
+      query.exclude = query.exclude.filter(id => validIds.has(id));
+    },
+    remove(id) {
+      query.include = query.include.filter(tagId => tagId !== id);
+      query.exclude = query.exclude.filter(tagId => tagId !== id);
+    },
+    removeFrom(field, id) {
+      query[field] = query[field].filter(tagId => tagId !== id);
+    },
+    bindEvents(root, {onChange, getElementById = id => document.getElementById(id)}) {
+      root.addEventListener('click', event => {
+        const button = event.target.closest('[data-act]');
+        const action = button?.dataset.act;
+        if (action === 'tag-toggle' || action === 'tag-exclude') {
+          const options = button.closest('.qg-options');
+          const scrollLeft = options?.scrollLeft;
+          const scrollTop = options?.scrollTop;
+          api.toggle(button.dataset.id, action === 'tag-exclude');
+          onChange(button.id);
+          const updated = getElementById(button.id);
+          const updatedOptions = updated?.closest('.qg-options');
+          if (updated && updatedOptions) {
+            updatedOptions.scrollTo(scrollLeft, scrollTop);
+            updated.focus({preventScroll:true});
+          }
+          event.stopPropagation();
+        } else if (action === 'tag-join') {
+          api.setOperator(button.dataset.op);
+          onChange(button.id);
+          event.stopPropagation();
+        } else if (action === 'apply-rescue' && button.dataset.kind === 'remove-tag') {
+          const field = button.dataset.field === 'exclude' ? 'exclude' : 'include';
+          api.removeFrom(field, button.dataset.key);
+          onChange();
+          event.stopPropagation();
+        }
+      });
+    },
+  };
+
+  return Object.freeze(api);
+}

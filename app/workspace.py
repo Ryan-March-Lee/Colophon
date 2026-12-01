@@ -204,9 +204,19 @@ def _replace(source: Path, target: Path) -> None:
 
 
 class WorkspaceStore:
-    def __init__(self, directory: Path):
+    def __init__(self, directory: Path, program: Path | None = None, *, legacy_library: Path | None = None):
         self.directory = directory
+        self.program = program
+        self.legacy_library = legacy_library
         self.path = directory / "workspace.json"
+
+    def check_program_path(self, path: Path, *, existing: bool = False) -> None:
+        if self.program is None or not _overlaps(self.program, path):
+            return
+        if existing and path == self.legacy_library and (path / "library.db").is_file():
+            check_library(path)
+            return
+        raise WorkspaceError("请选择与 Colophon 程序目录分开的书库文件夹。旧版书库请先在关闭程序后完整复制到程序目录之外，再打开副本。")
 
     def load(self) -> dict:
         try:
@@ -221,6 +231,7 @@ class WorkspaceStore:
 
     def active_path(self, state: dict) -> Path:
         path = _local_path(state["path"])
+        self.check_program_path(path, existing=True)
         check_library(path)
         if state.get("identity") and _root_id(path) != state["identity"]:
             raise WorkspaceError(f"书库所在的磁盘或文件夹已改变：{path}")
@@ -242,6 +253,7 @@ class WorkspaceStore:
 
     def select(self, value: str | Path, *, existing: bool, schema: Path) -> Path:
         path = _local_path(value)
+        self.check_program_path(path, existing=existing)
         if _overlaps(self.directory, path):
             raise WorkspaceError("请选择专用于书库的文件夹。")
         with workspace_lock(self.directory, path):
@@ -286,6 +298,7 @@ class WorkspaceStore:
         return {"source": str(source), "target": str(target), "bytes": size, "free": free, "files": len(entries)}
 
     def _check_target(self, source: Path, target: Path) -> None:
+        self.check_program_path(target)
         if _overlaps(source, target) or _overlaps(self.directory, target):
             raise WorkspaceError("目标不能和原书库相同、相互包含，或包含用户配置目录。")
         _check_chain(target)

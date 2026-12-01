@@ -25,6 +25,21 @@ class WorkspaceMigrationTests(unittest.TestCase):
     def migrate(self, report=lambda **_progress: None, stopped=lambda: False):
         workspace.migrate(self.store, self.store.load(), report, stopped)
 
+    def test_program_directory_rejects_new_library_but_allows_legacy_library(self):
+        program = self.root / "Colophon"
+        legacy = program / "library"
+        legacy.mkdir(parents=True)
+        (legacy / "library.db").write_bytes((self.source / "library.db").read_bytes())
+        store = workspace.WorkspaceStore(self.root / "program-settings", program)
+        with self.assertRaises(workspace.WorkspaceError):
+            store.check_program_path(legacy, existing=True)
+        portable = workspace.WorkspaceStore(self.root / "portable-settings", program, legacy_library=legacy)
+        portable.check_program_path(legacy, existing=True)
+        with self.assertRaises(workspace.WorkspaceError):
+            portable.check_program_path(legacy)
+        with self.assertRaises(workspace.WorkspaceError):
+            store.check_program_path(program / "new-library")
+
     def confirm_started(self):
         state = self.store.load()
         state["job"]["phase"] = "cleanup"

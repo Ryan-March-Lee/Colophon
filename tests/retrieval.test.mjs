@@ -1,16 +1,16 @@
 /**
- * 回归：检索内核（web/retrieval.js）。
+ * Regression tests for the shared retrieval ES module.
  *
  * 语义来自 docs/retrieval-model.md，坏了的地方都是「静默少几篇」这种看不出错的地方，
  * 所以这里做两件事：
  *   1. 逐条对死语义（any / all / none、年份区间与未知、组脚、边际值、近失）；
  *   2. 与一份「朴素实现」对拍：穷举过滤组合，结果集与每一个数字都必须相等。
  *
- * 运行：node tests/retrieval.test.js
+ * Run: node --test tests/retrieval.test.mjs
  */
-const R = require("../web/retrieval.js");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
+import * as R from "../web/retrieval.mjs";
+import {createTagQuery} from "../web/features/search/tag-query.mjs";
+import assert from "node:assert/strict";
 
 const TAG = R.TAG;
 
@@ -34,6 +34,53 @@ function item(id, opts) {
       org: opts.orgs || [],
     },
   };
+}
+
+/* The module owns click and operator-change events; it doesn't depend on the page module. */
+{
+  const listeners = new Map();
+  const query = createTagQuery();
+  const changes = [];
+  const scroll = {scrollLeft:3, scrollTop:7, restored:null, scrollTo(left, top){ this.restored = [left, top]; }};
+  const button = {
+    id:'tag-toggle-tag-1',
+    dataset:{id:'tag-1', act:'tag-toggle'},
+    closest:() => scroll,
+  };
+  const updated = {closest:() => scroll, focused:false, focus(){ this.focused = true; }};
+  const root = {addEventListener:(type, listener) => listeners.set(type, listener)};
+  query.bindEvents(root, {
+    onChange:focusId => changes.push(focusId),
+    getElementById:id => id === button.id ? updated : null,
+  });
+  const event = (action, dataset = {}, id = '') => {
+    const element = action === 'tag-toggle' || action === 'tag-exclude'
+      ? Object.assign(button, {dataset:{...dataset, act:action}})
+      : {dataset:{...dataset, act:action}, id};
+    return {
+    target:{closest:() => element},
+    stopped:false,
+    stopPropagation(){ this.stopped = true; },
+    };
+  };
+
+  const include = event('tag-toggle', {id:'tag-1'});
+  listeners.get('click')(include);
+  assert.equal(include.stopped, true);
+  assert.equal(query.selection('tag-1'), 'include');
+  assert.deepEqual(scroll.restored, [3, 7]);
+  assert.equal(updated.focused, true);
+  const exclude = event('tag-exclude', {id:'tag-1'});
+  listeners.get('click')(exclude);
+  assert.equal(query.selection('tag-1'), 'exclude');
+  const operator = event('tag-join', {op:'or'}, 'tagJoinOr');
+  listeners.get('click')(operator);
+  assert.equal(query.get().op, 'or');
+  const rescue = event('apply-rescue', {kind:'remove-tag', field:'exclude', key:'tag-1'});
+  listeners.get('click')(rescue);
+  assert.equal(rescue.stopped, true);
+  assert.equal(query.selection('tag-1'), '');
+  assert.deepEqual(changes, ['tag-toggle-tag-1', 'tag-toggle-tag-1', 'tagJoinOr', undefined]);
 }
 
 function tagGroup(groupId, op, terms, options) {
@@ -185,25 +232,29 @@ const lib = [
 
 /* 首页点击回归：按钮必须更新检索内核读取的当前状态。 */
 {
-  const html = readFileSync(join(__dirname, "../web/index.html"), "utf8");
-  const source = html.match(/\nfunction toggleTagQuery\(id, exclude\)\{[\s\S]*?\n\}/);
-  if (!source) throw new Error("找不到首页标签点击处理函数");
-  const state = { tagQuery: { op: "and", include: [], exclude: [] } };
-  let matched;
-  const renderFilterChange = () => { matched = R.evaluate(lib, state).matched.map(p => p.id); };
-  const toggle = new Function("state", "renderFilterChange", `${source[0]}\nreturn toggleTagQuery;`)(state, renderFilterChange);
-
-  toggle("t_x", false);
-  eq("首次点击标签立即更新筛选结果", matched, ["A", "B"]);
-  toggle("t_x", true);
-  eq("同一标签可从包含切换到排除", matched, ["C", "D", "E"]);
-  toggle("t_x", false);
-  eq("同一标签可从排除切换到包含", matched, ["A", "B"]);
-  toggle("t_x", false);
-  eq("再次点击取消包含", matched, ["A", "B", "C", "D", "E"]);
-  toggle("t_x", true);
-  toggle("t_x", true);
-  eq("再次点击取消排除", matched, ["A", "B", "C", "D", "E"]);
+  const query = createTagQuery();
+  const matched = () => R.evaluate(lib, {tagQuery: query.get()}).matched.map(p => p.id);
+  query.toggle("t_x", false);
+  eq("首次点击标签立即更新筛选结果", matched(), ["A", "B"]);
+  eq("模块读取当前包含状态", query.selection("t_x"), "include");
+  query.toggle("t_x", true);
+  eq("同一标签可从包含切换到排除", matched(), ["C", "D", "E"]);
+  eq("模块读取当前排除状态", query.selection("t_x"), "exclude");
+  query.toggle("t_x", false);
+  eq("同一标签可从排除切换到包含", matched(), ["A", "B"]);
+  query.toggle("t_x", false);
+  eq("再次点击取消包含", matched(), ["A", "B", "C", "D", "E"]);
+  query.toggle("t_x", true);
+  query.toggle("t_x", true);
+  eq("再次点击取消排除", matched(), ["A", "B", "C", "D", "E"]);
+  query.setOperator("or");
+  eq("标签条件模块持有逻辑运算符", query.get().op, "or");
+  query.toggle("t_x", false);
+  query.retain(new Set());
+  eq("刷新标签树时移除无效条件", query.get(), {op:"or", include:[], exclude:[]});
+  query.toggle("t_x", true);
+  query.clear();
+  eq("清空时重置标签条件草稿", query.get(), {op:"and", include:[], exclude:[]});
 }
 
 /* 标签分组只展示，正向条件全局 AND/OR，排除标签独立取反 */

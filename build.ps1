@@ -1,5 +1,10 @@
 #Requires -Version 5.1
-# Local build: dist\Colophon\ + dist\Colophon-windows-x64.zip (desktop window app)
+# Windows installer build. GitHub Actions installs the same dependencies separately.
+param(
+    [string]$Version = "0.0.0",
+    [string]$Python = "",
+    [switch]$SkipDependencies
+)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -15,21 +20,32 @@ if ($conda) {
 }
 $candidates += (Join-Path $PSScriptRoot ".venv\Scripts\python.exe")
 
-$python = "python"
-foreach ($candidate in $candidates) {
-    if (Test-Path $candidate) { $python = (Resolve-Path $candidate).Path; break }
+if (!$Python) {
+    $Python = "python"
+    foreach ($candidate in $candidates) {
+        if (Test-Path $candidate) { $Python = (Resolve-Path $candidate).Path; break }
+    }
 }
 
-Write-Host "Using interpreter: $python"
-& $python -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller
-& $python -m PyInstaller --noconfirm --clean Colophon.spec
+$compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+if (!$compiler) {
+    foreach ($root in @((Join-Path $env:LOCALAPPDATA "Programs"), ${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if (!$root) { continue }
+        $candidate = Join-Path $root "Inno Setup 6\ISCC.exe"
+        if (Test-Path -LiteralPath $candidate) { $compiler = $candidate; break }
+    }
+}
+if (!$compiler) { throw "Inno Setup 6 (ISCC.exe) was not found." }
 
-Copy-Item "packaging\HOW-TO-USE.txt" "dist\Colophon\HOW-TO-USE.txt" -Force
+if (!$SkipDependencies) {
+    & $Python -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller
+    if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
+}
+& $Python packaging/release_assets.py prepare $Version
+if ($LASTEXITCODE -ne 0) { throw "Build metadata generation failed." }
+& $Python -m PyInstaller --noconfirm --clean Colophon.spec
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 
-$zip = "dist\Colophon-windows-x64.zip"
-if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path "dist\Colophon\*" -DestinationPath $zip
-
-Write-Host ""
-Write-Host "Done: $zip"
-Write-Host "Send this zip to colleagues; they unzip it and double-click Colophon.exe."
+& $compiler /Qp "/DAppVersion=$Version" "packaging\Colophon.iss"
+if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
+Write-Host "Done: dist\Colophon-Setup-$Version-windows-x64.exe"

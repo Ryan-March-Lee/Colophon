@@ -17,6 +17,7 @@ import time
 import traceback
 import urllib.request
 import webbrowser
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -85,12 +86,39 @@ def _configure_logging():
 
     from app.paths import LIBRARY
 
+    LIBRARY.mkdir(parents=True, exist_ok=True)
     handler = logging.FileHandler(LIBRARY / "colophon.log", encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.setLevel(logging.INFO)
     root.addHandler(handler)
     return handler
+
+
+@contextmanager
+def _service_logging(*, console: bool):
+    if console:
+        yield {}
+        return
+
+    import logging
+
+    root = logging.getLogger()
+    level = root.level
+    try:
+        handler = _configure_logging()
+    except OSError as exc:
+        # A windowed executable must never fall back to Uvicorn's console formatter.
+        handler = logging.StreamHandler(sys.stderr) if sys.stderr is not None else logging.NullHandler()
+        root.addHandler(handler)
+        root.setLevel(logging.INFO)
+        root.warning("Could not open the library log: %s", exc)
+    try:
+        yield {"log_config": None}
+    finally:
+        root.removeHandler(handler)
+        handler.close()
+        root.setLevel(level)
 
 
 def _start_server(port: int):
@@ -110,16 +138,20 @@ def _start_server(port: int):
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, name="colophon-server", daemon=True)
     thread.start()
-
-    deadline = time.time() + 40
-    while time.time() < deadline:
-        if _health(port):
-            logging.getLogger("colophon").info("server ready on %s", f"http://{HOST}:{port}/")
-            return server, thread
-        if not thread.is_alive():
-            raise RuntimeError("服务线程提前退出，详见 library/colophon-error.log")
-        time.sleep(0.15)
-    raise RuntimeError("服务启动超时")
+    try:
+        deadline = time.time() + 40
+        while time.time() < deadline:
+            if _health(port):
+                logging.getLogger("colophon").info("server ready on %s", f"http://{HOST}:{port}/")
+                return server, thread
+            if not thread.is_alive():
+                raise RuntimeError("服务线程提前退出，详见 library/colophon-error.log")
+            time.sleep(0.15)
+        raise RuntimeError("服务启动超时")
+    except BaseException:
+        server.should_exit = True
+        thread.join(timeout=5)
+        raise
 
 
 def _report_failure(exc: BaseException) -> None:
@@ -193,18 +225,18 @@ def _resource_icon() -> Path | None:
 
 # ---------------------------------------------------------------- 两种启动方式
 
-def run_window(preferred_port: int, store=None, disabled="") -> bool:
+def run_window(preferred_port: int, store, disabled="") -> bool | Path:
+    with _service_logging(console=False):
+        return _run_window(preferred_port, store, disabled)
+
+
+def _run_window(preferred_port: int, store, disabled: str) -> bool | Path:
     import webview
 
     from app.paths import LIBRARY
+    from app.release import installed_build, is_installed
+    from app.updater import DesktopUpdater
     from app.workspace_ui import WorkspaceBridge
-
-    LIBRARY.mkdir(parents=True, exist_ok=True)
-    handler = None
-    try:
-        handler = _configure_logging()
-    except OSError:
-        pass
 
     # 窗口里的下载（PDF 另存）与站外链接交给系统处理
     webview.settings["ALLOW_DOWNLOADS"] = True
@@ -212,10 +244,14 @@ def run_window(preferred_port: int, store=None, disabled="") -> bool:
     webview.settings["SHOW_DEFAULT_MENUS"] = False
 
     port = _free_port(preferred_port)
-    server, thread = _start_server(port)
     stop = threading.Event()
-    bridge = WorkspaceBridge(store, LIBRARY, f"http://{HOST}:{port}/", disabled, stop)
+    updater = DesktopUpdater(installed_build(), store.directory, stop, installed=is_installed())
+    if sys.platform == "win32":
+        updater.prune_downloads()
+    bridge = WorkspaceBridge(store, LIBRARY, f"http://{HOST}:{port}/", disabled, stop, updater)
+    server = thread = None
     try:
+        server, thread = _start_server(port)
         bridge._window = webview.create_window(
             TITLE,
             bridge._url,
@@ -235,15 +271,14 @@ def run_window(preferred_port: int, store=None, disabled="") -> bool:
         )
     finally:
         stop.set()
-        server.should_exit = True
-        thread.join()  # Drain in-flight writes before releasing the workspace lock.
+        if server is not None:
+            server.should_exit = True
+        if thread is not None:
+            thread.join()  # Drain in-flight writes before releasing the workspace lock.
+        updater.shutdown()
         if bridge._cleanup_thread is not None:
             bridge._cleanup_thread.join()
-        if handler is not None:
-            import logging
-
-            logging.getLogger().removeHandler(handler)
-            handler.close()
+        updater.cleanup(handoff=isinstance(bridge._requested, Path))
     return bridge._requested
 
 
@@ -251,16 +286,6 @@ def run_browser(preferred_port: int, open_browser: bool, reload: bool) -> None:
     import uvicorn
 
     from app.paths import FROZEN, LIBRARY
-
-    # 窗口版 exe 里没有 stdout，uvicorn 的默认日志配置会直接崩；
-    # 这种情况下改成写 library/colophon.log。
-    file_logs = sys.stdout is None
-    if file_logs:
-        try:
-            _configure_logging()
-        except OSError:
-            file_logs = False
-    log_kwargs = {"log_config": None} if file_logs else {}
 
     reload = reload and not FROZEN
     port = preferred_port if reload else _free_port(preferred_port)
@@ -273,17 +298,16 @@ def run_browser(preferred_port: int, open_browser: bool, reload: bool) -> None:
     _say(f"书库目录：{LIBRARY}")
 
     try:
-        if reload:
-            uvicorn.run("app.main:app", host=HOST, port=port, reload=True, **log_kwargs)
-        else:
-            from app.main import app as fastapi_app
+        console = not FROZEN and sys.stdout is not None and sys.stderr is not None
+        with _service_logging(console=console) as log_kwargs:
+            if reload:
+                uvicorn.run("app.main:app", host=HOST, port=port, reload=True, **log_kwargs)
+            else:
+                from app.main import app as fastapi_app
 
-            uvicorn.run(fastapi_app, host=HOST, port=port, **log_kwargs)
+                uvicorn.run(fastapi_app, host=HOST, port=port, **log_kwargs)
     except KeyboardInterrupt:
         pass
-    except Exception as exc:
-        _report_failure(exc)
-        raise
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -299,20 +323,36 @@ def main(argv: list[str] | None = None) -> None:
     port = _preferred_port(args.port)
 
     from app import paths
+    from app.release import guard_installation, installed_build, is_installed
     from app.workspace import (
         WorkspaceBusy, WorkspaceError, WorkspaceStore, config_directory,
         exclusive_lock, validate_target, workspace_lock,
     )
 
-    store = WorkspaceStore(config_directory(paths.FROZEN, paths.resource_root()))
+    program_dir = Path(sys.executable).resolve().parent if paths.FROZEN else None
+    installed = is_installed()
+    portable_program = program_dir if not installed else None
+    legacy_library = portable_program / "library" if portable_program else None
+    guard_installation()
+    store = WorkspaceStore(config_directory(paths.FROZEN, paths.resource_root()), program_dir,
+                           legacy_library=legacy_library)
     override = bool(os.environ.get("COLOPHON_LIBRARY"))
+    if override:
+        store.check_program_path(paths.LIBRARY, existing=True)
+    elif paths.FROZEN:
+        paths.LIBRARY = paths.default_library(portable_program=portable_program)
     desktop = not args.browser and sys.platform == "win32"
     if not desktop:
         state = {} if override else store.load()
         if state.get("job"):
             raise WorkspaceError("存在未完成的工作区任务，请通过桌面版继续。")
+        if (paths.FROZEN and installed and not override and not state.get("path") and
+                (program_dir / "library" / "library.db").is_file()):
+            raise WorkspaceError("检测到旧版程序目录内的书库。请使用桌面版选择书库，先将其完整复制到程序目录之外，再打开副本。")
         if state.get("path"):
             paths.LIBRARY = store.active_path(state)
+        else:
+            store.check_program_path(paths.LIBRARY, existing=True)
         with workspace_lock(store.directory, paths.LIBRARY):
             if args.browser:
                 if args.reload and state.get("path"):
@@ -326,7 +366,18 @@ def main(argv: list[str] | None = None) -> None:
 
     def open_window(disabled=""):
         with workspace_lock(store.directory, paths.LIBRARY):
-            return run_window(port, store, disabled)
+            while True:
+                result = run_window(port, store, disabled)
+                if not isinstance(result, Path):
+                    return result
+                from app.updater import backup_database, install_download
+
+                try:
+                    backup_database(paths.LIBRARY, installed_build().version)
+                    install_download(result, program_dir)
+                    return False
+                except ERRORS as exc:
+                    show_error(TITLE, "未能备份书库或启动更新安装器，将重新打开当前版本。\n" + readable_error(exc))
 
     def launch():
         if override:
@@ -350,7 +401,12 @@ def main(argv: list[str] | None = None) -> None:
                     return False
                 paths.LIBRARY = selected
         elif paths.FROZEN:
-            selected = select_workspace(store, paths.LIBRARY, paths.schema_path())
+            beside_exe = program_dir / "library"
+            if installed and (beside_exe / "library.db").is_file():
+                selected = select_workspace(store, beside_exe, paths.schema_path(),
+                                            recovery="检测到程序目录内的旧书库。请在关闭程序时将完整书库复制到程序目录之外，再打开副本。")
+            else:
+                selected = select_workspace(store, paths.LIBRARY, paths.schema_path())
             if selected is None:
                 return False
             paths.LIBRARY = selected

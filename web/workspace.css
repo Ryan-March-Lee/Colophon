@@ -18,6 +18,15 @@
 .workspace-settings-paths dd { margin:0; overflow-wrap:anywhere; }
 .workspace-settings-actions { justify-content:flex-start; flex-wrap:wrap; }
 #settings-workspace .settings-sub { margin-top:12px; overflow-wrap:anywhere; }
+#settings-update .settings-sub { margin:12px 0; }
+#update-action[hidden] { display:none; }
+#update-progress { margin-top:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+#update-progress[hidden] { display:none; }
+#update-progress progress { width:min(100%, 240px); accent-color:var(--accent); }
+#update-progress span { color:var(--muted); font-variant-numeric:tabular-nums; }
+#update-notes { border-top:1px solid var(--line-2); margin-top:16px; padding-top:10px; }
+#update-notes h5 { margin:0 0 6px; }
+#update-notes div { white-space:pre-wrap; overflow-wrap:anywhere; }
 
 .topbar {
   height:var(--bar-height);
