@@ -1,6 +1,6 @@
 # Frontend refactor baseline
 
-This document records the phase 1 baseline and phase 2 transfer checks for [the frontend refactor](frontend-refactor-plan.md). Keep the sample library separate from the development library.
+This document records the baseline and browser checks for [the frontend refactor](frontend-refactor-plan.md). Keep the sample library separate from the development library.
 
 ## Reproducible inputs
 
@@ -33,7 +33,7 @@ Record viewport width, theme, focused control, and any deviation alongside a fut
 
 ```powershell
 python -m unittest discover -s tests -q
-node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_writes.test.mjs tests/tag_library.test.mjs
+node --test tests/*.test.mjs
 ```
 
 On the initial run before the compatibility fix, Python ran 93 tests with one failure: the updater used `hashlib.file_digest`, which is unavailable in the configured Python 3.10 interpreter. The two Node suites passed (625 retrieval assertions plus the group logic tests). The compatibility fix replaces that call with chunked SHA-256 while retaining streaming verification.
@@ -67,3 +67,13 @@ For a manual run, use a fresh temporary library as above. Copy the fixtures to a
 3. **Share export:** import a complete tagged fixture (fill `orgs` and assign a grouped tag) with a note. Search for it, change the sort and a facet, then open Export. Check that the initial search, sort, facets and results match the search page. Change the export filters after selecting an item. Hidden selections should persist, and returning to the search page should show its original filters. Repeat from the pending-metadata and untagged queues with a search active. The initial order should match each queue, and a year sort selected in export should only affect the dialog. Download with group and note options enabled and again with both defaults, then inspect the packages for the selected items and optional fields. A failed export should keep the selection and options available for retry.
 
 For all three flows, check Escape, Tab/Shift+Tab and focus restoration to the initiating button where applicable. When importing from the empty-library button, successful refresh removes that button and focus moves to the header Import button. Under `/static/features/transfer/`, all six loaded `.mjs` files should return HTTP 200 with a JavaScript MIME type.
+
+## Phase 3 library checks
+
+Use the same Playwright setup as phase 2. Run from the repository root:
+
+```powershell
+python tests/phase3_library_browser.py
+```
+
+The script seeds its own temporary SQLite library via the share API and checks tag selection and rescue, year filters, independent queue drafts, keyboard tabs, browser history, scroll and expansion recovery, detail focus at desktop and narrow widths, deletion, and PDF note/star persistence. It uses intercepted AI responses to verify that direct `#organize` navigation restores the matching conversation and that delayed responses are ignored after switching scope, even after returning to the former scope. The library and search Node tests cover the refresh/patch timing cases, stale deletions, and the update install gate.

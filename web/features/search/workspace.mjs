@@ -145,11 +145,12 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
 
   function renderSearchGroups(metadata){
     const tags = searchModel.tagQuery.get();
-    const regular = (library.getTagTree().groups || []).filter(g => (g.tags || []).length);
+    const {groups, unfiled} = library.getTagTree();
+    const regular = groups.filter(g => g.tags.length);
     const limit = 6;
     const visibleRegular = state.groupsExpanded ? regular : regular.slice(0,limit);
     const hiddenN = Math.max(0,regular.length-visibleRegular.length);
-    const hasUnfiled = (library.getTagTree().unfiled || []).length > 0;
+    const hasUnfiled = unfiled.length > 0;
     const tagGroups = visibleRegular.map(g => renderTagGroup(g.id,false)).join('') + (hasUnfiled ? renderTagGroup(Retrieval.UNFILED,true) : '');
     const noGroups = !regular.length && !hasUnfiled;
     return metadata + '<div class="tag-search-bar"><h3>标签筛选</h3>' +
@@ -173,6 +174,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
   function renderQueueHeader(){
     const evaluation = searchModel.counts();
     $('#queueCount').textContent = evaluation.count + ' / ' + evaluation.total + ' 篇';
+    filterToggle()?.setAttribute('aria-expanded', String(state.filtersOpen));
     for(const tab of $$('.queue-tabs [role="tab"]')){
       const queue = tab.dataset.queue;
       const selected = state.queue === queue;
@@ -580,7 +582,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     },
     renderQueueHeader, applyWorkspaceFromLocation, focusWorkspaceTitle, handleKey, setFiltersOpen,
     isOrganizing:() => state.workspace === 'organize',
-    isReviewQueue:() => activeScope() === 'review',
+    readerAction:() => activeScope() === 'untagged' ? 'tag-paper' : 'open-pdf',
     filtersOpen:() => state.filtersOpen,
   });
 }

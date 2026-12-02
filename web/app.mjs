@@ -7,6 +7,7 @@ import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
 import {createSearchWorkspace} from './features/search/workspace.mjs';
+import {createDetailPanel} from './features/detail/panel.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
@@ -23,6 +24,7 @@ import * as legacy from './legacy.mjs';
   const search = createSearchModel({library});
   const searchWorkspace = createSearchWorkspace({library, searchModel:search, ...legacy.searchWorkspaceOptions()});
   legacy.setSearchWorkspace(search, searchWorkspace);
+  legacy.setDetailPanel(createDetailPanel({library, ...legacy.detailPanelOptions()}));
   const readerTagPicker = createReaderTagPicker({
     ...legacy.readerTagPickerOptions(tagLibrary),
     storage: {

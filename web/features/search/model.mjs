@@ -85,7 +85,7 @@ export function createSearchModel({library}) {
         groups.push({kind:Retrieval.TAG, group_id:group.id, op:'any', terms:[], options:group.tags.map(tag => tag.id)});
       }
     }
-    const result = Retrieval.evaluate(papers, filter);
+    const result = freezeSnapshot(Retrieval.evaluate(papers, filter));
     cached = {papers, filter, result};
     return result;
   }

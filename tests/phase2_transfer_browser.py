@@ -405,13 +405,13 @@ def run(page, files):
     assert not errors, errors
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(run_checks=run, *, phase=2, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--browser-path', help='Path to a Chromium-based browser executable (defaults to Playwright Chromium).')
     parser.add_argument('--temp-dir', type=Path, help='Parent directory for the temporary library and fixtures.')
     args = parser.parse_args()
 
-    with tempfile.TemporaryDirectory(prefix='colophon-phase2-', dir=args.temp_dir) as temp:
+    with tempfile.TemporaryDirectory(prefix=f'colophon-phase{phase}-', dir=args.temp_dir) as temp:
         temp = Path(temp).resolve()
         files = temp / 'inputs'
         files.mkdir()
@@ -440,7 +440,7 @@ def main():
                     browser = playwright.chromium.launch(executable_path=args.browser_path)
                     try:
                         page = browser.new_page(base_url=base_url, accept_downloads=True)
-                        run(page, files)
+                        run_checks(page, files)
                     finally:
                         browser.close()
             finally:

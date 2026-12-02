@@ -4,7 +4,7 @@
 
 - [x] 阶段 1：建立回归基线，提取样式并验证原生模块加载
 - [x] 阶段 2：迁移导入与分享，验证模块间接口
-- [ ] 阶段 3：收拢书库读写，迁移检索、整理队列与详情
+- [x] 阶段 3：收拢书库读写，迁移检索、整理队列与详情
 - [ ] 阶段 4：迁移 PDF 阅读器与 AI 问答
 - [ ] 阶段 5：迁移标签管理、元数据与设置
 - [ ] 阶段 6：移除迁移适配层，验证浏览器与桌面打包版
@@ -43,7 +43,7 @@
 
 ```powershell
 python -m unittest discover -s tests -q
-node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_writes.test.mjs tests/tag_library.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## 阶段 1：建立基线，验证资源交付
@@ -127,6 +127,8 @@ node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_wr
 - **执行策略**　迁出文献选择、详情绘制和关闭后的焦点恢复。阅读、补全与删除通过明确的操作入口连接。
 - **技术决定**　详情持有选中条目和焦点返回点，书库负责数据。保留筛选变化导致选中条目不再可见时的关闭和焦点行为。
 - **验收**　验证键盘打开关闭、筛选移除当前条目、删除后返回列表和窄窗口布局。
+
+**阶段 3 执行记录（2026-12-03）**　[`library/store.mjs`](../web/library/store.mjs) 统一提供文献和标签树的只读快照、乐观更新与刷新；安装更新等待写入队列排空，保存失败保留重试数据。筛选模型、检索与整理导航、详情面板已由 `app.mjs` 装配，两个整理队列分别保留搜索词、筛选、滚动和展开状态。遗留的阅读器、问答及管理功能通过回调接入。Python 108 项、Node 32 项（含 630 项检索对拍断言）通过；Edge 隔离书库复验了阶段 2 导入导出和阶段 3 检索、详情焦点、PDF 笔记和星标落库、AI 会话恢复与旧响应隔离。见[阶段 3 浏览器复跑命令](frontend-refactor-baseline.md#phase-3-library-checks)。
 
 ## 阶段 4：迁移阅读器与问答
 
