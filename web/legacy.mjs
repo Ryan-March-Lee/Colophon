@@ -355,20 +355,6 @@ export function setReader(controller){ reader = controller; }
 function setUpdateSettings(api){ updateSettingsApi = api; }
 function setTagLibrary(library){ tagLibrary = library; }
 
-function citeJump(itemId, page){
-  detail.select(itemId);
-  reader.open(itemId);
-  let tries = 0;
-  (function step(){
-    tries++;
-    if(!reader.isOpen()) return;
-    if(reader.goToPage(itemId, page)){
-      return;
-    }
-    if(tries < 120) setTimeout(step, 100);
-  })();
-}
-
 /* ============================================================
    通用设置
    ============================================================ */
@@ -1993,7 +1979,5 @@ export function aiOptions(){
     getSettings:() => state.ai,
     missingKey:() => { toast('先配置模型 Key'); openSettings('model'); },
     isModalOpen:() => state.modalOpen,
-    beforeOpen:() => { if(detail.isOpen()) detail.close(); },
-    onCitation:(id, page) => { if(page > 0) citeJump(id, page); else detail.select(id); },
   };
 }

@@ -79,3 +79,13 @@ python tests/phase3_library_browser.py
 The script seeds its own temporary SQLite library via the share API and checks tag selection and rescue, year filters, independent queue drafts, keyboard tabs, browser history, scroll and expansion recovery, detail focus at desktop and narrow widths, deletion, and PDF note/star persistence. It uses intercepted AI responses to verify that direct `#organize` navigation restores the matching conversation and that delayed responses are ignored after switching scope, even after returning to the former scope. The library and search Node tests cover the refresh/patch timing cases, stale deletions, and the update install gate.
 
 The review regressions also cover a note-only edit that immediately changes the result list and AI scope when the reader closes, a duplicate PDF attaching flow that opens the existing item, a delayed upload response after reopening the reader, and author/organization cleanup with a real source PDF. The browser checks that a stored invalid group color falls back in search, the reader and settings. The Node tests verify color validation and alignment of topic names, IDs and groups through confirmed changes and stale refreshes.
+
+## Phase 4 reader and AI checks
+
+Use the same Playwright setup as phase 2. Run from the repository root:
+
+```powershell
+python tests/phase4_reader_browser.py
+```
+
+The script creates two multi-page PDFs in a temporary library and uses a local OpenAI-compatible test server, so no external model or credentials are needed. It checks missing and damaged files, canvas cleanup, text copying, page navigation, scrolling, pointer zoom, fit width, rotation, viewport resize, saved position, and note focus. The AI checks cover a delayed single-paper answer while another paper is open, model errors, focus restoration, persisted list conversation recovery, and citations to both open and unloaded PDFs. The delayed PDF test completes an old load after the same paper has been reopened and verifies that the canceled citation cannot change its page. The script also checks JavaScript MIME types and the PDF Worker response. Rerun phase 3 for scope changes during pending list requests, sidebar writes, and PDF attachment races.

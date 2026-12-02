@@ -33,6 +33,5 @@ export function createPdfDocument({getPdfJs}) {
   return {
     load, release,
     itemId:() => active?.itemId,
-    pageCount:() => active?.doc?.numPages || 0,
   };
 }

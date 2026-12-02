@@ -16,7 +16,8 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
   const navigation = createPdfNavigation({root, pages, storage});
   let itemId = null, opener = null, openerPanel = null;
   let uploadRevision = 0;
-  let operation = null;
+  let loadingPdf = null;
+  let jumpRevision = 0;
   const getPaper = () => itemId === null ? null : library.getPaper(itemId);
   const canEditNote = id => id != null && itemId === id && pdf.itemId() === id && navigation.hasPages();
   const sidebar = createReaderSidebar({
@@ -34,7 +35,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
   }
 
   function releasePdf() {
-    operation = null;
+    loadingPdf = null;
     navigation.clear();
     pdf.release();
   }
@@ -75,12 +76,13 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
       }
       return false;
     });
-    operation = {ready};
+    loadingPdf = ready;
   }
 
   function open(id, anchor = document.activeElement, tagging = false) {
     const paper = library.getPaper(id);
-    if (!paper) return;
+    if (!paper) return false;
+    jumpRevision++;
     if (itemId === null) {
       opener = anchor instanceof document.defaultView.HTMLElement ? anchor : null;
       openerPanel = opener?.closest('#detail, #papers');
@@ -100,14 +102,24 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     sidebar.render();
     if (changed) onItemChange();
     if (!paper.hasFile) showMissing(paper);
-    else if (!operation) loadPdf(paper);
+    else if (!loadingPdf) loadPdf(paper);
     body.focus({preventScroll:true});
+    return true;
+  }
+
+  async function openAtPage(id, page) {
+    if (!open(id) || !loadingPdf) return false;
+    const revision = jumpRevision;
+    const task = loadingPdf;
+    const ready = await task;
+    return ready && jumpRevision === revision && loadingPdf === task && navigation.goToPage(page);
   }
 
   function close() {
     if (itemId === null) return;
     itemId = null;
     uploadRevision++;
+    jumpRevision++;
     closeAI(false);
     onItemChange();
     root.hidden = true;
@@ -186,7 +198,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
   }
 
   return {
-    open, close, getPaper, handleKey,
+    open, openAtPage, close, getPaper, handleKey,
     isOpen:() => itemId !== null,
     itemId:() => itemId,
     renderSidebar:sidebar.render,
@@ -194,7 +206,5 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     markNotesReconciled:sidebar.markNotesReconciled,
     syncGroups:sidebar.syncGroups,
     rememberGroup:sidebar.rememberGroup,
-    // Temporary adapter for legacy citation navigation.
-    goToPage:(id, page) => itemId === id && navigation.goToPage(page),
   };
 }

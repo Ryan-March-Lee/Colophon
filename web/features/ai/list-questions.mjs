@@ -20,7 +20,7 @@ export function createListQuestions({document, request, ask, storage, getSetting
     launcher.innerHTML = total ? launcherHTML('multi-ai-open', panel.id, open, total + ' 篇') : '';
     syncPanel(launcher, panel, open);
     for (const element of underlay) element.inert = open;
-    if (!open) { panel.replaceChildren(); return; }
+    if (!total) { panel.replaceChildren(); return; }
     const input = panel.querySelector('#chatInput');
     const previousFocus = input && document.activeElement === input;
     const previousScroll = panel.querySelector('#msgs')?.scrollTop || 0;
@@ -28,7 +28,7 @@ export function createListQuestions({document, request, ask, storage, getSetting
       chatHTML({session, total, settings:getSettings(), getPaper, esc});
     const messages = panel.querySelector('#msgs');
     messages.scrollTop = bottom ? messages.scrollHeight : previousScroll;
-    if ((focus || previousFocus) && canFocus()) focusComposer();
+    if (open && (focus || previousFocus) && canFocus()) focusComposer();
   }
 
   function focusComposer() {

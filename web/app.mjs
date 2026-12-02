@@ -27,7 +27,8 @@ import * as legacy from './legacy.mjs';
   const search = createSearchModel({library});
   const searchWorkspace = createSearchWorkspace({library, searchModel:search, ...legacy.searchWorkspaceOptions()});
   legacy.setSearchWorkspace(search, searchWorkspace);
-  legacy.setDetailPanel(createDetailPanel({library, ...legacy.detailPanelOptions()}));
+  const detail = createDetailPanel({library, ...legacy.detailPanelOptions()});
+  legacy.setDetailPanel(detail);
   const storage = {
     getItem(key) {
       try { return window.localStorage.getItem(key); } catch (error) { return null; }
@@ -50,7 +51,13 @@ import * as legacy from './legacy.mjs';
   const ai = legacy.aiOptions();
   const ask = createAsk({request, getSettings:ai.getSettings, missingKey:ai.missingKey});
   const listQuestions = createListQuestions({...ai, document, request, ask, storage,
-    getPaper:library.getPaper, getResults:search.matched, canFocus:() => !ai.isModalOpen() && !reader.isOpen()});
+    getPaper:library.getPaper, getResults:search.matched, canFocus:() => !ai.isModalOpen() && !reader.isOpen(),
+    beforeOpen:() => { if (detail.isOpen()) detail.close(); },
+    onCitation(id, page) {
+      detail.select(id);
+      if (page > 0) reader.openAtPage(id, page);
+    },
+  });
   const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings:ai.getSettings, escapeHTML:ai.escapeHTML,
     getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !ai.isModalOpen()});
   legacy.setQuestions(listQuestions, readerQuestions);
