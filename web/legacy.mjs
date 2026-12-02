@@ -5,6 +5,7 @@ import * as Retrieval from './retrieval.mjs';
 import {tagColor} from './library/tag-color.mjs';
 import {createPdfDocument} from './features/reader/pdf-document.mjs';
 import {createPdfPages} from './features/reader/pdf-pages.mjs';
+import {createPdfNavigation} from './features/reader/navigation.mjs';
 let library;
 let searchModel;
 let searchWorkspace;
@@ -382,7 +383,7 @@ function readerPaper(){
 
 function canEditReaderNote(itemId){
   return state.readerOpen && state.readerItemId === itemId &&
-    pdfView.itemId === itemId && pdfPages.count() > 0;
+    pdfDocument.itemId() === itemId && navigation.hasPages();
 }
 
 function readerAISession(){
@@ -403,7 +404,7 @@ function renderReaderSide(){
   const tagsOn = state.readerTags !== false;
   const layoutChanged = el.hidden !== !tagsOn;
   el.hidden = !tagsOn;
-  if(layoutChanged && pdfView.fit && pdfView.itemId === state.readerItemId) fitWidth();
+  if(layoutChanged && pdfDocument.itemId() === state.readerItemId) navigation.layoutChanged();
   const tagsButton = $('#readerTagsBtn');
   if(tagsButton) tagsButton.setAttribute('aria-pressed', String(tagsOn));
   if(!tagsOn){ tagsPane.replaceChildren(); return; }
@@ -767,8 +768,7 @@ function citeJump(itemId, page){
   (function step(){
     tries++;
     if(!state.readerOpen) return;
-    if(pdfView.itemId === itemId && pdfPages.count()){
-      goToPage(page, false);
+    if(pdfDocument.itemId() === itemId && navigation.goToPage(page)){
       return;
     }
     if(tries < 120) setTimeout(step, 100);
@@ -2232,12 +2232,6 @@ document.addEventListener('click', function(e){
   if(act === 'multi-ai-open'){ openMultiAI(); }
   else if(act === 'multi-ai-close'){ closeMultiAI(); }
   else if(act === 'reader-close'){ closeReader(); }
-  else if(act === 'reader-prev'){ goToPage(pdfView.current - 1, true); }
-  else if(act === 'reader-next'){ goToPage(pdfView.current + 1, true); }
-  else if(act === 'reader-zoom-in'){ zoomBy(1.15); }
-  else if(act === 'reader-zoom-out'){ zoomBy(1 / 1.15); }
-  else if(act === 'reader-fit'){ fitWidth(); }
-  else if(act === 'reader-rotate'){ rotatePage(); }
   else if(act === 'reader-attach'){ $('#attachInput').click(); }
   else if(act === 'open-clean'){
     openClean();
@@ -2295,7 +2289,7 @@ document.addEventListener('click', function(e){
     const page = parseInt(el.dataset.page || '0', 10) || 0;
     if(state.readerAiOpen && state.readerItemId === el.dataset.id){
       closeReaderAI(false);
-      if(page > 0) goToPage(page, false);
+      if(page > 0) navigation.goToPage(page);
       $('#readerBody').focus({preventScroll:true});
       return;
     }
@@ -2437,16 +2431,6 @@ document.addEventListener('input', function(e){
   }
 });
 
-let readerScrollRaf = 0;
-$('#readerBody').addEventListener('scroll', function(){
-  if(!state.readerOpen) return;
-  if(readerScrollRaf) return;
-  readerScrollRaf = requestAnimationFrame(function(){
-    readerScrollRaf = 0;
-    syncCurrentPage();
-  });
-});
-
 document.addEventListener('keydown', function(e){
   if($('#cleanPdfPreview[open]')) return;
   if(state.modalOpen && isSettingsMode()){
@@ -2503,10 +2487,7 @@ document.addEventListener('keydown', function(e){
       return;
     }
     if(e.target.closest('.reader-tags-pane') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if(e.key === 'ArrowRight'){ e.preventDefault(); goToPage(pdfView.current + 1, true); return; }
-    if(e.key === 'ArrowLeft'){ e.preventDefault(); goToPage(pdfView.current - 1, true); return; }
-    if(e.key === '+' || e.key === '='){ e.preventDefault(); zoomBy(1.15); return; }
-    if(e.key === '-'){ e.preventDefault(); zoomBy(1 / 1.15); return; }
+    if(navigation.handleKey(e)) return;
     if((e.key === 't' || e.key === 'T') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
       e.preventDefault();
       toggleReaderSide();
@@ -2563,12 +2544,12 @@ document.addEventListener('keydown', function(e){
 /* ============================================================
    PDF 阅读器（只读，不做批注）
    ============================================================ */
-const pdfView = {
-  itemId:null, scale:1, fitScale:1, fit:true, rotation:0,
-  current:1, wheelFrame:0, wheelDelta:0
-};
 const pdfDocument = createPdfDocument({getPdfJs:() => window.pdfjsLib});
 const pdfPages = createPdfPages({body:$('#readerBody'), pdfJs:() => window.pdfjsLib});
+const navigation = createPdfNavigation({root:$('#reader'), pages:pdfPages, storage:{
+  getItem(key){ try{ return localStorage.getItem(key); }catch(err){ return null; } },
+  setItem(key, value){ try{ localStorage.setItem(key, value); }catch(err){ /* 隐私模式 */ } },
+}});
 
 function setReaderLoading(on, text){
   const el = $('#readerLoading');
@@ -2577,37 +2558,9 @@ function setReaderLoading(on, text){
   el.classList.toggle('show', !!on);
 }
 
-function updateReaderChrome(){
-  const total = pdfDocument.pageCount();
-  const page = $('#readerPage');
-  if(page) page.textContent = total ? (pdfView.current + ' / ' + total) : '– / –';
-  const z = $('#readerZoom');
-  if(z){
-    const pct = pdfView.fitScale ? Math.round(pdfView.scale / pdfView.fitScale * 100) : 100;
-    z.textContent = pdfView.fit ? '适应宽度' : pct + '%';
-  }
-  const prev = $('[data-act="reader-prev"]');
-  const next = $('[data-act="reader-next"]');
-  if(prev) prev.disabled = !total || pdfView.current <= 1;
-  if(next) next.disabled = !total || pdfView.current >= total;
-}
-
 function destroyPdf(){
-  cancelAnimationFrame(pdfView.wheelFrame);
-  pdfView.wheelFrame = pdfView.wheelDelta = 0;
-  pdfPages.clear();
+  navigation.clear();
   pdfDocument.release();
-  pdfView.current = 1;
-  pdfView.itemId = null;
-  pdfView.scale = 1;
-  pdfView.fitScale = 1;
-  pdfView.fit = true;
-  pdfView.rotation = 0;
-}
-
-function rememberPosition(){
-  if(!pdfView.itemId) return;
-  try{ localStorage.setItem('colophon:pos:' + pdfView.itemId, String(pdfView.current)); }catch(err){ /* 隐私模式 */ }
 }
 
 function documentPageUrl(item){
@@ -2648,7 +2601,6 @@ function documentSearchUrl(item){
 
 function readerMissing(item){
   destroyPdf();
-  pdfView.itemId = item.id;
   const page = documentPageUrl(item);
   const search = documentSearchUrl(item);
   const link = (url, label, cssClass) =>
@@ -2667,7 +2619,6 @@ function readerMissing(item){
         (page && search ? link(search, '按标题搜索', 'linkbtn') : '') +
       '</div>' +
     '</div>';
-  updateReaderChrome();
   setReaderLoading(false);
 }
 
@@ -2706,7 +2657,6 @@ function openReader(itemId, opener = document.activeElement){
 
 function closeReader(){
   if(!state.readerOpen) return;
-  rememberPosition();
   state.readerOpen = false;
   readerTagPicker.resetEditor();
   state.readerItemId = null;
@@ -2733,26 +2683,22 @@ function closeReader(){
 
 async function loadPdf(p){
   destroyPdf();
-  pdfView.itemId = p.id;
   $('#readerNoteSection')?.setAttribute('hidden', '');
   const body = $('#readerBody');
   body.innerHTML = '';
   body.classList.remove('blank');
   setReaderLoading(true, '正在载入 PDF…');
-  updateReaderChrome();
-
-  const operation = pdfDocument.load(p.id, buildPages);
+  const operation = pdfDocument.load(p.id, (doc, isCurrent) => navigation.mount(doc, p.id, isCurrent));
   const status = await operation.ready;
   if(!operation.isCurrent()) return;
   if(status === 'ready'){
+    navigation.restorePosition();
     setReaderLoading(false);
-    updateReaderChrome();
     $('#readerNoteSection')?.toggleAttribute('hidden', !canEditReaderNote(p.id));
   }else if(status === 'missing'){
     readerMissing(p);
   }else{
     destroyPdf();
-    pdfView.itemId = p.id;
     setReaderLoading(false);
     body.classList.add('blank');
     body.innerHTML = status === 'unavailable'
@@ -2763,122 +2709,8 @@ async function loadPdf(p){
         '<p>这个 PDF 打不开。文件可能已损坏，或已不在原来的位置。</p>' +
         '<button class="btn" data-act="reader-close">关闭</button>' +
       '</div>';
-    updateReaderChrome();
   }
 }
-
-async function buildPages(doc, isCurrent){
-  await pdfPages.mount(doc, isCurrent, () => {
-    pdfView.scale = pdfView.fitScale = readerFitScale();
-    pdfPages.layout(pdfView.scale, pdfView.rotation);
-  });
-  if(!isCurrent()) return;
-  let saved = 1;
-  try{ saved = parseInt(localStorage.getItem('colophon:pos:' + pdfView.itemId), 10) || 1; }catch(err){ /* 隐私模式 */ }
-  goToPage(saved, false);
-}
-
-function goToPage(n, smooth){
-  const target = Math.min(Math.max(1, n), pdfDocument.pageCount());
-  const ps = pdfPages.at(target);
-  const body = $('#readerBody');
-  if(!ps || !body) return;
-  pdfView.current = target;
-  pdfPages.render(target);
-  body.scrollTo({ top: Math.max(0, ps.wrap.offsetTop - 8), behavior: smooth ? 'smooth' : 'auto' });
-  updateReaderChrome();
-  rememberPosition();
-}
-
-function syncCurrentPage(){
-  if(!pdfPages.count()) return;
-  const body = $('#readerBody');
-  const mark = body.scrollTop + Math.min(body.clientHeight * 0.4, 320);
-  const cur = pdfPages.pageAt(mark);
-  if(cur !== pdfView.current){
-    pdfView.current = cur;
-    updateReaderChrome();
-    rememberPosition();
-  }
-}
-
-function readerFitScale(rotation = pdfView.rotation){
-  const body = $('#readerBody');
-  const style = getComputedStyle(body);
-  const available = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const width = pdfPages.firstPageWidth(rotation);
-  return Math.max(0.3, Math.min(3, available / width));
-}
-
-function resizePdfPages(scale, rotation, pointer, renderDelay = 0){
-  if(scale === pdfView.scale && rotation === pdfView.rotation){
-    updateReaderChrome();
-    return;
-  }
-  const body = $('#readerBody');
-  const bounds = body.getBoundingClientRect();
-  const x = pointer ? pointer.x : bounds.left + body.clientWidth / 2;
-  const y = pointer ? pointer.y : bounds.top + body.clientHeight / 2;
-  const mark = body.scrollTop + y - bounds.top;
-  const ps = pdfPages.anchorAt(mark);
-  const rect = ps.wrap.getBoundingClientRect();
-  const oldViewport = ps.viewport;
-  const offsetX = Math.max(0, Math.min(rect.width, x - rect.left));
-  const offsetY = Math.max(0, Math.min(rect.height, y - rect.top));
-  const pdfPoint = oldViewport.convertToPdfPoint(
-    offsetX / rect.width * oldViewport.width, offsetY / rect.height * oldViewport.height);
-
-  pdfView.scale = scale;
-  pdfView.rotation = rotation;
-  pdfPages.layout(scale, rotation);
-
-  // 将同一个 PDF 坐标留在原来的屏幕位置。
-  const nextRect = ps.wrap.getBoundingClientRect();
-  const {viewport} = pdfPages.at(ps.n);
-  const [pageX, pageY] = viewport.convertToViewportPoint(...pdfPoint);
-  body.scrollLeft += nextRect.left + pageX / viewport.width * nextRect.width - rect.left - offsetX;
-  body.scrollTop += nextRect.top + pageY / viewport.height * nextRect.height - rect.top - offsetY;
-  updateReaderChrome();
-  pdfPages.scheduleRender(renderDelay, () => pdfView.current);
-}
-
-function zoomBy(factor, pointer){
-  if(!pdfPages.count()) return;
-  const base = pdfView.fitScale;
-  const relative = Math.min(4, Math.max(0.25, pdfView.scale / base * factor));
-  pdfView.fit = false;
-  resizePdfPages(base * relative, pdfView.rotation, pointer, pointer ? 120 : 0);
-}
-
-function fitWidth(){
-  if(!pdfPages.count()) return;
-  pdfView.fit = true;
-  pdfView.fitScale = readerFitScale();
-  resizePdfPages(pdfView.fitScale, pdfView.rotation);
-}
-
-function rotatePage(){
-  if(!pdfPages.count()) return;
-  const rotation = (pdfView.rotation + 90) % 360;
-  const relative = pdfView.scale / pdfView.fitScale;
-  pdfView.fitScale = readerFitScale(rotation);
-  resizePdfPages(pdfView.fitScale * relative, rotation);
-}
-
-$('#readerBody').addEventListener('wheel', function(event){
-  if(!event.ctrlKey || !event.deltaY) return;
-  event.preventDefault();
-  if(!pdfPages.count()) return;
-  const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.clientHeight : 1;
-  pdfView.wheelDelta += event.deltaY * units;
-  pdfView.wheelPointer = {x:event.clientX, y:event.clientY};
-  if(pdfView.wheelFrame) return;
-  pdfView.wheelFrame = requestAnimationFrame(function(){
-    const delta = Math.max(-300, Math.min(300, pdfView.wheelDelta));
-    pdfView.wheelFrame = pdfView.wheelDelta = 0;
-    if(delta) zoomBy(Math.exp(-delta * 0.0014), pdfView.wheelPointer);
-  });
-}, {passive:false});
 
 async function attachPdfTo(itemId, file){
   if(!file) return;
@@ -2913,15 +2745,6 @@ async function attachPdfTo(itemId, file){
     toast('上传失败，请检查本地服务是否在运行');
   }
 }
-
-let readerResizeTimer = null;
-window.addEventListener('resize', function(){
-  if(!state.readerOpen || !pdfView.fit) return;
-  clearTimeout(readerResizeTimer);
-  readerResizeTimer = setTimeout(function(){
-    if(pdfView.fit) fitWidth();
-  }, 200);
-});
 
 /* ============================================================
    与后端同步
