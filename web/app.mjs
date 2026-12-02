@@ -5,6 +5,7 @@ import {createUpdateSettings} from './features/settings/update.mjs';
 import {createReader} from './features/reader/reader.mjs';
 import {createAsk} from './features/ai/conversation.mjs';
 import {createListQuestions} from './features/ai/list-questions.mjs';
+import {createReaderQuestions} from './features/ai/reader-questions.mjs';
 import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
@@ -38,14 +39,21 @@ import * as legacy from './legacy.mjs';
       try { window.localStorage.removeItem(key); } catch (error) { /* Storage is optional. */ }
     },
   };
-  const reader = createReader({root:document.querySelector('#reader'), library, tags:tagLibrary,
-    request, storage, ...legacy.readerOptions()});
+  const readerRoot = document.querySelector('#reader');
+  const reader = createReader({root:readerRoot, library, tags:tagLibrary,
+    request, storage, ...legacy.readerOptions(),
+    onItemChange:() => readerQuestions.itemChanged(),
+    closeAI:restoreFocus => readerQuestions.close(restoreFocus),
+    openAI:() => readerQuestions.show(),
+  });
   legacy.setReader(reader);
   const ai = legacy.aiOptions();
   const ask = createAsk({request, getSettings:ai.getSettings, missingKey:ai.missingKey});
   const listQuestions = createListQuestions({...ai, document, request, ask, storage,
-    getPaper:library.getPaper, getResults:search.matched});
-  legacy.setListQuestions(listQuestions);
+    getPaper:library.getPaper, getResults:search.matched, canFocus:() => !ai.isModalOpen() && !reader.isOpen()});
+  const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings:ai.getSettings, escapeHTML:ai.escapeHTML,
+    getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !ai.isModalOpen()});
+  legacy.setQuestions(listQuestions, readerQuestions);
   const updateSettings = createUpdateSettings({flushPendingWrites:library.flushPendingWrites});
   legacy.setUpdateSettings(updateSettings);
   const transfer = legacy.transferOptions();

@@ -9,6 +9,7 @@ let searchWorkspace;
 let detail;
 let reader;
 let listQuestions;
+let readerQuestions;
 
 
 /* ============================================================
@@ -27,10 +28,7 @@ const state = {
   metaBusy:null,
   batchProgress:null,
   ai:{baseUrl:'', model:'', hasKey:false, keyHint:''},
-  readerAiPendingScroll:false,
-  readerAiSessions:{},
   clean:null,         // 数据清洗的扫描结果与待处理记录
-  readerAiOpen:false,
 };
 export function setSearchWorkspace(model, workspace){
   searchModel = model;
@@ -357,255 +355,6 @@ export function setReader(controller){ reader = controller; }
 function setUpdateSettings(api){ updateSettingsApi = api; }
 function setTagLibrary(library){ tagLibrary = library; }
 
-function readerAISession(){
-  const p = reader.getPaper();
-  if(!p) return null;
-  if(!state.readerAiSessions[p.id]){
-    state.readerAiSessions[p.id] = {chat:[], busy:false, conversationId:null};
-  }
-  return state.readerAiSessions[p.id];
-}
-
-function renderReaderAI(){
-  const launcher = $('#readerAiLauncher');
-  const panel = $('#readerAiPanel');
-  const paper = reader.getPaper();
-  const open = Boolean(paper && state.readerAiOpen);
-  launcher.innerHTML = paper ? aiLauncherButton('reader-ai-open', panel.id, open, '1 篇') : '';
-  syncAiPanel(launcher, panel, open);
-  $('#readerSide .reader-tags-pane').inert = open;
-  if(!paper){ panel.innerHTML = ''; return; }
-  if(!open) return;
-
-  const input = $('#readerAiInput', panel);
-  const draft = input?.value || '';
-  const previousFocus = panel.contains(document.activeElement);
-  const previousScroll = $('#readerAiMsgs', panel)?.scrollTop || 0;
-  panel.innerHTML = aiPanelHeading('单篇问答', paper.title || '未命名', 'reader-ai-close', '关闭单篇问答') + renderAI({mode:'reader'});
-  const messages = $('#readerAiMsgs', panel);
-  messages.scrollTop = state.readerAiPendingScroll ? messages.scrollHeight : previousScroll;
-  state.readerAiPendingScroll = false;
-  const nextInput = $('#readerAiInput', panel);
-  if(nextInput) nextInput.value = draft;
-  if(previousFocus && !state.modalOpen) focusReaderAI();
-}
-
-function focusReaderAI(){
-  const panel = $('#readerAiPanel');
-  const target = $('#readerAiInput:not(:disabled)', panel) || $('[data-act="open-settings"]', panel) ||
-    $('[data-act="reader-ai-close"]', panel);
-  (target || panel).focus({preventScroll:true});
-}
-
-function openReaderAI(){
-  if(!reader.getPaper()) return;
-  reader.showSidebar();
-  state.readerAiOpen = true;
-  renderReaderAI();
-  focusReaderAI();
-}
-
-function closeReaderAI(restoreFocus = true){
-  state.readerAiOpen = false;
-  if(document.activeElement.closest('#readerAiPanel')) document.activeElement.blur();
-  renderReaderAI();
-  if(restoreFocus) $('#readerAiLauncher .multi-ai-trigger')?.focus({preventScroll:true});
-}
-
-function renderAI(){
-  const readerMode = true;
-  const paper = reader.getPaper();
-  const session = readerAISession();
-  const messages = session?.chat || [];
-  const total = paper ? 1 : 0;
-  const busy = Boolean(session?.busy);
-  const inputId = readerMode ? 'readerAiInput' : 'chatInput';
-  const formId = readerMode ? 'readerAiChatForm' : 'chatForm';
-  const messagesId = readerMode ? 'readerAiMsgs' : 'msgs';
-  const clearAction = readerMode ? 'reader-ai-clear' : 'clear-chat';
-  const quickAction = readerMode ? 'reader-ai-quick' : 'quick';
-  const inner = messages.length
-    ? messages.map(msgHTML).join('')
-    : '<div class="chatempty">' +
-        '<div class="ce-ic">✦</div>' +
-        '<p>' + (readerMode
-          ? '范围已锁定在当前文献。<br>可以直接询问方法、结论或局限。'
-          : '范围已锁定在当前文献列表。<br>问它们的差异、共识或时间线。') + '</p>' +
-      '</div>';
-  const prompts = readerMode
-    ? ['这篇文献解决了什么问题？', '总结方法与主要结论', '它的局限性是什么？']
-    : ['这几篇的方法有什么差异？', '按时间梳理这个方向', '总结共同结论', '哪些结论互相矛盾？'];
-
-  let scopeBar;
-  if(readerMode){
-    scopeBar = '<div class="scopebar">' +
-      '<span class="lockic">' +
-        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
-          '<rect x="3" y="7" width="10" height="7" rx="1.8" stroke="currentColor" stroke-width="1.3"/>' +
-          '<path d="M5.5 7V5.4a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.3"/>' +
-        '</svg>' +
-      '</span>' +
-      '<div class="scope-txt"><b>只读当前文献</b></div>' +
-      '<div class="scope-acts">' +
-        (messages.length && !busy ? '<button class="linkbtn" data-act="' + clearAction + '">清空</button>' : '') +
-      '</div>' +
-    '</div>';
-  }else{
-    scopeBar = '<div class="scopebar">' +
-      '<span class="lockic">' +
-        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
-          '<rect x="3" y="7" width="10" height="7" rx="1.8" stroke="currentColor" stroke-width="1.3"/>' +
-          '<path d="M5.5 7V5.4a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.3"/>' +
-        '</svg>' +
-      '</span>' +
-      '<div class="scope-txt"><b>只读当前列表的 ' + total + ' 篇</b>' +
-        '<span>回答不会引用列表外文献，每个结论都带出处</span></div>' +
-      '<div class="scope-acts">' +
-        (messages.length && !busy ? '<button class="linkbtn" data-act="' + clearAction + '">清空</button>' : '') +
-      '</div>' +
-      '</div>';
-  }
-
-  const composer = state.ai.hasKey
-    ? '<form class="composer" id="' + formId + '">' +
-        '<input id="' + inputId + '" aria-label="' + (readerMode ? '单篇文献问题' : '多文献问题') + '" placeholder="' + (readerMode ? '在这篇文献里提问…' : '只在这 ' + total + ' 篇里提问…') + '" autocomplete="off"' + (total && !busy ? '' : ' disabled') + '>' +
-        '<button class="btn primary" type="submit"' + (total && !busy ? '' : ' disabled') + '>' + (busy ? '回答中…' : '发送') + '</button>' +
-      '</form>'
-    : '<div class="nokey">' +
-        '<div><b>还没有配置模型</b><span>自带 OpenAI 兼容 Key，配置后才能提问。</span></div>' +
-        '<button class="btn tiny primary" data-act="open-settings" data-section="model" aria-haspopup="dialog">配置模型</button>' +
-      '</div>';
-
-  return '<div class="dbody chat">' +
-    '<div class="chat-top">' + scopeBar + '</div>' +
-    '<div class="msgs" id="' + messagesId + '">' + inner + '</div>' +
-    '<div class="composer-wrap">' +
-      (!messages.length
-        ? '<div class="quick">' + prompts.map(q =>
-            '<button data-act="' + quickAction + '" data-q="' + esc(q) + '">' + esc(q) + '</button>'
-          ).join('') + '</div>'
-        : '') +
-      composer +
-      '<p class="footnote">' +
-        (state.ai.hasKey ? '模型：' + esc(state.ai.model || '—') + ' · ' : '') +
-        '只把问题与这段范围的摘录发给模型服务；库文件和笔记不会整体上传。' +
-      '</p>' +
-    '</div>' +
-  '</div>';
-}
-
-function msgHTML(m){
-  if(m.role === 'user'){
-    return '<div class="msg user"><div class="bubble">' + esc(m.text) + '</div></div>';
-  }
-  if(m.pending){
-    return '<div class="msg ai"><div class="typing"><i></i><i></i><i></i></div></div>';
-  }
-  const cites = m.cites || [];
-  const citesHTML = cites.length
-    ? '<div class="cites">' + cites.map(function(c, i){
-        const itemId = c.itemId || c;
-        const found = library.getPaper(itemId);
-        const title = c.title || (found ? found.title : itemId);
-        const page = c.page || 0;
-        return '<button data-act="cite" data-id="' + esc(itemId) + '" data-page="' + page + '"' +
-          ' title="' + (page > 0 ? '打开第 ' + page + ' 页' : '打开这条文献') + '">' +
-          '<b>' + (i + 1) + '</b><span class="ct">' + esc(title) + '</span>' +
-          (page > 0 ? '<span class="cp">p.' + page + '</span>' : '') +
-        '</button>';
-      }).join('') + '</div>'
-    : '';
-  if(m.error){
-    return '<div class="msg ai">' +
-      '<div class="aimeta">AI · 出错</div>' +
-      '<div class="aitext aierr">' + esc(m.text) + '</div>' +
-    '</div>';
-  }
-  return '<div class="msg ai">' +
-    '<div class="aimeta">AI · 范围 ' + (m.n || 0) + ' 篇' +
-      (cites.length ? ' · ' + cites.length + ' 条引用' : '') +
-      (m.model ? ' · ' + esc(m.model) : '') + '</div>' +
-    '<div class="aitext">' + fmtAI(m.text, cites) + '</div>' +
-    citesHTML +
-  '</div>';
-}
-
-function fmtAI(text, cites){
-  let h = esc(text || '');
-  h = h.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-  if(cites.length){
-    h = h.replace(/\[(\d+)\]/g, function(match, i){
-      const citation = cites[parseInt(i, 10) - 1];
-      if(!citation) return match;
-      const itemId = citation.itemId || citation;
-      const page = citation.page || 0;
-      return '<button class="cite" data-act="cite" data-id="' + esc(itemId) + '" data-page="' + page + '">[' + i + ']</button>';
-    });
-  }
-  h = h.replace(/\n/g, '<br>');
-  return h;
-}
-
-/* AI 回答由后端 /api/ai/ask 生成 */
-
-async function sendReaderQuestion(text){
-  const session = readerAISession();
-  if(!session || session.busy) return;
-  const itemId = reader.itemId();
-  if(!state.ai.hasKey){ toast('先配置模型 Key'); openSettings('model'); return; }
-
-  const messages = session.chat;
-  messages.push({role:'user', text:text});
-  messages.push({role:'ai', pending:true});
-  session.busy = true;
-  state.readerAiPendingScroll = true;
-  const input = $('#readerAiInput');
-  if(input) input.value = '';
-  renderReaderAI();
-
-  try{
-    const res = await fetch('/api/ai/ask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        question: text,
-        itemIds: [itemId],
-        conversationId: session.conversationId,
-        includeCitations: false
-      })
-    });
-    const data = await res.json().catch(function(){ return {}; });
-    if(!res.ok){
-      const detail = typeof data.detail === 'string' ? data.detail : ('请求失败（' + res.status + '）');
-      throw new Error(detail);
-    }
-    session.conversationId = data.conversationId || null;
-    messages.pop();
-    messages.push({
-      role: 'ai',
-      text: String(data.answer || ''),
-      n: data.scopeCount || 1,
-      model: data.model || ''
-    });
-  }catch(err){
-    messages.pop();
-    messages.push({
-      role: 'ai',
-      error: true,
-      text: String((err && err.message) || err)
-    });
-  }finally{
-    session.busy = false;
-    if(reader.itemId() === itemId){
-      state.readerAiPendingScroll = true;
-      if(state.readerAiOpen){
-        renderReaderAI();
-        if(!state.modalOpen) $('#readerAiInput')?.focus({preventScroll:true});
-      }
-    }
-  }
-}
-
 function citeJump(itemId, page){
   detail.select(itemId);
   reader.open(itemId);
@@ -649,7 +398,7 @@ function closeSettings(){
   state.modalOpen = false;
   renderModal();
   const opener = settingsOpener?.isConnected ? settingsOpener : $('.topacts [data-act="open-settings"]');
-  if(state.readerAiOpen) focusReaderAI();
+  if(readerQuestions.isOpen()) readerQuestions.focus();
   else opener?.focus({preventScroll:true});
   settingsOpener = null;
 }
@@ -834,9 +583,9 @@ async function saveAISettings(button){
       if(state.modalMode === 'model') closeSettings();
       else renderModelSettings();
     }
-    if(state.readerAiOpen){
-      renderReaderAI();
-      if(!state.modalOpen) focusReaderAI();
+    if(readerQuestions.isOpen()){
+      readerQuestions.render();
+      readerQuestions.focus();
     }
     toast(state.ai.hasKey ? '模型配置已保存' : '已保存，但还没有填 Key');
   }catch(err){
@@ -862,7 +611,7 @@ async function clearAIKey(button){
     }
     detail.render();
     listQuestions.render();
-    if(state.readerAiOpen) renderReaderAI();
+    if(readerQuestions.isOpen()) readerQuestions.render();
     toast('已清除模型 Key');
   }catch(err){
     toast('操作失败，请重试');
@@ -1927,25 +1676,6 @@ function renderAll(){
   if(state.modalOpen) renderModal();
 }
 
-function aiLauncherButton(action, panelId, open, scope){
-  return '<button class="multi-ai-trigger" data-act="' + action + '" aria-expanded="' + open + '" aria-controls="' + panelId + '">' +
-    '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">' +
-      '<path d="M10 2.3 11.9 8l5.8 2-5.8 2L10 17.7 8 12l-5.8-2L8 8l2-5.7Z" fill="currentColor"/>' +
-    '</svg><span>问AI</span><span class="multi-ai-count">· ' + scope + '</span></button>';
-}
-
-function aiPanelHeading(title, scope, closeAction, closeLabel){
-  return '<div class="multi-ai-head"><div><strong>' + title + '</strong><small>' + esc(scope) + '</small></div>' +
-    '<button class="btn icon" data-act="' + closeAction + '" aria-label="' + closeLabel + '" title="关闭问答">×</button></div>';
-}
-
-function syncAiPanel(launcher, panel, open){
-  panel.classList.toggle('open', open);
-  panel.setAttribute('aria-hidden', String(!open));
-  panel.inert = !open;
-  launcher.inert = open;
-}
-
 function currentListPapers(){
   return searchModel.matched();
 }
@@ -2002,20 +1732,6 @@ document.addEventListener('click', function(e){
   }
   else if(act === 'new-group'){
     openLibraryDialog('create-group', null, '');
-  }
-  else if(act === 'reader-ai-open'){ openReaderAI(); }
-  else if(act === 'reader-ai-close'){ closeReaderAI(); }
-  else if(act === 'reader-ai-quick'){
-    sendReaderQuestion(el.dataset.q);
-  }
-  else if(act === 'reader-ai-clear'){
-    const session = readerAISession();
-    if(session && !session.busy){
-      session.chat = [];
-      session.conversationId = null;
-      renderReaderAI();
-      focusReaderAI();
-    }
   }
   else if(act === 'open-settings'){ openSettings(el.dataset.section, el); }
   else if(act === 'settings-section'){ selectSettingsSection(el.dataset.section); }
@@ -2106,12 +1822,6 @@ document.addEventListener('submit', function(e){
     submitTagRename(state.dialog);
     return;
   }
-  if(e.target.id === 'readerAiChatForm'){
-    e.preventDefault();
-    const input = $('#readerAiInput');
-    const v = input ? input.value : '';
-    if(v.trim()) sendReaderQuestion(v.trim());
-  }
 });
 
 document.addEventListener('change', function(e){
@@ -2160,22 +1870,12 @@ document.addEventListener('keydown', function(e){
       return;
     }
     if(state.modalMode === 'delete-paper' || state.modalMode === 'tag-rename' || state.dialog?.kind === 'delete-tag' || isTagMoveDialog()){ closeDialog(); return; }
-    if(state.readerAiOpen && isSettingsMode()){ closeSettings(); return; }
     state.modalOpen = false;
     renderModal();
-    if(state.readerAiOpen) focusReaderAI();
+    readerQuestions.focus();
     return;
   }
-  if(state.readerAiOpen && !state.modalOpen){
-    if(e.key === 'Escape'){
-      if(!e.isComposing && e.keyCode !== 229){
-        e.preventDefault();
-        closeReaderAI();
-      }
-      return;
-    }
-    if(e.target.closest('#readerAiPanel')) return;
-  }
+  if(!state.modalOpen && readerQuestions.handleKey(e)) return;
   if(reader.isOpen() && !state.modalOpen){
     reader.handleKey(e);
     return;
@@ -2281,17 +1981,10 @@ export function readerOptions(){
     renderLibrary:renderAll,
     focusWorkspaceTitle,
     openTagLibrary:() => openSettings('tags'),
-    onItemChange:() => {
-      $('#readerAiPanel').replaceChildren();
-      state.readerAiPendingScroll = false;
-      renderReaderAI();
-    },
-    closeAI:restoreFocus => { if(state.readerAiOpen) closeReaderAI(restoreFocus); },
-    openAI:openReaderAI,
   };
 }
 
-export function setListQuestions(controller){ listQuestions = controller; }
+export function setQuestions(list, single){ listQuestions = list; readerQuestions = single; }
 
 export function aiOptions(){
   return {
@@ -2299,7 +1992,7 @@ export function aiOptions(){
     notify:toast,
     getSettings:() => state.ai,
     missingKey:() => { toast('先配置模型 Key'); openSettings('model'); },
-    canFocus:() => !state.modalOpen && !reader.isOpen(),
+    isModalOpen:() => state.modalOpen,
     beforeOpen:() => { if(detail.isOpen()) detail.close(); },
     onCitation:(id, page) => { if(page > 0) citeJump(id, page); else detail.select(id); },
   };

@@ -86,7 +86,8 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
       openerPanel = opener?.closest('#detail, #papers');
     }
     closeAI(false);
-    if (itemId !== id) {
+    const changed = itemId !== id;
+    if (changed) {
       uploadRevision++;
       releasePdf();
       sidebar.resetEditor();
@@ -97,7 +98,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
       (paper.fileName ? '<span class="rname">' + esc(paper.fileName) + '</span>' : '');
     if (tagging) sidebar.show();
     sidebar.render();
-    onItemChange();
+    if (changed) onItemChange();
     if (!paper.hasFile) showMissing(paper);
     else if (!operation) loadPdf(paper);
     body.focus({preventScroll:true});
