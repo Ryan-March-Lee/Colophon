@@ -3,6 +3,8 @@
    ============================================================ */
 import * as Retrieval from './retrieval.mjs';
 import {tagColor} from './library/tag-color.mjs';
+import {createPdfDocument} from './features/reader/pdf-document.mjs';
+import {createPdfPages} from './features/reader/pdf-pages.mjs';
 let library;
 let searchModel;
 let searchWorkspace;
@@ -380,7 +382,7 @@ function readerPaper(){
 
 function canEditReaderNote(itemId){
   return state.readerOpen && state.readerItemId === itemId &&
-    pdfView.itemId === itemId && pdfView.pages.length > 0;
+    pdfView.itemId === itemId && pdfPages.count() > 0;
 }
 
 function readerAISession(){
@@ -765,7 +767,7 @@ function citeJump(itemId, page){
   (function step(){
     tries++;
     if(!state.readerOpen) return;
-    if(pdfView.itemId === itemId && pdfView.pages.length){
+    if(pdfView.itemId === itemId && pdfPages.count()){
       goToPage(page, false);
       return;
     }
@@ -2562,9 +2564,11 @@ document.addEventListener('keydown', function(e){
    PDF 阅读器（只读，不做批注）
    ============================================================ */
 const pdfView = {
-  doc:null, loading:null, itemId:null, scale:1, fitScale:1, fit:true, rotation:0,
-  pages:[], io:null, current:1, renderTimer:0, wheelFrame:0, wheelDelta:0
+  itemId:null, scale:1, fitScale:1, fit:true, rotation:0,
+  current:1, wheelFrame:0, wheelDelta:0
 };
+const pdfDocument = createPdfDocument({getPdfJs:() => window.pdfjsLib});
+const pdfPages = createPdfPages({body:$('#readerBody'), pdfJs:() => window.pdfjsLib});
 
 function setReaderLoading(on, text){
   const el = $('#readerLoading');
@@ -2574,7 +2578,7 @@ function setReaderLoading(on, text){
 }
 
 function updateReaderChrome(){
-  const total = pdfView.doc ? pdfView.doc.numPages : 0;
+  const total = pdfDocument.pageCount();
   const page = $('#readerPage');
   if(page) page.textContent = total ? (pdfView.current + ' / ' + total) : '– / –';
   const z = $('#readerZoom');
@@ -2589,18 +2593,10 @@ function updateReaderChrome(){
 }
 
 function destroyPdf(){
-  clearTimeout(pdfView.renderTimer);
   cancelAnimationFrame(pdfView.wheelFrame);
-  pdfView.renderTimer = pdfView.wheelFrame = pdfView.wheelDelta = 0;
-  pdfView.io?.disconnect();
-  pdfView.io = null;
-  for(const ps of pdfView.pages){
-    ps.rasterJob?.task.cancel();
-    ps.textTask?.cancel();
-  }
-  pdfView.loading?.destroy().catch(() => {});
-  pdfView.loading = pdfView.doc = null;
-  pdfView.pages = [];
+  pdfView.wheelFrame = pdfView.wheelDelta = 0;
+  pdfPages.clear();
+  pdfDocument.release();
   pdfView.current = 1;
   pdfView.itemId = null;
   pdfView.scale = 1;
@@ -2703,7 +2699,7 @@ function openReader(itemId, opener = document.activeElement){
   renderReaderAI();
 
   if(!p.hasFile) readerMissing(p);
-  else if(pdfView.itemId !== p.id || (!pdfView.doc && !pdfView.loading)) loadPdf(p);
+  else if(pdfDocument.itemId() !== p.id) loadPdf(p);
 
   $('#readerBody').focus({preventScroll:true});
 }
@@ -2745,37 +2741,23 @@ async function loadPdf(p){
   setReaderLoading(true, '正在载入 PDF…');
   updateReaderChrome();
 
-  if(!window.pdfjsLib){
-    setReaderLoading(false);
-    body.classList.add('blank');
-    body.innerHTML = '<div class="rmissing"><div class="em">⚠</div><p>PDF 组件没有加载成功。<br>请确认 web/vendor/pdfjs/ 下的文件存在。</p></div>';
-    return;
-  }
-
-  let loading;
-  try{
-    loading = pdfView.loading = pdfjsLib.getDocument({
-      url: '/api/items/' + encodeURIComponent(p.id) + '/file'
-    });
-    const doc = await loading.promise;
-    if(loading !== pdfView.loading) return;
-    pdfView.doc = doc;
-    await buildPages(doc);
-    if(loading !== pdfView.loading) return;
+  const operation = pdfDocument.load(p.id, buildPages);
+  const status = await operation.ready;
+  if(!operation.isCurrent()) return;
+  if(status === 'ready'){
     setReaderLoading(false);
     updateReaderChrome();
     $('#readerNoteSection')?.toggleAttribute('hidden', !canEditReaderNote(p.id));
-  }catch(err){
-    if(!state.readerOpen || (loading && loading !== pdfView.loading)) return;
-    if(err?.name === 'MissingPDFException'){
-      readerMissing(p);
-      return;
-    }
+  }else if(status === 'missing'){
+    readerMissing(p);
+  }else{
     destroyPdf();
     pdfView.itemId = p.id;
     setReaderLoading(false);
     body.classList.add('blank');
-    body.innerHTML =
+    body.innerHTML = status === 'unavailable'
+      ? '<div class="rmissing"><div class="em">⚠</div><p>PDF 组件没有加载成功。<br>请确认 web/vendor/pdfjs/ 下的文件存在。</p></div>'
+      :
       '<div class="rmissing">' +
         '<div class="em">⚠</div>' +
         '<p>这个 PDF 打不开。文件可能已损坏，或已不在原来的位置。</p>' +
@@ -2785,145 +2767,34 @@ async function loadPdf(p){
   }
 }
 
-async function buildPages(doc){
-  const body = $('#readerBody');
-  const pages = [];
-  const frag = document.createDocumentFragment();
-  for(let n = 1; n <= doc.numPages; n++){
-    const page = await doc.getPage(n);
-    if(doc !== pdfView.doc) return;
-    const wrap = document.createElement('div');
-    wrap.className = 'rpage-wrap';
-    wrap.dataset.page = String(n);
-    const textLayer = document.createElement('div');
-    textLayer.className = 'rtext';
-    const label = document.createElement('span');
-    label.className = 'rpage-n';
-    label.textContent = String(n);
-    label.setAttribute('aria-hidden', 'true');
-    wrap.append(textLayer, label);
-    frag.appendChild(wrap);
-    pages.push({n, page, wrap, textLayer});
-  }
-  pdfView.pages = pages;
-  pdfView.scale = pdfView.fitScale = readerFitScale();
-  pages.forEach(layoutPdfPage);
-  body.replaceChildren(frag);
-  body.scrollLeft = 0;
-
-  pdfView.io = new IntersectionObserver(function(entries){
-    if(doc !== pdfView.doc) return;
-    for(const {target, isIntersecting} of entries){
-      const ps = pages[Number(target.dataset.page) - 1];
-      ps.nearby = isIntersecting;
-      if(isIntersecting) renderPage(ps.n);
-    }
-  }, { root:body, rootMargin:'800px 0px' });
-  for(const ps of pages) pdfView.io.observe(ps.wrap);
-
+async function buildPages(doc, isCurrent){
+  await pdfPages.mount(doc, isCurrent, () => {
+    pdfView.scale = pdfView.fitScale = readerFitScale();
+    pdfPages.layout(pdfView.scale, pdfView.rotation);
+  });
+  if(!isCurrent()) return;
   let saved = 1;
   try{ saved = parseInt(localStorage.getItem('colophon:pos:' + pdfView.itemId), 10) || 1; }catch(err){ /* 隐私模式 */ }
   goToPage(saved, false);
 }
 
-function layoutPdfPage(ps){
-  const viewport = ps.page.getViewport({scale:pdfView.scale, rotation:(ps.page.rotate + pdfView.rotation) % 360});
-  ps.viewport = viewport;
-  ps.wrap.style.width = Math.max(1, Math.floor(viewport.width)) + 'px';
-  ps.wrap.style.height = Math.max(1, Math.floor(viewport.height)) + 'px';
-  ps.wrap.style.setProperty('--scale-factor', viewport.scale);
-  ps.textLayer.dataset.mainRotation = viewport.rotation;
-  if(ps.canvas) ps.canvas.hidden = ps.canvasRotation !== viewport.rotation;
-}
-
-async function renderPageText(ps){
-  if(ps.textStarted) return;
-  ps.textStarted = true;
-  try{
-    ps.textTask = pdfjsLib.renderTextLayer({
-      textContentSource:ps.page.streamTextContent(),
-      container:ps.textLayer,
-      viewport:ps.viewport
-    });
-    await ps.textTask.promise;
-  }catch(err){
-    if(err.name !== 'AbortException') console.warn('PDF 文本层渲染失败', ps.n, err);
-  }finally{
-    ps.textTask = null;
-  }
-}
-
-function renderPage(n){
-  const ps = pdfView.pages[n - 1];
-  if(!ps) return;
-  renderPageText(ps);
-  if(!pdfView.renderTimer) renderPageCanvas(ps);
-}
-
-async function renderPageCanvas(ps){
-  const viewport = ps.viewport;
-  if(ps.canvasViewport === viewport || ps.rasterJob?.viewport === viewport) return;
-  ps.rasterJob?.task.cancel();
-  let job;
-  try{
-    // 限制高倍率下的画布像素数，页面大小和文字位置仍按阅读倍率显示。
-    const pixelScale = Math.min(window.devicePixelRatio || 1, 2,
-      4096 / viewport.width, 4096 / viewport.height);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.ceil(viewport.width * pixelScale));
-    canvas.height = Math.max(1, Math.ceil(viewport.height * pixelScale));
-    const task = ps.page.render({
-      canvasContext:canvas.getContext('2d', {alpha:false}),
-      viewport,
-      transform:[pixelScale, 0, 0, pixelScale, 0, 0]
-    });
-    job = ps.rasterJob = {viewport, task};
-    await task.promise;
-    if(pdfView.pages[ps.n - 1] !== ps || ps.rasterJob !== job || ps.viewport !== viewport) return;
-    ps.canvas?.remove();
-    ps.wrap.prepend(canvas);
-    ps.canvas = canvas;
-    ps.canvasViewport = viewport;
-    ps.canvasRotation = viewport.rotation;
-  }catch(err){
-    if(err.name !== 'RenderingCancelledException') console.error('PDF 页渲染失败', ps.n, err);
-  }finally{
-    if(ps.rasterJob === job) ps.rasterJob = null;
-  }
-}
-
-function schedulePdfRender(delay){
-  clearTimeout(pdfView.renderTimer);
-  pdfView.renderTimer = setTimeout(function(){
-    pdfView.renderTimer = 0;
-    for(const ps of pdfView.pages){
-      if(ps.nearby || ps.n === pdfView.current) renderPage(ps.n);
-    }
-  }, delay);
-}
-
 function goToPage(n, smooth){
-  const doc = pdfView.doc;
-  if(!doc) return;
-  const target = Math.min(Math.max(1, n), doc.numPages);
-  const ps = pdfView.pages[target - 1];
+  const target = Math.min(Math.max(1, n), pdfDocument.pageCount());
+  const ps = pdfPages.at(target);
   const body = $('#readerBody');
   if(!ps || !body) return;
   pdfView.current = target;
-  renderPage(target);
+  pdfPages.render(target);
   body.scrollTo({ top: Math.max(0, ps.wrap.offsetTop - 8), behavior: smooth ? 'smooth' : 'auto' });
   updateReaderChrome();
   rememberPosition();
 }
 
 function syncCurrentPage(){
-  if(!pdfView.doc || !pdfView.pages.length) return;
+  if(!pdfPages.count()) return;
   const body = $('#readerBody');
   const mark = body.scrollTop + Math.min(body.clientHeight * 0.4, 320);
-  let cur = 1;
-  pdfView.pages.forEach(function(ps){
-    if(ps.wrap.offsetTop <= mark) cur = ps.n;
-  });
+  const cur = pdfPages.pageAt(mark);
   if(cur !== pdfView.current){
     pdfView.current = cur;
     updateReaderChrome();
@@ -2935,8 +2806,7 @@ function readerFitScale(rotation = pdfView.rotation){
   const body = $('#readerBody');
   const style = getComputedStyle(body);
   const available = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const {page} = pdfView.pages[0];
-  const {width} = page.getViewport({scale:1, rotation:(page.rotate + rotation) % 360});
+  const width = pdfPages.firstPageWidth(rotation);
   return Math.max(0.3, Math.min(3, available / width));
 }
 
@@ -2950,8 +2820,7 @@ function resizePdfPages(scale, rotation, pointer, renderDelay = 0){
   const x = pointer ? pointer.x : bounds.left + body.clientWidth / 2;
   const y = pointer ? pointer.y : bounds.top + body.clientHeight / 2;
   const mark = body.scrollTop + y - bounds.top;
-  const ps = pdfView.pages.find(page => page.wrap.offsetTop + page.wrap.offsetHeight >= mark)
-    || pdfView.pages[pdfView.pages.length - 1];
+  const ps = pdfPages.anchorAt(mark);
   const rect = ps.wrap.getBoundingClientRect();
   const oldViewport = ps.viewport;
   const offsetX = Math.max(0, Math.min(rect.width, x - rect.left));
@@ -2961,19 +2830,20 @@ function resizePdfPages(scale, rotation, pointer, renderDelay = 0){
 
   pdfView.scale = scale;
   pdfView.rotation = rotation;
-  pdfView.pages.forEach(layoutPdfPage);
+  pdfPages.layout(scale, rotation);
 
   // 将同一个 PDF 坐标留在原来的屏幕位置。
   const nextRect = ps.wrap.getBoundingClientRect();
-  const [pageX, pageY] = ps.viewport.convertToViewportPoint(...pdfPoint);
-  body.scrollLeft += nextRect.left + pageX / ps.viewport.width * nextRect.width - rect.left - offsetX;
-  body.scrollTop += nextRect.top + pageY / ps.viewport.height * nextRect.height - rect.top - offsetY;
+  const {viewport} = pdfPages.at(ps.n);
+  const [pageX, pageY] = viewport.convertToViewportPoint(...pdfPoint);
+  body.scrollLeft += nextRect.left + pageX / viewport.width * nextRect.width - rect.left - offsetX;
+  body.scrollTop += nextRect.top + pageY / viewport.height * nextRect.height - rect.top - offsetY;
   updateReaderChrome();
-  schedulePdfRender(renderDelay);
+  pdfPages.scheduleRender(renderDelay, () => pdfView.current);
 }
 
 function zoomBy(factor, pointer){
-  if(!pdfView.pages.length) return;
+  if(!pdfPages.count()) return;
   const base = pdfView.fitScale;
   const relative = Math.min(4, Math.max(0.25, pdfView.scale / base * factor));
   pdfView.fit = false;
@@ -2981,14 +2851,14 @@ function zoomBy(factor, pointer){
 }
 
 function fitWidth(){
-  if(!pdfView.pages.length) return;
+  if(!pdfPages.count()) return;
   pdfView.fit = true;
   pdfView.fitScale = readerFitScale();
   resizePdfPages(pdfView.fitScale, pdfView.rotation);
 }
 
 function rotatePage(){
-  if(!pdfView.pages.length) return;
+  if(!pdfPages.count()) return;
   const rotation = (pdfView.rotation + 90) % 360;
   const relative = pdfView.scale / pdfView.fitScale;
   pdfView.fitScale = readerFitScale(rotation);
@@ -2998,7 +2868,7 @@ function rotatePage(){
 $('#readerBody').addEventListener('wheel', function(event){
   if(!event.ctrlKey || !event.deltaY) return;
   event.preventDefault();
-  if(!pdfView.pages.length) return;
+  if(!pdfPages.count()) return;
   const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.clientHeight : 1;
   pdfView.wheelDelta += event.deltaY * units;
   pdfView.wheelPointer = {x:event.clientX, y:event.clientY};
