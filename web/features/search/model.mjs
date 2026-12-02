@@ -123,7 +123,7 @@ export function createSearchModel({library}) {
   }
 
   return Object.freeze({
-    tagQuery, papersIn, matched, groupResult, sortPapers,
+    tagQuery, papersIn, matched, groupResult,
     setScope(next) { if (next !== scope) { scope = next; invalidate(); } },
     getQuery:() => draft().q,
     setQuery(q) { draft().q = q; invalidate(); },

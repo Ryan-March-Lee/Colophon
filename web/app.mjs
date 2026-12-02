@@ -5,7 +5,8 @@ import {createUpdateSettings} from './features/settings/update.mjs';
 import {createReaderTagPicker} from './features/reader/tag-picker.mjs';
 import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
-import {createSearchModel} from './features/search/model.mjs';
+import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
+import {createSearchWorkspace} from './features/search/workspace.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
@@ -20,8 +21,8 @@ import * as legacy from './legacy.mjs';
   const tagLibrary = createTagLibrary({request, library});
   legacy.setTagLibrary(tagLibrary);
   const search = createSearchModel({library});
-  legacy.setSearchModel(search);
-  search.tagQuery.bindEvents(document.getElementById('app'), {onChange:legacy.renderTagQueryChange});
+  const searchWorkspace = createSearchWorkspace({library, searchModel:search, ...legacy.searchWorkspaceOptions()});
+  legacy.setSearchWorkspace(search, searchWorkspace);
   const readerTagPicker = createReaderTagPicker({
     ...legacy.readerTagPickerOptions(tagLibrary),
     storage: {
@@ -44,7 +45,7 @@ import * as legacy from './legacy.mjs';
   legacy.setShareImport(shareImport);
   const shareExport = createShareExport({
     ...transfer, request, savePendingPatch:library.savePendingPatch,
-    ...legacy.shareExportOptions(),
+    getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
   });
   legacy.setShareExport(shareExport);
   document.documentElement.dataset.appStartup = 'starting';
