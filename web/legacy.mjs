@@ -2,6 +2,7 @@
    数据：全部从 /api/items 读取；连不上就显示重连提示，没有演示数据
    ============================================================ */
 import * as Retrieval from './retrieval.mjs';
+import {tagColor} from './library/tag-color.mjs';
 let library;
 let searchModel;
 let searchWorkspace;
@@ -260,7 +261,7 @@ function renderGroupDialog(){
     '<div class="mhead"><h3 id="libPickTitle">移动标签「' + esc(d.name) + '」</h3></div>' +
     '<div class="pickgrouplist">' + destinations.map(function(g){
       return '<button class="pickgroup" data-act="dialog-pick-group" data-id="' + esc(g.id) +
-        '" style="--c:' + esc(g.color || 'var(--c-topic)') + '">' +
+        '" style="--c:' + tagColor(g) + '">' +
         '<span class="gdot"></span>' + esc(g.name) +
         '<span class="cnt">' + g.tags.length + ' 个标签</span></button>';
     }).join('') + '</div>' +
@@ -1463,11 +1464,12 @@ function renderTagSettings(){
 
   const groupsHTML = (library.getTagTree().groups || []).map(function(g){
     const vals = g.tags.slice().sort(function(a,b){ return b.count - a.count || a.name.localeCompare(b.name,'zh'); });
-    return '<section class="libgroup" data-tag-drop="' + esc(g.id) + '" style="--c:' + (g.color || 'var(--c-topic)') + '">' +
+    const color = tagColor(g);
+    return '<section class="libgroup" data-tag-drop="' + esc(g.id) + '" style="--c:' + color + '">' +
       '<div class="libhead"><span>' + esc(g.name) + '</span><span>' + (vals.length ? vals.length + ' 个' : '空组') + '</span></div>' +
       '<div class="libvals">' + (vals.length
         ? vals.map(function(t){
-            return tagPill(t, g.color || 'var(--c-topic)');
+            return tagPill(t, color);
           }).join('')
         : '<span class="none">还没有标签。打标时选这个组，标签就落进来。</span>') +
       '</div>' +
@@ -1520,7 +1522,7 @@ function cleanPdfSources(){
   for(const paper of library.getPapers()){
     if(!paper.hasFile) continue;
     for(const [kind, field] of [['authors', 'author'], ['orgs', 'org']]){
-      for(const name of new Set(metadataValues(paper, field))){
+      for(const name of new Set(Retrieval.metadataValues(paper, field))){
         const byName = sources[kind];
         if(!byName.has(name)) byName.set(name, []);
         byName.get(name).push(paper);
@@ -2128,6 +2130,7 @@ function syncScope(ps){
 
 function renderAll(){
   const ps = currentListPapers();
+  readerNoteChanged = false;
   const restoreDetailFocus = detail.reconcile(ps);
   syncScope(ps);
   searchWorkspace.render(ps);
@@ -2410,7 +2413,7 @@ document.addEventListener('change', function(e){
     return;
   }
   if(e.target.id === 'attachInput'){
-    const id = pdfView.itemId || detail.selectedId();
+    const id = state.readerOpen ? state.readerItemId : null;
     const picked = e.target.files && e.target.files[0];
     e.target.value = '';
     if(id && picked) attachPdfTo(id, picked);
@@ -2424,8 +2427,9 @@ document.addEventListener('input', function(e){
   }
   if(e.target.id === 'readerNote'){
     const p = readerPaper();
-    if(p && e.target.dataset.itemId === p.id && canEditReaderNote(p.id)){
+    if(p && e.target.dataset.itemId === p.id && canEditReaderNote(p.id) && p.note !== e.target.value){
       library.schedulePatch(p.id, {note_md:e.target.value});
+      readerNoteChanged = true;
     }
     return;
   }
@@ -2672,13 +2676,20 @@ function readerMissing(item){
 }
 
 let readerOpener = null;
+let readerOpenerPanel = null;
+let readerRevision = 0;
+let readerNoteChanged = false;
 
-function openReader(itemId = detail.selectedId(), opener = document.activeElement){
+function openReader(itemId, opener = document.activeElement){
   const p = library.getPaper(itemId);
   if(!p) return;
-  if(!state.readerOpen) readerOpener = opener instanceof HTMLElement ? opener : null;
+  if(!state.readerOpen){
+    readerOpener = opener instanceof HTMLElement ? opener : null;
+    readerOpenerPanel = readerOpener?.closest('#detail, #papers');
+  }
   if(state.readerAiOpen) closeReaderAI(false);
   if(state.readerItemId !== p.id){
+    readerRevision++;
     $('#readerAiPanel').replaceChildren();
     readerTagPicker.resetEditor();
   }
@@ -2692,14 +2703,13 @@ function openReader(itemId = detail.selectedId(), opener = document.activeElemen
   renderReaderAI();
 
   if(!p.hasFile) readerMissing(p);
-  else if(pdfView.itemId !== p.id) loadPdf(p);
+  else if(pdfView.itemId !== p.id || (!pdfView.doc && !pdfView.loading)) loadPdf(p);
 
   $('#readerBody').focus({preventScroll:true});
 }
 
 function closeReader(){
   if(!state.readerOpen) return;
-  const refreshDetail = detail.isOpen() && detail.selectedId() === state.readerItemId;
   rememberPosition();
   state.readerOpen = false;
   readerTagPicker.resetEditor();
@@ -2713,12 +2723,14 @@ function closeReader(){
   setReaderLoading(false);
   destroyPdf();
   $('#readerSide .reader-tags-pane').replaceChildren();
-  if(refreshDetail) detail.render();
+  // Notes participate in search. Reconcile results before restoring the reader opener.
+  if(readerNoteChanged) renderAll();
   const {act, id} = readerOpener?.dataset || {};
-  const replacement = act && id && $$('[data-act][data-id]', refreshDetail ? $('#detail') : document).find(button =>
+  const replacement = act && id && $$('[data-act][data-id]', readerOpenerPanel || document).find(button =>
     button.dataset.act === act && button.dataset.id === id && button.getClientRects().length && !button.closest('[inert]'));
   const target = readerOpener?.getClientRects().length ? readerOpener : replacement;
   readerOpener = null;
+  readerOpenerPanel = null;
   if(target && target !== document.body && !target.closest('[inert]')) target.focus({preventScroll:true});
   else focusWorkspaceTitle();
 }
@@ -3004,23 +3016,29 @@ async function attachPdfTo(itemId, file){
   if(!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf'){ toast('只接受 PDF 文件'); return; }
   const fd = new FormData();
   fd.append('file', file, file.name);
+  // Opening a different reader or starting another upload invalidates UI work from this request.
+  const revision = ++readerRevision;
+  const isCurrent = () => state.readerOpen && state.readerItemId === itemId && readerRevision === revision;
   setReaderLoading(true, '正在上传…');
   try{
     const res = await fetch('/api/items/' + encodeURIComponent(itemId) + '/file', { method:'POST', body: fd });
     if(!res.ok) throw new Error('http ' + res.status);
     const data = await res.json();
-    setReaderLoading(false);
-    if(data.status === 'duplicate' && data.item_id && data.item_id !== itemId){
-      toast('这个文件已经在库里的另一条上，已跳过去');
-      renderAll();
-      openReader();
+    const duplicate = data.status === 'duplicate' && data.item_id && data.item_id !== itemId;
+    const targetId = duplicate ? data.item_id : itemId;
+    if(!duplicate || !library.getPaper(targetId)?.hasFile) await refreshPapers();
+    if(!isCurrent()) return;
+
+    const target = library.getPaper(targetId);
+    if(!target?.hasFile){
+      setReaderLoading(false);
+      toast(duplicate ? '这个 PDF 已属于另一条文献，但暂时无法打开。' : '上传后没有找到这个文件');
       return;
     }
-    await refreshPapers();
-    const p = library.getPaper(itemId);
-    if(!p || !p.hasFile){ toast('上传后没有找到这个文件'); return; }
-    loadPdf(p);
+    openReader(targetId);
+    if(duplicate) toast('这个文件已经在库里的另一条上，已跳过去');
   }catch(err){
+    if(!isCurrent()) return;
     setReaderLoading(false);
     toast('上传失败，请检查本地服务是否在运行');
   }

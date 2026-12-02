@@ -1,4 +1,5 @@
 import * as Retrieval from '../../retrieval.mjs';
+import {tagColor} from '../../library/tag-color.mjs';
 import {transferIcon as importIcon} from '../transfer/icons.mjs';
 import {METADATA_FACETS, SCOPE_LABELS as LABEL_STATE_LABELS, labelOf, metadataValues} from './model.mjs';
 
@@ -47,11 +48,6 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
   /* ============================================================
      渲染：列表
      ============================================================ */
-  function groupColor(id){
-    const def = findGroupDef(id);
-    return id === Retrieval.UNFILED ? 'var(--warn)' : ((def && def.color) || 'var(--c-topic)');
-  }
-
   function renderYearOptions(){
     const draft = searchModel.yearDraft();
     const chips = searchModel.terms(Retrieval.YEAR_GROUP).filter(Number.isInteger).map(y =>
@@ -104,7 +100,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const tags = def.tags.slice();
     const expanded = state.expandedGroups.has(groupId);
     const visible = expanded ? tags : tags.slice(0,4);
-    const color = groupColor(groupId);
+    const color = tagColor(def);
     const options = visible.map(function(t){
       const option = result && result.options.find(o => o.key === t.id);
       const selection = tagSelection(t.id);
@@ -267,7 +263,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       return;
     }
     const topics = new Map();
-    library.getTagTree().groups.forEach(g => (g.tags || []).forEach(t => topics.set(t.id,{group:g.id,color:g.color || 'var(--c-topic)'})));
+    library.getTagTree().groups.forEach(g => (g.tags || []).forEach(t => topics.set(t.id,{group:g.id,color:tagColor(g)})));
     library.getTagTree().unfiled.forEach(t => topics.set(t.id,{group:Retrieval.UNFILED,color:'var(--warn)'}));
     const selected = hooks.selectedId();
     const metaBusy = hooks.getMetadataBusy();

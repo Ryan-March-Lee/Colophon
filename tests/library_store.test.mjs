@@ -3,7 +3,8 @@ import {test} from 'node:test';
 import {createLibrary} from '../web/library/store.mjs';
 
 const json = (body, status = 200) => ({ok:status < 300, status, json:async () => structuredClone(body)});
-const paper = {id:'p', note:'old', starred:false, tags:{topic:['One', 'Two']}, topicIds:['t1', 't2']};
+const paper = {id:'p', note:'old', starred:false, needsReview:true,
+  tags:{topic:['One', 'Two']}, topicIds:['t1', 't2'], topicGroups:['g1', null]};
 const items = (...items) => json({items});
 
 async function fixture() {
@@ -75,11 +76,47 @@ test('stale reads cannot resurrect a deleted paper or tag', async () => {
   assert.equal(library.getPaper('p'), null);
   assert.deepEqual(library.getPaper('other').topicIds, ['t2']);
   assert.deepEqual(library.getPaper('other').tags.topic, ['Two']);
+  assert.deepEqual(library.getPaper('other').topicGroups, [null]);
   const freshGroups = library.refreshGroups();
   held.at(-1).resolve(json({groups:[{id:'g', tags:[{id:'t1'}, {id:'t2'}]}]}));
   await freshGroups;
   assert.equal(library.findTag('t1'), null);
   assert.equal(library.findGroup('g').count, 1);
+});
+
+test('confirmed topic updates keep all three topic arrays aligned through older reads and deletion', async () => {
+  const {library, held} = await fixture();
+  const before = library.getPaper('p');
+  const reading = library.refreshPapers();
+  const saved = {...paper, tags:{topic:['Two', 'Three']}, topicIds:['t2', 't3'],
+    topicGroups:[null, 'g3'], needsReview:false};
+  const assertTopics = (entry, names, ids, groups) => {
+    assert.deepEqual(entry.tags.topic, names);
+    assert.deepEqual(entry.topicIds, ids);
+    assert.deepEqual(entry.topicGroups, groups);
+    assert.ok(Object.isFrozen(entry.topicGroups));
+  };
+  library.applyPaperTags('p', saved);
+  assertTopics(library.getPaper('p'), ['Two', 'Three'], ['t2', 't3'], [null, 'g3']);
+  held[0].resolve(items({...paper, title:'Fresh metadata'}));
+  await reading;
+  assertTopics(library.getPaper('p'), ['Two', 'Three'], ['t2', 't3'], [null, 'g3']);
+  assert.equal(library.getPaper('p').needsReview, false);
+  assert.equal(library.getPaper('p').title, 'Fresh metadata');
+  const groups = library.refreshGroups();
+  held.at(-1).resolve(json({groups:[{id:'g3', tags:[{id:'t3'}]}, {id:'g4', tags:[]}]}));
+  await groups;
+
+  const beforeMove = library.getPaper('p');
+  const readingBeforeMove = library.refreshPapers();
+  library.moveTag('t3', 'g4');
+  held.at(-1).resolve(items(saved));
+  await readingBeforeMove;
+  assertTopics(library.getPaper('p'), ['Two', 'Three'], ['t2', 't3'], [null, 'g4']);
+  assertTopics(beforeMove, ['Two', 'Three'], ['t2', 't3'], [null, 'g3']);
+  library.removeTag('t2');
+  assertTopics(library.getPaper('p'), ['Three'], ['t3'], ['g4']);
+  assertTopics(before, ['One', 'Two'], ['t1', 't2'], ['g1', null]);
 });
 
 test('a slower refresh cannot replace a newer snapshot', async () => {

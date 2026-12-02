@@ -1,4 +1,5 @@
 import {UNFILED} from '../../retrieval.mjs';
+import {tagColor} from '../../library/tag-color.mjs';
 
 export function createReaderTagPicker({
   getTagTree, findGroupDef, escapeHTML, storage, root,
@@ -25,7 +26,7 @@ export function createReaderTagPicker({
 
   function topicColor(name) {
     const hit = findTag(name);
-    return hit ? (hit.group?.color || hit.tag.color || 'var(--c-topic)') : 'var(--c-topic)';
+    return tagColor(hit?.group, hit?.tag);
   }
 
   function groupPickerHTML() {
@@ -81,7 +82,7 @@ export function createReaderTagPicker({
       const has = onPaper.has(tag.name);
       return '<button class="qtag' + (has ? ' has' : '') + '"' +
         ' data-act="rt-quick" data-name="' + escapeHTML(tag.name) + '"' +
-        ' style="--c:' + escapeHTML(group.color || tag.color || 'var(--c-topic)') + '"' +
+        ' style="--c:' + tagColor(group, tag) + '"' +
         (has || pending?.has(tag.name) ? ' disabled aria-label="' + escapeHTML(tag.name) + (has ? '，已添加' : '，保存中') + '"' : '') +
         (tag.definition ? ' title="' + escapeHTML(tag.definition) + '"' : '') + '>' +
         (has ? '<span aria-hidden="true">✓</span>' : '') + escapeHTML(tag.name) +

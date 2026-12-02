@@ -157,6 +157,150 @@ def check_reader(page, ids):
     print('Reader handoff: PDF load, note and star persistence, and focus returned to details')
 
 
+def open_detail_reader(page, title):
+    page.locator('#search').fill(title)
+    page.locator('#papers [data-act="select"]').press('Enter')
+    opener = page.locator('#detail [data-act="open-pdf"]')
+    opener.click()
+    return opener
+
+
+def check_note_scope(page, ids):
+    page.route('**/api/settings/ai', lambda route: route.fulfill(json={'hasKey': True, 'model': 'fixture'}), times=1)
+    held = []
+    page.route('**/api/ai/ask', lambda route: held.append(route))
+    # Match the saved note on one item and the title on another so the new AI scope remains usable.
+    item_id = ids['Tagged fixture 01']
+    other_id = ids['Tagged fixture 02']
+    paper_url = f'/api/items/{item_id}'
+    assert page.request.patch(paper_url, data={'note_md': 'Tagged fixture 02'}).ok
+    page.reload()
+    expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+    page.locator('#search').fill('Tagged fixture 02')
+    expect(page.locator('#papers .paper')).to_have_count(2)
+    launch = page.locator('[data-act="multi-ai-open"]')
+    launch.click()
+    chat = page.locator('#chatInput')
+    chat.fill('Before the note edit')
+    chat.press('Enter')
+    expect(chat).to_be_disabled()
+    assert set(held[0].request.post_data_json['itemIds']) == {item_id, other_id}
+    page.keyboard.press('Escape')
+    row = page.locator(f'#papers .paper[data-id="{item_id}"]')
+    row.locator('[data-act="select"]').press('Enter')
+    page.locator('#detail [data-act="open-pdf"]').click()
+    note = page.locator('#readerNote')
+    expect(note).to_be_visible()
+    with page.expect_response(lambda res: res.request.method == 'PATCH' and res.url.endswith(paper_url)) as saved:
+        note.fill('No longer a match')
+        page.locator('#reader [data-act="reader-close"]').click()
+        expect(row).to_have_count(0)
+        expect(page.locator('#detail')).to_be_hidden()
+        expect(page.locator('#resultsTitle')).to_be_focused()
+        expect(launch).to_contain_text('1 篇')
+    assert saved.value.ok
+
+    launch.click()
+    expect(chat).to_be_enabled()
+    chat.fill('After the note edit')
+    chat.press('Enter')
+    expect(chat).to_be_disabled()
+    assert held[1].request.post_data_json['itemIds'] == [other_id]
+    with page.expect_response('**/api/ai/ask') as old:
+        held[0].fulfill(json={'answer': 'Stale before note edit', 'conversationId': 'stale-note'})
+    old.value.finished()
+    expect(chat).to_be_disabled()
+    held[1].fulfill(json={'answer': 'Current after note edit', 'conversationId': 'current-note'})
+    expect(page.locator('#multiAiPanel')).to_contain_text('Current after note edit')
+    expect(page.locator('#multiAiPanel')).not_to_contain_text('Stale before note edit')
+    page.keyboard.press('Escape')
+    page.unroute('**/api/ai/ask')
+    print('Note-only edit: results and focus updated, saved to SQLite, and stale AI answer ignored')
+
+
+def check_pdf_attachments(page, files, ids):
+    existing_id = ids['Tagged fixture 01']
+    missing_id = ids['Tagged fixture 02']
+    pdf = fixtures / 'sample.pdf'
+    opener = open_detail_reader(page, 'Tagged fixture 02')
+    attach = page.locator('#attachInput')
+    title = page.locator('#readerTitle')
+    with page.expect_response(lambda res: res.request.method == 'POST' and res.url.endswith(f'/api/items/{missing_id}/file')) as uploaded:
+        with page.expect_response(lambda res: res.request.method == 'GET' and res.url.endswith(f'/api/items/{existing_id}/file')) as loaded:
+            attach.set_input_files(pdf)
+    assert loaded.value.ok
+    duplicate = uploaded.value.json()
+    assert duplicate['status'] == 'duplicate' and duplicate['item_id'] == existing_id
+    expect(title).to_contain_text('Tagged fixture 01')
+    expect(page.locator('#reader .rpage-wrap')).to_have_count(1)
+    expect(page.locator('#readerLoading')).not_to_have_class('rloading show')
+    page.locator('#reader [data-act="reader-close"]').click()
+    expect(opener).to_be_focused()
+    assert not next(item for item in items(page) if item['id'] == missing_id)['hasFile']
+
+    # Replay the server's duplicate response after the same missing item has been reopened.
+    held = []
+    url = f'**/api/items/{missing_id}/file'
+    page.route(url, lambda route: held.append(route), times=1)
+    opener.click()
+    attach.set_input_files(pdf)
+    expect(page.locator('#readerLoading')).to_be_visible()
+    page.locator('#reader [data-act="reader-close"]').click()
+    opener.click()
+    with page.expect_response(url) as old:
+        held.pop().fulfill(json=duplicate)
+    old.value.finished()
+
+    # A fresh upload in the reopened reader must work and refresh the item's title, note and pages.
+    fresh_pdf = files / 'attachment.pdf'
+    fresh_pdf.write_bytes(pdf.read_bytes() + b'\n% distinct attachment for the regression check\n')
+    with page.expect_response(lambda res: res.request.method == 'GET' and res.url.endswith(f'/api/items/{missing_id}/file')) as loaded:
+        attach.set_input_files(fresh_pdf)
+    assert loaded.value.ok
+    expect(title).to_contain_text('Tagged fixture 02')
+    expect(title).to_contain_text('attachment.pdf')
+    expect(page.locator('#readerNote')).to_be_visible()
+    page.locator('#reader [data-act="reader-close"]').click()
+    expect(opener).to_be_focused()
+    expect(opener).to_have_text('打开 PDF')
+    print('PDF attachments: duplicate target, stale response after reopen, fresh upload and focus passed')
+
+
+def check_management(page, ids):
+    item_id = ids['Tagged fixture 01']
+    author = 'fixture.author@example.test'
+    assert page.request.post(f'/api/items/{item_id}/tags', data={'facet': 'author', 'name': author}).ok
+    tag_id = next(item for item in items(page) if item['id'] == item_id)['topicIds'][0]
+    group = page.request.post('/api/groups', data={'name': 'Legacy color', 'color': 'not "a color"'})
+    assert group.ok, group.text()
+    group_id = group.json()['id']
+    assert page.request.post('/api/groups/assign', data={'tag_id': tag_id, 'group_id': group_id}).ok
+    page.reload()
+    expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+    expect(page.locator('#filterzone [data-act="tag-toggle"]')).to_have_attribute('style', '--tc:var(--c-topic)')
+    open_detail_reader(page, 'Tagged fixture 01')
+    page.locator('#rtGroup').select_option(group_id)
+    groups = page.request.get('/api/tags').json()['groups']
+    tag = next(tag for group in groups if group['id'] == group_id for tag in group['tags'] if tag['id'] == tag_id)
+    expect(page.locator('#readerSide [data-act="rt-quick"]')).to_have_attribute('style', '--c:' + (tag['color'] or 'var(--c-topic)'))
+    page.locator('#reader [data-act="reader-close"]').click()
+    page.locator('header [data-act="open-settings"]').click()
+    page.locator('[data-act="settings-section"][data-section="tags"]').click()
+    expect(page.locator(f'.libgroup[data-tag-drop="{group_id}"]')).to_have_attribute('style', '--c:var(--c-topic)')
+    clean = page.locator('[data-act="open-clean"]')
+    clean.click()
+    preview_button = page.get_by_role('button', name=f'打开 PDF：{author}')
+    expect(preview_button).to_be_enabled()
+    preview_button.click()
+    expect(page.locator('#cleanPdfPreview canvas')).to_have_count(1)
+    page.locator('#cleanPdfPreview button').click()
+    expect(preview_button).to_be_focused()
+    page.locator('[data-act="close-clean"]').click()
+    expect(clean).to_be_focused()
+    page.locator('[data-act="close-settings"]').click()
+    print('Management: legacy color fallback in search, reader, and settings; clean scan and source PDF passed')
+
+
 def check_ai(page, ids):
     review_id, untagged_id = ids['Review fixture'], ids['Untagged fixture']
     page.add_init_script(f"localStorage.setItem('colophon:conv', {json.dumps(json.dumps({'id': 'restored', 'ids': review_id}))})")
@@ -235,8 +379,12 @@ def run(page, files):
     navigate(page)
     check_detail(page, ids)
     check_reader(page, ids)
+    check_note_scope(page, ids)
+    check_pdf_attachments(page, files, ids)
+    check_management(page, ids)
     check_ai(page, ids)
-    for path in ('library/store.mjs', 'features/search/model.mjs', 'features/search/workspace.mjs', 'features/detail/panel.mjs'):
+    for path in ('library/store.mjs', 'library/tag-color.mjs', 'features/search/model.mjs',
+                 'features/search/workspace.mjs', 'features/detail/panel.mjs'):
         status, mime = modules[path]
         assert status == 200 and 'javascript' in mime, (path, status, mime)
     assert not errors, errors

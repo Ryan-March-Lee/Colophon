@@ -12,6 +12,11 @@ function freezeRecord(value) {
   return value;
 }
 
+function withPaperTopics(paper, source) {
+  return {...paper, tags:{...paper.tags, topic:source.tags.topic},
+    topicIds:source.topicIds, topicGroups:source.topicGroups, needsReview:source.needsReview};
+}
+
 export function createLibrary({request, onSaveError}) {
   let online = false;
   let papers = Object.freeze([]);
@@ -43,9 +48,11 @@ export function createLibrary({request, onSaveError}) {
   function withoutDeletedTags(paper) {
     const ids = paper.topicIds;
     if (!ids?.some(id => deletedTags.has(id))) return paper;
+    const keep = (_, index) => !deletedTags.has(ids[index]);
     return {...paper,
-      tags:{...paper.tags, topic:paper.tags.topic.filter((_, index) => !deletedTags.has(ids[index]))},
-      topicIds:ids.filter(id => !deletedTags.has(id)),
+      tags:{...paper.tags, topic:paper.tags.topic.filter(keep)},
+      topicIds:ids.filter(keep),
+      topicGroups:paper.topicGroups?.filter(keep),
     };
   }
 
@@ -67,12 +74,7 @@ export function createLibrary({request, onSaveError}) {
         for (const [field, property] of Object.entries(PATCH_FIELDS)) {
           if (read.shouldPreserve(paper.id, field)) merged[property] = local[property];
         }
-        if (read.shouldPreserve(paper.id, 'topics')) {
-          merged.tags = {...paper.tags, topic:local.tags.topic};
-          merged.topicIds = local.topicIds;
-          merged.needsReview = local.needsReview;
-        }
-        return merged;
+        return read.shouldPreserve(paper.id, 'topics') ? withPaperTopics(merged, local) : merged;
       }));
       appliedItemRead = sequence;
       online = true;
@@ -149,6 +151,12 @@ export function createLibrary({request, onSaveError}) {
     const sourceId = hit?.group?.id ?? UNFILED;
     if (!hit || sourceId === targetId || !findGroup(targetId)) return;
     const next = changeGroupTags(sourceId, tags => tags.filter(tag => tag.id !== id));
+    const groupId = targetId === UNFILED ? null : targetId;
+    setPapers(papers.map(paper => {
+      if (!paper.topicGroups || !paper.topicIds.includes(id)) return paper;
+      writes.recordChange(paper.id, ['topics']);
+      return {...paper, topicGroups:paper.topicGroups.map((group, index) => paper.topicIds[index] === id ? groupId : group)};
+    }));
     replaceTree(changeGroupTags(targetId, tags => [...tags, hit.tag], next));
   }
 
@@ -168,8 +176,7 @@ export function createLibrary({request, onSaveError}) {
     const clean = withoutDeletedTags(saved);
     if (paper) {
       writes.recordChange(itemId, ['topics']);
-      replacePaper({...paper, tags:{...paper.tags, topic:clean.tags.topic},
-        topicIds:clean.topicIds, needsReview:clean.needsReview}, 'papers');
+      replacePaper(withPaperTopics(paper, clean), 'papers');
     }
     return clean;
   }
