@@ -1,0 +1,223 @@
+import {UNFILED} from '../retrieval.mjs';
+import {createWriteQueue} from './writes.mjs';
+
+const PATCH_FIELDS = {note_md:'note', starred:'starred'};
+
+// Published records contain only JSON data. Replacements keep older snapshots intact.
+function freezeRecord(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) freezeRecord(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+export function createLibrary({request, onSaveError}) {
+  let online = false;
+  let papers = Object.freeze([]);
+  let byId = new Map();
+  let tree = freezeRecord({groups:[], unfiled:[]});
+  let itemRead = 0, appliedItemRead = 0;
+  let tagRead = 0, appliedTagRead = 0;
+  const deletedItems = new Set();
+  const deletedTags = new Set();
+  const listeners = new Set();
+  const writes = createWriteQueue({request, onSaveError, isDeleted:id => deletedItems.has(id)});
+
+  function publish(change) {
+    for (const listener of listeners) listener(change);
+  }
+
+  function setPapers(next) {
+    papers = freezeRecord(next);
+    byId = new Map(papers.map(paper => [paper.id, paper]));
+  }
+
+  function replacePaper(paper, change) {
+    const saved = freezeRecord(paper);
+    byId.set(saved.id, saved);
+    papers = Object.freeze(papers.map(entry => entry.id === saved.id ? saved : entry));
+    publish(change);
+  }
+
+  function withoutDeletedTags(paper) {
+    const ids = paper.topicIds;
+    if (!ids?.some(id => deletedTags.has(id))) return paper;
+    return {...paper,
+      tags:{...paper.tags, topic:paper.tags.topic.filter((_, index) => !deletedTags.has(ids[index]))},
+      topicIds:ids.filter(id => !deletedTags.has(id)),
+    };
+  }
+
+  async function refreshPapers() {
+    const sequence = ++itemRead;
+    const read = writes.preserveDuringRead();
+    try {
+      const response = await request('/api/items', {cache:'no-store'});
+      if (!response.ok) throw new Error('http ' + response.status);
+      const {items} = await response.json();
+      if (!Array.isArray(items)) throw new Error('bad payload');
+      if (sequence < appliedItemRead) return;
+
+      setPapers(items.filter(paper => !deletedItems.has(paper.id)).map(fresh => {
+        const paper = withoutDeletedTags(fresh);
+        const local = byId.get(paper.id);
+        if (!local) return paper;
+        const merged = {...paper};
+        for (const [field, property] of Object.entries(PATCH_FIELDS)) {
+          if (read.shouldPreserve(paper.id, field)) merged[property] = local[property];
+        }
+        if (read.shouldPreserve(paper.id, 'topics')) {
+          merged.tags = {...paper.tags, topic:local.tags.topic};
+          merged.topicIds = local.topicIds;
+          merged.needsReview = local.needsReview;
+        }
+        return merged;
+      }));
+      appliedItemRead = sequence;
+      online = true;
+    } finally {
+      read.finish();
+    }
+    publish('papers');
+  }
+
+  async function refreshGroups() {
+    if (!online) return false;
+    const sequence = ++tagRead;
+    try {
+      const response = await request('/api/tags', {cache:'no-store'});
+      if (!response.ok) return false;
+      const data = await response.json();
+      if (sequence < appliedTagRead) return true;
+      const keep = tag => !deletedTags.has(tag.id);
+      const groups = (data.groups || []).map(group => {
+        const tags = group.tags.filter(keep);
+        return {...group, tags, count:tags.length};
+      });
+      tree = freezeRecord({groups, unfiled:(data.unfiled || []).filter(keep)});
+      appliedTagRead = sequence;
+    } catch (error) {
+      return false;
+    }
+    publish('groups');
+    return true;
+  }
+
+  function findGroup(id) {
+    if (id === UNFILED) return {id, name:'未分组', color:'var(--warn)', tags:tree.unfiled};
+    return tree.groups.find(group => group.id === id) || null;
+  }
+
+  function findTag(id) {
+    for (const group of tree.groups) {
+      const tag = group.tags.find(entry => entry.id === id);
+      if (tag) return {group, tag};
+    }
+    const tag = tree.unfiled.find(entry => entry.id === id);
+    return tag ? {group:null, tag} : null;
+  }
+
+  function replaceTree(next) {
+    tree = freezeRecord(next);
+    // A read started before this confirmed mutation cannot undo its local fallback.
+    appliedTagRead = ++tagRead;
+    publish('groups');
+  }
+
+  function addGroup(group) {
+    if (!findGroup(group.id)) replaceTree({...tree, groups:[...tree.groups, {...group, tags:[], count:0}]});
+  }
+
+  function changeGroupTags(groupId, change, snapshot = tree) {
+    if (groupId === UNFILED) return {...snapshot, unfiled:change(snapshot.unfiled)};
+    return {...snapshot, groups:snapshot.groups.map(group => {
+      if (group.id !== groupId) return group;
+      const tags = change(group.tags);
+      return {...group, tags, count:tags.length};
+    })};
+  }
+
+  function addTag(groupId, tag) {
+    if (!deletedTags.has(tag.id) && !findTag(tag.id) && findGroup(groupId)) {
+      replaceTree(changeGroupTags(groupId, tags => [...tags, tag]));
+    }
+  }
+
+  function moveTag(id, targetId) {
+    const hit = findTag(id);
+    const sourceId = hit?.group?.id ?? UNFILED;
+    if (!hit || sourceId === targetId || !findGroup(targetId)) return;
+    const next = changeGroupTags(sourceId, tags => tags.filter(tag => tag.id !== id));
+    replaceTree(changeGroupTags(targetId, tags => [...tags, hit.tag], next));
+  }
+
+  function removeTag(id) {
+    deletedTags.add(id);
+    const keep = tag => tag.id !== id;
+    setPapers(papers.map(withoutDeletedTags));
+    replaceTree({groups:tree.groups.map(group => {
+      const tags = group.tags.filter(keep);
+      return {...group, tags, count:tags.length};
+    }), unfiled:tree.unfiled.filter(keep)});
+    publish('papers');
+  }
+
+  function applyPaperTags(itemId, saved) {
+    const paper = byId.get(itemId);
+    const clean = withoutDeletedTags(saved);
+    if (paper) {
+      writes.recordChange(itemId, ['topics']);
+      replacePaper({...paper, tags:{...paper.tags, topic:clean.tags.topic},
+        topicIds:clean.topicIds, needsReview:clean.needsReview}, 'papers');
+    }
+    return clean;
+  }
+
+  function schedulePatch(itemId, patch) {
+    const paper = byId.get(itemId);
+    if (!online || !paper) return;
+    const next = {...paper};
+    for (const [field, property] of Object.entries(PATCH_FIELDS)) {
+      if (Object.hasOwn(patch, field)) next[property] = patch[field];
+    }
+    writes.schedulePatch(itemId, patch);
+    replacePaper(next, 'patch');
+  }
+
+  async function deletePaper(id) {
+    let response, data;
+    try {
+      response = await request('/api/items/' + encodeURIComponent(id), {
+        method:'DELETE', headers:{'X-Colophon-Delete':'permanent'},
+      });
+      data = await response.json();
+    } catch (error) {
+      throw new Error('删除失败，请重试。', {cause:error});
+    }
+    if (!(response.ok && data?.ok === true) && !(response.status === 404 && data?.detail === 'item not found')) {
+      if (response.status === 403) throw new Error('请重启 Colophon 后重新确认删除。');
+      if (response.status === 409 && typeof data?.detail === 'string') throw new Error(data.detail);
+      throw new Error('删除失败，请重试。');
+    }
+    deletedItems.add(id);
+    writes.discardPending(id);
+    setPapers(papers.filter(paper => paper.id !== id));
+    publish('papers');
+    return data;
+  }
+
+  return Object.freeze({
+    isOnline:() => online,
+    getPapers:() => papers,
+    getPaper:id => byId.get(id) || null,
+    getTagTree:() => tree,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    refreshPapers, refreshGroups, findGroup, findTag, addGroup, addTag, moveTag, removeTag,
+    applyPaperTags, schedulePatch, deletePaper,
+    enqueue:writes.enqueue, savePendingPatch:writes.save, flushPendingWrites:writes.flushPendingWrites,
+  });
+}

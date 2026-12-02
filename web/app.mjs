@@ -3,7 +3,7 @@
  */
 import {createUpdateSettings} from './features/settings/update.mjs';
 import {createReaderTagPicker} from './features/reader/tag-picker.mjs';
-import {createWriteQueue} from './library/writes.mjs';
+import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createTagQuery} from './features/search/tag-query.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
@@ -14,17 +14,10 @@ import {transferJSON} from './features/transfer/request.mjs';
 import * as legacy from './legacy.mjs';
 
 {
-  const writes = createWriteQueue({
-    request: window.fetch.bind(window),
-    isDeleted: legacy.isPaperDeleted,
-    onSaveError: legacy.showSaveFailure,
-  });
-  legacy.setWriteQueue(writes);
-  const tagLibrary = createTagLibrary({
-    ...legacy.tagLibraryOptions(),
-    request:window.fetch.bind(window),
-    enqueue:writes.enqueue,
-  });
+  const request = window.fetch.bind(window);
+  const library = createLibrary({request, onSaveError:legacy.showSaveFailure});
+  legacy.setLibrary(library);
+  const tagLibrary = createTagLibrary({request, library});
   legacy.setTagLibrary(tagLibrary);
   const tagQuery = createTagQuery();
   legacy.setTagQuery(tagQuery);
@@ -41,17 +34,16 @@ import * as legacy from './legacy.mjs';
     },
   });
   legacy.setReaderTagPicker(readerTagPicker);
-  const updateSettings = createUpdateSettings({flushPendingWrites: writes.flushPendingWrites});
+  const updateSettings = createUpdateSettings({flushPendingWrites:library.flushPendingWrites});
   legacy.setUpdateSettings(updateSettings);
   const transfer = legacy.transferOptions();
-  const request = window.fetch.bind(window);
   const requestJSON = (url, payload) => transferJSON(request, url, payload);
   const browser = createFileBrowser({...transfer, requestJSON});
   const pdfImport = createPdfImport({...transfer, browser, requestJSON});
   const shareImport = createShareImport({...transfer, browser, pdfImport, requestJSON});
   legacy.setShareImport(shareImport);
   const shareExport = createShareExport({
-    ...transfer, request, savePendingPatch:writes.save,
+    ...transfer, request, savePendingPatch:library.savePendingPatch,
     ...legacy.shareExportOptions(),
   });
   legacy.setShareExport(shareExport);

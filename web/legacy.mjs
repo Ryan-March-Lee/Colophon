@@ -10,8 +10,7 @@ const METADATA_FACETS = [
   {key:'org', label:'单位'},
   {key:'venue', label:'期刊'}
 ];
-let apiOnline = false;
-let PAPERS = [];
+let library;
 
 
 /* ============================================================
@@ -74,8 +73,6 @@ const state = {
   readerAiSessions:{},
   readerOpen:false,
   pendingScroll:null,
-  groups:[],          // 后端按组返回的标签树
-  unfiled:[],         // 未分组的标签（后端算出来的，不是数据库行）
   clean:null,         // 数据清洗的扫描结果与待处理记录
   readerTags:true,    // 阅读器右侧的打标栏是否展开
   readerAiOpen:false,
@@ -123,7 +120,7 @@ function groupKind(id){
 }
 
 function searchPapers(){
-  return PAPERS.filter(p => labelState(p) === 'tagged');
+  return library.getPapers().filter(p => labelState(p) === 'tagged');
 }
 
 function metadataGroups(papers, facets){
@@ -149,10 +146,10 @@ function retrievalGroups(papers){
   const star = getGroupFilter(Retrieval.STAR_GROUP,'any',state.searchFacets);
   groups.push({kind:Retrieval.ATTR, group_id:Retrieval.STAR_GROUP, terms:star.terms.slice(), options:[{star:true}]});
 
-  (state.groups || []).forEach(function(g){
+  (library.getTagTree().groups || []).forEach(function(g){
     groups.push({kind:Retrieval.TAG, group_id:g.id, op:'any', terms:[], options:(g.tags || []).map(t => t.id)});
   });
-  groups.push({kind:Retrieval.TAG, group_id:Retrieval.UNFILED, op:'any', terms:[], options:(state.unfiled || []).map(t => t.id)});
+  groups.push({kind:Retrieval.TAG, group_id:Retrieval.UNFILED, op:'any', terms:[], options:(library.getTagTree().unfiled || []).map(t => t.id)});
   return groups;
 }
 
@@ -183,14 +180,11 @@ function tagSelection(id){
 }
 
 function findGroupDef(id){
-  if(id === Retrieval.UNFILED) return {id:id,name:'未分组',color:'var(--warn)',tags:state.unfiled || []};
-  return (state.groups || []).find(g => g.id === id) || null;
+  return library.findGroup(id);
 }
 
 function findTagById(id){
-  for(const g of (state.groups || [])) for(const t of (g.tags || [])) if(t.id === id) return {group:g,tag:t};
-  for(const t of (state.unfiled || [])) if(t.id === id) return {group:null,tag:t};
-  return null;
+  return library.findTag(id);
 }
 
 function groupEval(id){
@@ -335,11 +329,11 @@ function renderGroups(){
 }
 
 function renderSearchGroups(metadata){
-  const regular = (state.groups || []).filter(g => (g.tags || []).length);
+  const regular = (library.getTagTree().groups || []).filter(g => (g.tags || []).length);
   const limit = 6;
   const visibleRegular = state.groupsExpanded ? regular : regular.slice(0,limit);
   const hiddenN = Math.max(0,regular.length-visibleRegular.length);
-  const hasUnfiled = (state.unfiled || []).length > 0;
+  const hasUnfiled = (library.getTagTree().unfiled || []).length > 0;
   const tagGroups = visibleRegular.map(g => renderTagGroup(g.id,false)).join('') + (hasUnfiled ? renderTagGroup(Retrieval.UNFILED,true) : '');
   const noGroups = !regular.length && !hasUnfiled;
   return metadata + '<div class="tag-search-bar"><h3>标签筛选</h3>' +
@@ -352,7 +346,7 @@ function renderSearchGroups(metadata){
 }
 
 function queuePapers(queue){
-  return PAPERS.filter(p => labelState(p) === queue);
+  return library.getPapers().filter(p => labelState(p) === queue);
 }
 
 function queueEvaluation(){
@@ -436,7 +430,7 @@ function renderList(ps){
   const scroll = el.scrollTop;
   const expanded = new Set($$('.paper-meta-more[open]',el).map(x => x.closest('.paper').dataset.id));
   if(!ps.length){
-    if(!apiOnline) el.innerHTML = '<div class="empty"><div class="em">○</div><p>连不上本地服务</p><div style="font-size:11px;color:var(--muted-2);line-height:1.7;margin-bottom:12px">确认 run.py 还在运行，然后点下面重试。</div><button class="btn" data-act="reconnect">重试连接</button></div>';
+    if(!library.isOnline()) el.innerHTML = '<div class="empty"><div class="em">○</div><p>连不上本地服务</p><div style="font-size:11px;color:var(--muted-2);line-height:1.7;margin-bottom:12px">确认 run.py 还在运行，然后点下面重试。</div><button class="btn" data-act="reconnect">重试连接</button></div>';
     else if(organizing){
       if(queueEvaluation().total){
         el.innerHTML = '<div class="empty"><p>没有符合这些条件的文献</p><button class="btn tiny" data-act="reset-all">清除搜索与筛选</button></div>';
@@ -449,7 +443,7 @@ function renderList(ps){
       }
     }
     else if(!currentEvaluation().total){
-      el.innerHTML = PAPERS.length
+      el.innerHTML = library.getPapers().length
         ? '<div class="empty"><p>还没有已打标的文献</p></div>'
         : '<div class="empty"><p>书库还是空的</p><button class="btn primary" data-act="import">导入文献</button></div>';
     }
@@ -463,8 +457,8 @@ function renderList(ps){
     return;
   }
   const topics = new Map();
-  state.groups.forEach(g => (g.tags || []).forEach(t => topics.set(t.id,{group:g.id,color:g.color || 'var(--c-topic)'})));
-  state.unfiled.forEach(t => topics.set(t.id,{group:Retrieval.UNFILED,color:'var(--warn)'}));
+  library.getTagTree().groups.forEach(g => (g.tags || []).forEach(t => topics.set(t.id,{group:g.id,color:g.color || 'var(--c-topic)'})));
+  library.getTagTree().unfiled.forEach(t => topics.set(t.id,{group:Retrieval.UNFILED,color:'var(--warn)'}));
   el.innerHTML = ps.map(function(p){
     const tags = (p.tags.topic || []).map(function(name,i){
       const id = (p.topicIds || [])[i];
@@ -515,7 +509,7 @@ function renderDetail(){
     el.innerHTML = '';
     return;
   }
-  const p = PAPERS.find(x => x.id === state.paperId);
+  const p = library.getPaper(state.paperId);
   const prevScroll = $('#dhead') ? $('#dhead').scrollTop : 0;
   if(!p){
     return;
@@ -660,7 +654,7 @@ function renderTagRenameDialog(){
 function renderGroupDialog(){
   const modal = $('#modal');
   const d = state.dialog || {};
-  const groups = state.groups || [];
+  const groups = library.getTagTree().groups || [];
   modal.classList.add('open');
 
   if(d.kind === 'create-group'){
@@ -830,7 +824,7 @@ function readerPaper(){
   // 打开阅读器时 pdfView.itemId 还没赋值（loadPdf 是异步的），
   // 所以用 state.readerItemId 作为唯一来源，避免侧栏先渲染成「不在书库」。
   const id = state.readerItemId || pdfView.itemId;
-  return PAPERS.find(x => x.id === id) || null;
+  return library.getPaper(id) || null;
 }
 
 function canEditReaderNote(itemId){
@@ -893,7 +887,7 @@ function renderReaderSide(){
     '</div>' +
     readerTagPicker.readerTagPickerHTML(existing, pending) +
     '<section id="readerNoteSection"' + (canEditReaderNote(p.id) ? '' : ' hidden') + '>' +
-      '<label class="rs-lab" for="readerNote">我的笔记 <span class="hint">' + (apiOnline ? '自动保存' : '未连接') + '</span></label>' +
+      '<label class="rs-lab" for="readerNote">我的笔记 <span class="hint">' + (library.isOnline() ? '自动保存' : '未连接') + '</span></label>' +
       '<textarea class="note" id="readerNote" data-item-id="' + esc(p.id) + '" rows="5" placeholder="摘录、疑问、可以借鉴的地方…">\n' + esc(p.note) + '</textarea>' +
     '</section>';
 
@@ -1067,7 +1061,7 @@ function msgHTML(m){
   const citesHTML = cites.length
     ? '<div class="cites">' + cites.map(function(c, i){
         const itemId = c.itemId || c;
-        const found = PAPERS.find(x => x.id === itemId);
+        const found = library.getPaper(itemId);
         const title = c.title || (found ? found.title : itemId);
         const page = c.page || 0;
         return '<button data-act="cite" data-id="' + esc(itemId) + '" data-page="' + page + '"' +
@@ -1375,7 +1369,7 @@ async function workspaceAction(action){
 
 async function confirmWorkspaceStarted(){
   const api = window.pywebview?.api;
-  if(!api?.workspace_ready || !apiOnline) return;
+  if(!api?.workspace_ready || !library.isOnline()) return;
   try{
     const result = await api.workspace_ready();
     if(result.error) toast(result.error);
@@ -1552,7 +1546,7 @@ function closeMetaEdit(){
 
 function renderMetaModal(){
   const modal = $('#modal');
-  const p = PAPERS.find(x => x.id === state.metaItemId);
+  const p = library.getPaper(state.metaItemId);
   if(!p){ state.modalOpen = false; modal.classList.remove('open'); modal.innerHTML = ''; return; }
   if($('.meta-card', modal)?.dataset.itemId === p.id) return;
   modal.classList.add('open');
@@ -1592,9 +1586,9 @@ function renderMetaModal(){
 }
 
 async function saveMetaFields(){
-  const p = PAPERS.find(x => x.id === state.metaItemId);
+  const p = library.getPaper(state.metaItemId);
   if(!p) return;
-  if(!apiOnline){ toast('未连接本地服务，改动不会保存'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务，改动不会保存'); return; }
 
   const val = id => {
     const el = document.getElementById(id);
@@ -1692,8 +1686,8 @@ function closeMetadataRefresh(){
 }
 
 async function openMetadataRefresh(itemId){
-  if(!apiOnline){ toast('未连接本地服务，无法抓取元数据'); return; }
-  const paper = PAPERS.find(p => p.id === itemId);
+  if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
+  const paper = library.getPaper(itemId);
   if(!paper) return;
   const dialog = {itemId, title:paper.title, loading:true};
   state.metaRefresh = dialog;
@@ -1751,7 +1745,7 @@ async function confirmMetadataRefresh(){
 
 async function fetchMeta(itemId){
   if(state.metaBusy) return;
-  if(!apiOnline){ toast('未连接本地服务，无法抓取元数据'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
   state.metaBusy = itemId;
   renderAll();
   if(state.readerOpen) renderReaderSide();
@@ -1785,7 +1779,7 @@ function batchProgressText(batch){
 
 async function fetchAllMissing(){
   if(state.batchProgress) return;
-  if(!apiOnline){ toast('未连接本地服务，无法抓取元数据'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
   const papers = queuePapers('review');
   if(!papers.length) return;
   const batch = {done:0, total:papers.length};
@@ -1858,7 +1852,7 @@ export function transferOptions(){
       },
     },
     escapeHTML:esc,
-    isOnline:() => apiOnline,
+    isOnline:() => library.isOnline(),
     notify:message => toast(esc(message)),
     async refreshLibrary(){
       const focusedImport = document.activeElement?.matches('#papers [data-act="import"]') && document.activeElement;
@@ -1877,16 +1871,16 @@ export function shareExportOptions(){
     getSnapshot(){
       const organizing = state.workspace === 'organize';
       return {
-        papers:PAPERS,
+        papers:library.getPapers(),
         scope:organizing ? state.queue : 'tagged',
         sort:organizing ? 'queue' : state.sort,
         groupFilters:activeFacets().groupFilters,
         filter:{q:organizing ? state.organizeQ : state.q,
           tagQuery:organizing ? {op:'and',include:[],exclude:[]} : tagQuery.get()},
-        choices:metadataGroups(PAPERS,initialFacets())
+        choices:metadataGroups(library.getPapers(),initialFacets())
           .filter(group => group.kind === Retrieval.META)
           .map(group => ({...group,label:labelOf(group.group_id.slice(1))})),
-        tagGroups:[...state.groups, {name:'未分组',tags:state.unfiled}],
+        tagGroups:[...library.getTagTree().groups, {name:'未分组',tags:library.getTagTree().unfiled}],
       };
     },
   };
@@ -1912,7 +1906,7 @@ function renderModal(){
 }
 
 function renderTagSettings(){
-  const tagCount = (state.groups || []).reduce((n, g) => n + g.tags.length, (state.unfiled || []).length);
+  const tagCount = (library.getTagTree().groups || []).reduce((n, g) => n + g.tags.length, (library.getTagTree().unfiled || []).length);
 
   const tagPill = function(t, color){
     const def = (t.definition || '').trim();
@@ -1922,7 +1916,7 @@ function renderTagSettings(){
     const renameLabel = esc('重命名标签「' + t.name + '」');
     const deleteLabel = esc('删除标签「' + t.name + '」');
     return '<span class="tag" style="--c:' + color + '" title="' + esc(hint) + '">' +
-      ((state.groups || []).length ? '<button class="tagx tagmove" data-act="pick-tag-group" data-id="' + id +
+      ((library.getTagTree().groups || []).length ? '<button class="tagx tagmove" data-act="pick-tag-group" data-id="' + id +
         '" data-tag-drag draggable="true" title="' + moveLabel + '（可拖拽）" aria-label="' + moveLabel + '">' +
         '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
         '<circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/>' +
@@ -1936,7 +1930,7 @@ function renderTagSettings(){
         '" title="' + deleteLabel + '" aria-label="' + deleteLabel + '">×</button></span>';
   };
 
-  const groupsHTML = (state.groups || []).map(function(g){
+  const groupsHTML = (library.getTagTree().groups || []).map(function(g){
     const vals = g.tags.slice().sort(function(a,b){ return b.count - a.count || a.name.localeCompare(b.name,'zh'); });
     return '<section class="libgroup" data-tag-drop="' + esc(g.id) + '" style="--c:' + (g.color || 'var(--c-topic)') + '">' +
       '<div class="libhead"><span>' + esc(g.name) + '</span><span>' + (vals.length ? vals.length + ' 个' : '空组') + '</span></div>' +
@@ -1953,16 +1947,16 @@ function renderTagSettings(){
   }).join('');
 
   const unfiledHTML = '<section class="libgroup" data-tag-drop="' + Retrieval.UNFILED + '" style="--c:var(--warn)">' +
-    '<div class="libhead"><span>未分组</span><span>' + ((state.unfiled || []).length || '无') + '</span></div>' +
-    '<div class="libvals">' + ((state.unfiled || []).length
-      ? state.unfiled.map(function(t){
+    '<div class="libhead"><span>未分组</span><span>' + ((library.getTagTree().unfiled || []).length || '无') + '</span></div>' +
+    '<div class="libvals">' + ((library.getTagTree().unfiled || []).length
+      ? library.getTagTree().unfiled.map(function(t){
           return tagPill(t, 'var(--warn)');
         }).join('')
       : '<span class="none">没有落在未分组的标签。</span>') +
     '</div>' +
   '</section>';
 
-  const groupCount = (state.groups || []).length;
+  const groupCount = (library.getTagTree().groups || []).length;
 
   $('#settings-tags').innerHTML = '<h4>标签库</h4><p class="settings-sub">标签 ' + tagCount + ' · ' + groupCount + ' 个组</p>' +
     '<section>' +
@@ -1992,7 +1986,7 @@ function cleanBatch(data){
 
 function cleanPdfSources(){
   const sources = {authors:new Map(), orgs:new Map()};
-  for(const paper of PAPERS){
+  for(const paper of library.getPapers()){
     if(!paper.hasFile) continue;
     for(const [kind, field] of [['authors', 'author'], ['orgs', 'org']]){
       for(const name of new Set(metadataValues(paper, field))){
@@ -2467,23 +2461,20 @@ sidebarOverlay.addEventListener('change', event => {
 
 /* ---------- 写入：先本地生效，再落库 ---------- */
 
-let libraryWrites = null;
-
-function setWriteQueue(queue){
-  libraryWrites = queue;
-}
-
-function scheduleSave(itemId, patch){
-  if(!apiOnline) return;
-  libraryWrites?.schedulePatch(itemId, patch);
-}
-
-async function flushPendingWrites(){
-  return libraryWrites?.flushPendingWrites();
-}
-
-function isPaperDeleted(itemId){
-  return deletedPaperIds.has(itemId);
+function setLibrary(store){
+  library = store;
+  library.subscribe(change => {
+    state.eval = null;
+    state.queueEval = null;
+    if(change !== 'groups') return;
+    const {groups, unfiled} = library.getTagTree();
+    const validTags = new Set(groups.flatMap(g => g.tags.map(t => t.id)).concat(unfiled.map(t => t.id)));
+    tagQuery.retain(validTags);
+    const valid = new Set([Retrieval.STAR_GROUP,Retrieval.UNFILED].concat(METADATA_FACETS.map(f => '@' + f.key),groups.map(g => g.id)));
+    const filters = state.searchFacets.groupFilters;
+    Object.keys(filters).forEach(id => { if(!valid.has(id)) delete filters[id]; });
+    readerTagPicker.syncGroups();
+  });
 }
 
 function showSaveFailure(){
@@ -2491,32 +2482,8 @@ function showSaveFailure(){
 }
 
 /* ---------- 组 ---------- */
-const deletedTagIds = new Set();
-
-async function refreshGroups(){
-  if(!apiOnline) return;
-  try{
-    const data = await fetchTags();
-    state.groups = (data.groups || []).map(g => {
-      const tags = g.tags.filter(t => !deletedTagIds.has(t.id));
-      return {...g, tags, count:tags.length};
-    });
-    state.unfiled = (data.unfiled || []).filter(t => !deletedTagIds.has(t.id));
-    const validTags = new Set(state.groups.flatMap(g => (g.tags || []).map(t => t.id)).concat(state.unfiled.map(t => t.id)));
-    tagQuery.retain(validTags);
-    const valid = new Set([Retrieval.STAR_GROUP,Retrieval.UNFILED].concat(METADATA_FACETS.map(f => '@' + f.key),state.groups.map(g => g.id)));
-    const filters = state.searchFacets.groupFilters;
-    Object.keys(filters).forEach(id => { if(!valid.has(id)) delete filters[id]; });
-    state.eval = null;
-    readerTagPicker.syncGroups();
-    return true;
-  }catch(err){ /* 组读不到不影响主流程 */ }
-}
-
-async function fetchTags(){
-  const res = await fetch('/api/tags', {cache:'no-store'});
-  if(!res.ok) throw new Error('tags');
-  return res.json();
+function refreshGroups(){
+  return library.refreshGroups();
 }
 
 async function createGroupId(name, color){
@@ -2532,7 +2499,7 @@ async function createGroupId(name, color){
 
 async function moveTagGroup(dialog){
   if(dialog.busy || dialog.stale) return;
-  if(!apiOnline){ toast('未连接本地服务'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务'); return; }
   dialog.busy = true;
   dialog.message = '';
   renderModal();
@@ -2556,15 +2523,7 @@ async function moveTagGroup(dialog){
     if(!res.ok) throw new Error('assign');
 
     // 服务已保存：即使随后读库失败，也显示这次已确认的归属。
-    const hit = findTagById(dialog.tagId);
-    const target = findGroupDef(dialog.targetId);
-    if(hit && target && (hit.group?.id ?? Retrieval.UNFILED) !== target.id){
-      const sourceTags = hit.group?.tags ?? state.unfiled;
-      sourceTags.splice(sourceTags.indexOf(hit.tag), 1);
-      if(hit.group) hit.group.count = sourceTags.length;
-      target.tags.push(hit.tag);
-      if(dialog.targetId !== Retrieval.UNFILED) target.count = target.tags.length;
-    }
+    library.moveTag(dialog.tagId, dialog.targetId);
     await refreshGroups();
     renderAll();
     if(state.readerOpen) renderReaderSide();
@@ -2609,8 +2568,6 @@ function renderDeletePaperDialog(){
   focusTarget.focus({preventScroll:true});
 }
 
-const deletedPaperIds = new Set();
-
 async function deletePaper(dialog){
   if(dialog.busy) return;
   dialog.busy = true;
@@ -2619,16 +2576,9 @@ async function deletePaper(dialog){
   const id = dialog.itemId;
   let data;
   try{
-    const res = await fetch('/api/items/' + encodeURIComponent(id), {
-      method:'DELETE', headers:{'X-Colophon-Delete':'permanent'}
-    });
-    data = await res.json();
-    if(!(res.ok && data?.ok === true) && !(res.status === 404 && data?.detail === 'item not found')){
-      if(res.status === 403) dialog.message = '请重启 Colophon 后重新确认删除。';
-      else dialog.message = res.status === 409 && typeof data?.detail === 'string' ? data.detail : '删除失败，请重试。';
-    }
+    data = await library.deletePaper(id);
   }catch(err){
-    dialog.message = '删除失败，请重试。';
+    dialog.message = err.message;
   }
   dialog.busy = false;
   if(dialog.message){
@@ -2636,11 +2586,8 @@ async function deletePaper(dialog){
     return;
   }
 
-  deletedPaperIds.add(id);
-  libraryWrites?.discardPending(id);
   if(state.readerItemId === id) closeReader();
   try{ localStorage.removeItem('colophon:pos:' + id); }catch(err){ /* 隐私模式 */ }
-  PAPERS = PAPERS.filter(p => p.id !== id);
   closeDialog();
   renderAll();
   focusWorkspaceTitle();
@@ -2685,7 +2632,7 @@ function closeDialog(){
 async function submitTagRename(dialog){
   if(dialog.busy || dialog.stale) return;
   const name = dialog.draft.trim();
-  if(!name || !apiOnline){
+  if(!name || !library.isOnline()){
     dialog.message = name ? '未连接本地服务。' : '标签名不能为空。';
     renderModal();
     return;
@@ -2744,7 +2691,7 @@ async function submitTagRename(dialog){
 
 async function deleteTag(dialog){
   if(dialog.busy) return;
-  if(!apiOnline){ toast('未连接本地服务'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务'); return; }
   dialog.busy = true;
   dialog.message = '';
   renderModal();
@@ -2763,15 +2710,7 @@ async function deleteTag(dialog){
     const deleted = res.ok && data?.ok === true;
     if(!deleted && !(res.status === 404 && data?.detail === 'tag not found')) throw new Error('delete tag');
 
-    const id = dialog.tagId;
-    deletedTagIds.add(id);
-    for(const group of state.groups){
-      group.tags = group.tags.filter(t => t.id !== id);
-      group.count = group.tags.length;
-    }
-    state.unfiled = state.unfiled.filter(t => t.id !== id);
-    tagQuery.remove(id);
-    removeDeletedTagsFromPapers(PAPERS);
+    library.removeTag(dialog.tagId);
     renderAll();
     await refreshPapers();
     dialog.busy = false;
@@ -2789,7 +2728,7 @@ async function deleteTag(dialog){
 }
 
 async function deleteGroup(id, name){
-  if(!apiOnline){ toast('未连接本地服务'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务'); return; }
   try{
     const res = await fetch('/api/groups/' + encodeURIComponent(id), {method:'DELETE'});
     if(!res.ok) throw new Error('delete');
@@ -2804,7 +2743,7 @@ async function deleteGroup(id, name){
 }
 
 async function setTagDefinition(tagId, definition){
-  if(!apiOnline){ toast('未连接本地服务'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务'); return; }
   try{
     const res = await fetch('/api/tags/' + encodeURIComponent(tagId) + '/definition', {
       method:'PATCH',
@@ -3103,12 +3042,12 @@ document.addEventListener('click', function(e){
   else if(act === 'reader-rotate'){ rotatePage(); }
   else if(act === 'reader-attach'){ $('#attachInput').click(); }
   else if(act === 'delete-paper'){
-    const p = PAPERS.find(x => x.id === el.dataset.id);
+    const p = library.getPaper(el.dataset.id);
     if(!p) return;
     openDeletePaperDialog(p);
   }
   else if(act === 'copy-cite'){
-    const p = PAPERS.find(x => x.id === el.dataset.id);
+    const p = library.getPaper(el.dataset.id);
     if(!p) return;
     const year = (p.tags.year && p.tags.year[0]) || 'n.d.';
     const authors = (p.authors && p.authors.length) ? p.authors.join(', ') : '佚名';
@@ -3347,8 +3286,7 @@ document.addEventListener('input', function(e){
   if(e.target.id === 'readerNote'){
     const p = readerPaper();
     if(p && e.target.dataset.itemId === p.id && canEditReaderNote(p.id)){
-      p.note = e.target.value;
-      scheduleSave(p.id, {note_md:p.note});
+      library.schedulePatch(p.id, {note_md:e.target.value});
     }
     return;
   }
@@ -3656,7 +3594,7 @@ function readerMissing(item){
 let readerOpener = null;
 
 function openReader(itemId = state.paperId, opener = document.activeElement){
-  const p = PAPERS.find(x => x.id === itemId);
+  const p = library.getPaper(itemId);
   if(!p) return;
   if(!state.readerOpen) readerOpener = opener instanceof HTMLElement ? opener : null;
   if(state.readerAiOpen) closeReaderAI(false);
@@ -3982,7 +3920,7 @@ $('#readerBody').addEventListener('wheel', function(event){
 
 async function attachPdfTo(itemId, file){
   if(!file) return;
-  if(!apiOnline){ toast('未连接本地服务，无法上传 PDF'); return; }
+  if(!library.isOnline()){ toast('未连接本地服务，无法上传 PDF'); return; }
   if(!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf'){ toast('只接受 PDF 文件'); return; }
   const fd = new FormData();
   fd.append('file', file, file.name);
@@ -3999,7 +3937,7 @@ async function attachPdfTo(itemId, file){
       return;
     }
     await refreshPapers();
-    const p = PAPERS.find(function(x){ return x.id === itemId; });
+    const p = library.getPaper(itemId);
     if(!p || !p.hasFile){ toast('上传后没有找到这个文件'); return; }
     loadPdf(p);
   }catch(err){
@@ -4020,45 +3958,12 @@ window.addEventListener('resize', function(){
 /* ============================================================
    与后端同步
    ============================================================ */
-function removeDeletedTagsFromPapers(papers){
-  if(!deletedTagIds.size) return;
-  for(const paper of papers){
-    const ids = paper.topicIds;
-    if(!ids?.some(id => deletedTagIds.has(id))) continue;
-    paper.tags.topic = paper.tags.topic.filter((_, index) => !deletedTagIds.has(ids[index]));
-    paper.topicIds = ids.filter(id => !deletedTagIds.has(id));
-  }
-}
-
-async function fetchPapers(){
-  const res = await fetch('/api/items', {cache:'no-store'});
-  if(!res.ok) throw new Error('http ' + res.status);
-  const data = await res.json();
-  if(!Array.isArray(data.items)) throw new Error('bad payload');
-  removeDeletedTagsFromPapers(data.items);
-  return data.items;
-}
-
 async function refreshPapers(){
-  if(!apiOnline) return;
+  if(!library.isOnline()) return;
   try{
-    const read = libraryWrites.preserveDuringRead();
-    try{
-      const fresh = await fetchPapers();
-      const byId = new Map(PAPERS.map(paper => [paper.id, paper]));
-      for(const paper of fresh){
-        const local = byId.get(paper.id);
-        if(!local) continue;
-        if(read.shouldPreserve(paper.id, 'note_md')) paper.note = local.note;
-        if(read.shouldPreserve(paper.id, 'starred')) paper.starred = local.starred;
-      }
-      PAPERS = fresh.filter(p => !deletedPaperIds.has(p.id));
-      state.eval = null;
-      await refreshGroups();
-      renderAll();
-    } finally {
-      read.finish();
-    }
+    await library.refreshPapers();
+    await refreshGroups();
+    renderAll();
   }catch(err){
     toast('读取书库失败，界面可能不是最新');
   }
@@ -4070,23 +3975,19 @@ async function boot(){
   if(bootPromise) return bootPromise;
   const attempt = (async function(){
   try{
-    PAPERS = await fetchPapers();
-    apiOnline = true;
-  }catch(err){
-    PAPERS = [];
-    apiOnline = false;
-  }
-  if(!PAPERS.length){
+    await library.refreshPapers();
+  }catch(err){ /* 初次连接失败时保留空库与重试入口。 */ }
+  if(!library.getPapers().length){
     state.paperId = null;
   }
-  if(apiOnline){
+  if(library.isOnline()){
     await refreshGroups();
     await loadAISettings();
     await restoreConversation();
   }
   if(location.hash === ORGANIZE_HASH && state.workspace === 'search') applyWorkspaceFromLocation(false);
   else renderAll();
-  if(!apiOnline){
+  if(!library.isOnline()){
     toast('连不上本地服务，请确认 run.py 还在运行，然后刷新页面');
   }else confirmWorkspaceStarted();
   })();
@@ -4101,41 +4002,24 @@ async function boot(){
 export {
   boot,
   esc as escapeHTML,
-  flushPendingWrites,
-  findGroupDef,
-  isPaperDeleted,
   readerTagPickerOptions,
-  tagLibraryOptions,
   setTagQuery,
   renderFilterChange as renderTagQueryChange,
   setTagLibrary,
   setReaderTagPicker,
   setUpdateSettings,
-  setWriteQueue,
+  setLibrary,
   showSaveFailure,
 };
-
-function tagLibraryOptions(){
-  return {
-    isOnline:() => apiOnline,
-    getTagTree:() => ({groups:state.groups, unfiled:state.unfiled}),
-    getPaper:itemId => PAPERS.find(paper => paper.id === itemId),
-    refreshGroups,
-    removeDeletedTags:removeDeletedTagsFromPapers,
-    findTagById,
-    scheduleSave,
-    onStarChanged:() => { state.eval = null; },
-  };
-}
 
 function readerTagPickerOptions(tagLibraryApi){
   return {
     root:$('#readerSide'),
-    getTagTree:() => ({groups:state.groups, unfiled:state.unfiled}),
+    getTagTree:() => ({groups:library.getTagTree().groups, unfiled:library.getTagTree().unfiled}),
     findGroupDef,
     escapeHTML:esc,
     getPaper:readerPaper,
-    isOnline:() => apiOnline,
+    isOnline:() => library.isOnline(),
     createGroup:(name, color) => tagLibraryApi.createGroup(name, color),
     persistTag:(itemId, name, options) => tagLibraryApi.writePaperTag(itemId, name, options),
     renderSide:renderReaderSide,
