@@ -3,6 +3,8 @@
  */
 import {createUpdateSettings} from './features/settings/update.mjs';
 import {createReader} from './features/reader/reader.mjs';
+import {createAsk} from './features/ai/conversation.mjs';
+import {createListQuestions} from './features/ai/list-questions.mjs';
 import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
@@ -39,6 +41,11 @@ import * as legacy from './legacy.mjs';
   const reader = createReader({root:document.querySelector('#reader'), library, tags:tagLibrary,
     request, storage, ...legacy.readerOptions()});
   legacy.setReader(reader);
+  const ai = legacy.aiOptions();
+  const ask = createAsk({request, getSettings:ai.getSettings, missingKey:ai.missingKey});
+  const listQuestions = createListQuestions({...ai, document, request, ask, storage,
+    getPaper:library.getPaper, getResults:search.matched});
+  legacy.setListQuestions(listQuestions);
   const updateSettings = createUpdateSettings({flushPendingWrites:library.flushPendingWrites});
   legacy.setUpdateSettings(updateSettings);
   const transfer = legacy.transferOptions();

@@ -8,6 +8,7 @@ let searchModel;
 let searchWorkspace;
 let detail;
 let reader;
+let listQuestions;
 
 
 /* ============================================================
@@ -18,8 +19,6 @@ const $$ = (s, el=document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fieldLabel = k => ({title:'标题', authors:'作者', year:'年份', venue:'期刊 / 会议', orgs:'单位', abstract:'摘要'}[k] || k);
 const state = {
-  chat:[],
-  busy:false,
   modalOpen:false,
   modalMode:'tags',
   metaItemId:null,
@@ -28,11 +27,6 @@ const state = {
   metaBusy:null,
   batchProgress:null,
   ai:{baseUrl:'', model:'', hasKey:false, keyHint:''},
-  conversationId:null,
-  scopeIds:undefined,
-  scopeRevision:0,
-  multiAiOpen:false,
-  multiAiPendingScroll:false,
   readerAiPendingScroll:false,
   readerAiSessions:{},
   clean:null,         // 数据清洗的扫描结果与待处理记录
@@ -61,7 +55,7 @@ export function searchWorkspaceOptions(){
       beforeWorkspaceChange(){
         reader.close();
         detail.reset();
-        state.multiAiOpen = false;
+        listQuestions.close(false);
       },
       beforeQueueChange:() => detail.reset(),
       onScopeChange:renderAll,
@@ -418,17 +412,13 @@ function closeReaderAI(restoreFocus = true){
   if(restoreFocus) $('#readerAiLauncher .multi-ai-trigger')?.focus({preventScroll:true});
 }
 
-function aiScope(){
-  return currentListPapers();
-}
-
-function renderAI(options = {}){
-  const readerMode = options.mode === 'reader';
-  const paper = readerMode ? reader.getPaper() : null;
-  const session = readerMode ? readerAISession() : null;
-  const messages = readerMode ? (session ? session.chat : []) : state.chat;
-  const total = readerMode ? (paper ? 1 : 0) : aiScope().length;
-  const busy = readerMode ? Boolean(session && session.busy) : state.busy;
+function renderAI(){
+  const readerMode = true;
+  const paper = reader.getPaper();
+  const session = readerAISession();
+  const messages = session?.chat || [];
+  const total = paper ? 1 : 0;
+  const busy = Boolean(session?.busy);
   const inputId = readerMode ? 'readerAiInput' : 'chatInput';
   const formId = readerMode ? 'readerAiChatForm' : 'chatForm';
   const messagesId = readerMode ? 'readerAiMsgs' : 'msgs';
@@ -558,33 +548,20 @@ function fmtAI(text, cites){
 
 /* AI 回答由后端 /api/ai/ask 生成 */
 
-async function send(text, options = {}){
-  const readerMode = options.mode === 'reader';
-  const session = readerMode ? readerAISession() : null;
-  if(readerMode ? !session || session.busy : state.busy) return;
-  const scope = readerMode ? [reader.getPaper()].filter(Boolean) : aiScope();
-  if(!scope.length) return;
+async function sendReaderQuestion(text){
+  const session = readerAISession();
+  if(!session || session.busy) return;
+  const itemId = reader.itemId();
   if(!state.ai.hasKey){ toast('先配置模型 Key'); openSettings('model'); return; }
 
-  const messages = readerMode ? session.chat : state.chat;
-  const readerRequestItemId = readerMode ? reader.itemId() : null;
-  const listRequestScope = readerMode ? '' : scope.map(p => p.id).sort().join(',');
-  const listRequestRevision = state.scopeRevision;
-  const listScopeIsCurrent = () => state.scopeRevision === listRequestRevision &&
-    currentListPapers().map(p => p.id).sort().join(',') === listRequestScope;
+  const messages = session.chat;
   messages.push({role:'user', text:text});
   messages.push({role:'ai', pending:true});
-  if(readerMode) session.busy = true;
-  else state.busy = true;
-  if(readerMode){
-    state.readerAiPendingScroll = true;
-    const input = $('#readerAiInput');
-    if(input) input.value = '';
-    renderReaderAI();
-  }else{
-    state.multiAiPendingScroll = true;
-    renderMultiAI(currentListPapers());
-  }
+  session.busy = true;
+  state.readerAiPendingScroll = true;
+  const input = $('#readerAiInput');
+  if(input) input.value = '';
+  renderReaderAI();
 
   try{
     const res = await fetch('/api/ai/ask', {
@@ -592,9 +569,9 @@ async function send(text, options = {}){
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         question: text,
-        itemIds: scope.map(p => p.id),
-        conversationId: readerMode ? session.conversationId : state.conversationId,
-        includeCitations: !readerMode
+        itemIds: [itemId],
+        conversationId: session.conversationId,
+        includeCitations: false
       })
     });
     const data = await res.json().catch(function(){ return {}; });
@@ -602,40 +579,15 @@ async function send(text, options = {}){
       const detail = typeof data.detail === 'string' ? data.detail : ('请求失败（' + res.status + '）');
       throw new Error(detail);
     }
-    if(!readerMode && !listScopeIsCurrent()) return;
-    if(readerMode) session.conversationId = data.conversationId || null;
-    else{
-      state.conversationId = data.conversationId || null;
-      rememberConversation();
-    }
-    let answer = String(data.answer || '');
-    let citations = !readerMode && Array.isArray(data.citations) ? data.citations : [];
-    if(citations.length){
-      const used = [];
-      answer = answer.replace(/\[(\d+)\]/g, function(match, digit){
-        const index = parseInt(digit, 10) - 1;
-        if(index < 0 || index >= citations.length) return match;
-        let position = used.indexOf(index);
-        if(position === -1){
-          used.push(index);
-          position = used.length - 1;
-        }
-        return '[' + (position + 1) + ']';
-      });
-      if(used.length){
-        citations = used.map(function(index){ return citations[index]; });
-      }
-    }
+    session.conversationId = data.conversationId || null;
     messages.pop();
     messages.push({
       role: 'ai',
-      text: answer,
-      cites: citations,
-      n: data.scopeCount || scope.length,
+      text: String(data.answer || ''),
+      n: data.scopeCount || 1,
       model: data.model || ''
     });
   }catch(err){
-    if(!readerMode && !listScopeIsCurrent()) return;
     messages.pop();
     messages.push({
       role: 'ai',
@@ -643,21 +595,14 @@ async function send(text, options = {}){
       text: String((err && err.message) || err)
     });
   }finally{
-    if(readerMode) session.busy = false;
-    else if(state.scopeRevision === listRequestRevision) state.busy = false;
-    if(readerMode){
-      if(reader.itemId() === readerRequestItemId){
-        state.readerAiPendingScroll = true;
-        if(state.readerAiOpen) renderReaderAI();
+    session.busy = false;
+    if(reader.itemId() === itemId){
+      state.readerAiPendingScroll = true;
+      if(state.readerAiOpen){
+        renderReaderAI();
+        if(!state.modalOpen) $('#readerAiInput')?.focus({preventScroll:true});
       }
-    }else if(listScopeIsCurrent()){
-      state.multiAiPendingScroll = true;
-      renderMultiAI(currentListPapers());
     }
-    const input = readerMode
-      ? (state.readerAiOpen && reader.itemId() === readerRequestItemId ? $('#readerAiInput') : null)
-      : (listScopeIsCurrent() && $('#multiAiPanel').classList.contains('open') ? $('#chatInput') : null);
-    if(input && !state.modalOpen) input.focus({preventScroll:true});
   }
 }
 
@@ -916,7 +861,7 @@ async function clearAIKey(button){
       if(state.modalMode === 'model') $('#setKey').focus();
     }
     detail.render();
-    renderMultiAI(currentListPapers());
+    listQuestions.render();
     if(state.readerAiOpen) renderReaderAI();
     toast('已清除模型 Key');
   }catch(err){
@@ -932,51 +877,6 @@ async function loadAISettings(){
     if(res.ok) state.ai = await res.json();
   }catch(err){
     /* 离线时保留默认值，界面会提示配置 */
-  }
-}
-
-function rememberConversation(){
-  try{
-    localStorage.setItem('colophon:conv', JSON.stringify({
-      id: state.conversationId,
-      ids: state.scopeIds || ''
-    }));
-  }catch(err){ /* 隐私模式 */ }
-}
-
-function forgetConversation(){
-  try{ localStorage.removeItem('colophon:conv'); }catch(err){ /* 隐私模式 */ }
-}
-
-async function restoreConversation(){
-  let saved = null;
-  try{ saved = JSON.parse(localStorage.getItem('colophon:conv') || 'null'); }catch(err){ saved = null; }
-  if(!saved || !saved.id) return;
-  const current = currentListPapers().map(p => p.id).sort().join(',');
-  if(saved.ids !== current) return;
-  const revision = state.scopeRevision;
-  try{
-    const res = await fetch('/api/conversations/' + encodeURIComponent(saved.id));
-    if(!res.ok) return;
-    const data = await res.json();
-    if(state.scopeRevision !== revision || state.chat.length || state.busy) return;
-    const messages = (data.messages || []).filter(m => m.role !== 'system');
-    if(!messages.length) return;
-    state.conversationId = saved.id;
-    state.chat = messages.map(function(m){
-      if(m.role === 'assistant'){
-        return {
-          role: 'ai',
-          text: m.content,
-          cites: m.citations || [],
-          n: (data.scope && data.scope.count) || 0,
-          model: m.model || ''
-        };
-      }
-      return { role: 'user', text: m.content };
-    });
-  }catch(err){
-    /* 恢复失败就当没有历史 */
   }
 }
 
@@ -2015,28 +1915,13 @@ async function setTagDefinition(tagId, definition){
   }
 }
 
-function syncScope(ps){
-  const ids = ps.map(p => p.id).sort().join(',');
-  if(state.scopeIds !== undefined && state.scopeIds !== ids){
-    state.scopeRevision++;
-    if(state.chat.length || state.busy){
-      state.chat = [];
-      state.busy = false;
-      state.conversationId = null;
-      forgetConversation();
-      toast('范围变了，已开始新对话');
-    }
-  }
-  state.scopeIds = ids;
-}
-
 function renderAll(){
   const ps = currentListPapers();
   reader.markNotesReconciled();
   const restoreDetailFocus = detail.reconcile(ps);
-  syncScope(ps);
+  listQuestions.syncScope(ps);
   searchWorkspace.render(ps);
-  renderMultiAI(ps);
+  listQuestions.render();
   detail.render();
   if(restoreDetailFocus) focusWorkspaceTitle();
   if(state.modalOpen) renderModal();
@@ -2059,51 +1944,6 @@ function syncAiPanel(launcher, panel, open){
   panel.setAttribute('aria-hidden', String(!open));
   panel.inert = !open;
   launcher.inert = open;
-}
-
-function renderMultiAI(ps){
-  const launcher = $('#multiAiLauncher');
-  const panel = $('#multiAiPanel');
-  if(!launcher || !panel) return;
-  const enabled = ps.length > 0;
-  const open = state.multiAiOpen && enabled;
-  launcher.innerHTML = enabled ? aiLauncherButton('multi-ai-open', panel.id, open, ps.length + ' 篇') : '';
-  syncAiPanel(launcher, panel, open);
-  $('#papers').inert = state.multiAiOpen && enabled;
-  $('#searchHeader').inert = state.multiAiOpen && enabled;
-  $('#organizeHeader').inert = state.multiAiOpen && enabled;
-  if(!enabled){
-    panel.innerHTML = '';
-    state.multiAiOpen = false;
-    return;
-  }
-
-  const previousMessages = $('#msgs', panel);
-  const previousScroll = previousMessages ? previousMessages.scrollTop : 0;
-  const previousFocused = document.activeElement && document.activeElement.id === 'chatInput';
-  panel.innerHTML = aiPanelHeading('多文献问答', '当前列表 · ' + ps.length + ' 篇文献', 'multi-ai-close', '关闭多文献问答') + renderAI();
-  const messages = $('#msgs', panel);
-  if(messages){
-    messages.scrollTop = state.multiAiPendingScroll ? messages.scrollHeight : previousScroll;
-  }
-  if(previousFocused) $('#chatInput', panel)?.focus({preventScroll:true});
-  state.multiAiPendingScroll = false;
-}
-
-function openMultiAI(){
-  if(detail.isOpen()) detail.close();
-  const papers = currentListPapers();
-  if(!papers.length) return;
-  state.multiAiOpen = true;
-  renderMultiAI(papers);
-  const input = $('#chatInput');
-  (input && !input.disabled ? input : $('#multiAiPanel [data-act="open-settings"]'))?.focus({preventScroll:true});
-}
-
-function closeMultiAI(){
-  state.multiAiOpen = false;
-  renderMultiAI(currentListPapers());
-  $('#multiAiLauncher .multi-ai-trigger')?.focus({preventScroll:true});
 }
 
 function currentListPapers(){
@@ -2129,9 +1969,7 @@ document.addEventListener('click', function(e){
   if(!el) return;
   const act = el.dataset.act;
 
-  if(act === 'multi-ai-open'){ openMultiAI(); }
-  else if(act === 'multi-ai-close'){ closeMultiAI(); }
-  else if(act === 'open-clean'){
+  if(act === 'open-clean'){
     openClean();
     return;
   }
@@ -2168,7 +2006,7 @@ document.addEventListener('click', function(e){
   else if(act === 'reader-ai-open'){ openReaderAI(); }
   else if(act === 'reader-ai-close'){ closeReaderAI(); }
   else if(act === 'reader-ai-quick'){
-    send(el.dataset.q, {mode:'reader'});
+    sendReaderQuestion(el.dataset.q);
   }
   else if(act === 'reader-ai-clear'){
     const session = readerAISession();
@@ -2179,19 +2017,6 @@ document.addEventListener('click', function(e){
       focusReaderAI();
     }
   }
-  else if(act === 'quick'){ send(el.dataset.q); }
-  else if(act === 'cite'){
-    if(state.multiAiOpen) closeMultiAI();
-    const page = parseInt(el.dataset.page || '0', 10) || 0;
-    if(state.readerAiOpen && reader.itemId() === el.dataset.id){
-      closeReaderAI(false);
-      if(page > 0) reader.goToPage(el.dataset.id, page);
-      $('#readerBody').focus({preventScroll:true});
-      return;
-    }
-    if(page > 0) citeJump(el.dataset.id, page);
-    else detail.select(el.dataset.id);
-  }
   else if(act === 'open-settings'){ openSettings(el.dataset.section, el); }
   else if(act === 'settings-section'){ selectSettingsSection(el.dataset.section); }
   else if(['workspace-open','workspace-choose','workspace-cancel','workspace-start'].includes(act)){ workspaceAction(act.slice(10)); }
@@ -2199,13 +2024,6 @@ document.addEventListener('click', function(e){
   else if(act === 'close-settings'){ closeSettings(); }
   else if(act === 'save-settings'){ saveAISettings(el); }
   else if(act === 'clear-key'){ clearAIKey(el); }
-  else if(act === 'clear-chat'){
-    state.chat = [];
-    state.conversationId = null;
-    forgetConversation();
-    state.multiAiPendingScroll = false;
-    renderMultiAI(currentListPapers());
-  }
   else if(act === 'edit-meta'){ openMetaEdit(el.dataset.id || detail.selectedId()); }
   else if(act === 'fetch-meta'){ fetchMeta(el.dataset.id); }
   else if(act === 'refresh-meta-close'){ closeMetadataRefresh(); }
@@ -2288,12 +2106,11 @@ document.addEventListener('submit', function(e){
     submitTagRename(state.dialog);
     return;
   }
-  if(e.target.id === 'chatForm' || e.target.id === 'readerAiChatForm'){
+  if(e.target.id === 'readerAiChatForm'){
     e.preventDefault();
-    const readerMode = e.target.id === 'readerAiChatForm';
-    const input = $(readerMode ? '#readerAiInput' : '#chatInput');
+    const input = $('#readerAiInput');
     const v = input ? input.value : '';
-    if(v.trim()) send(v.trim(), readerMode ? {mode:'reader'} : {});
+    if(v.trim()) sendReaderQuestion(v.trim());
   }
 });
 
@@ -2384,7 +2201,7 @@ document.addEventListener('keydown', function(e){
   if(!state.modalOpen && e.key === 'Escape' && !e.isComposing){
     if(detail.closeMetadataMenu()) return;
     if(searchWorkspace.filtersOpen()){ searchWorkspace.setFiltersOpen(false); return; }
-    if(state.multiAiOpen){ closeMultiAI(); return; }
+    if(listQuestions.isOpen()){ listQuestions.close(); return; }
     if(detail.isOpen()){ detail.close(); return; }
   }
   if(e.key === '/' && !state.modalOpen && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
@@ -2432,7 +2249,7 @@ async function boot(){
     searchWorkspace.applyWorkspaceFromLocation(false);
     if(library.isOnline()){
       await loadAISettings();
-      await restoreConversation();
+      await listQuestions.restore();
     }
     renderAll();
     if(!library.isOnline()){
@@ -2471,5 +2288,19 @@ export function readerOptions(){
     },
     closeAI:restoreFocus => { if(state.readerAiOpen) closeReaderAI(restoreFocus); },
     openAI:openReaderAI,
+  };
+}
+
+export function setListQuestions(controller){ listQuestions = controller; }
+
+export function aiOptions(){
+  return {
+    escapeHTML:esc,
+    notify:toast,
+    getSettings:() => state.ai,
+    missingKey:() => { toast('先配置模型 Key'); openSettings('model'); },
+    canFocus:() => !state.modalOpen && !reader.isOpen(),
+    beforeOpen:() => { if(detail.isOpen()) detail.close(); },
+    onCitation:(id, page) => { if(page > 0) citeJump(id, page); else detail.select(id); },
   };
 }
