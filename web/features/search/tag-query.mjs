@@ -11,7 +11,7 @@ export function toggleTagSelection(tagQuery, id, exclude) {
   selected.push(id);
 }
 
-export function createTagQuery() {
+export function createTagQuery(onMutation = () => {}) {
   let query = {op:'and', include:[], exclude:[]};
 
   const api = {
@@ -23,23 +23,35 @@ export function createTagQuery() {
     },
     toggle(id, exclude) {
       toggleTagSelection(query, id, exclude);
+      onMutation();
     },
     setOperator(op) {
       query.op = op === 'or' ? 'or' : 'and';
+      onMutation();
     },
     clear() {
       query = {op:'and', include:[], exclude:[]};
+      onMutation();
     },
     retain(validIds) {
       query.include = query.include.filter(id => validIds.has(id));
       query.exclude = query.exclude.filter(id => validIds.has(id));
+      onMutation();
     },
     remove(id) {
       query.include = query.include.filter(tagId => tagId !== id);
       query.exclude = query.exclude.filter(tagId => tagId !== id);
+      onMutation();
     },
     removeFrom(field, id) {
       query[field] = query[field].filter(tagId => tagId !== id);
+      onMutation();
+    },
+    replace(id, targetId) {
+      const replace = ids => [...new Set(ids.map(tagId => tagId === id ? targetId : tagId))];
+      query.exclude = replace(query.exclude);
+      query.include = replace(query.include).filter(tagId => !query.exclude.includes(tagId));
+      onMutation();
     },
     bindEvents(root, {onChange, getElementById = id => document.getElementById(id)}) {
       root.addEventListener('click', event => {

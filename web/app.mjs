@@ -5,7 +5,7 @@ import {createUpdateSettings} from './features/settings/update.mjs';
 import {createReaderTagPicker} from './features/reader/tag-picker.mjs';
 import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
-import {createTagQuery} from './features/search/tag-query.mjs';
+import {createSearchModel} from './features/search/model.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
@@ -19,9 +19,9 @@ import * as legacy from './legacy.mjs';
   legacy.setLibrary(library);
   const tagLibrary = createTagLibrary({request, library});
   legacy.setTagLibrary(tagLibrary);
-  const tagQuery = createTagQuery();
-  legacy.setTagQuery(tagQuery);
-  tagQuery.bindEvents(document.getElementById('app'), {onChange:legacy.renderTagQueryChange});
+  const search = createSearchModel({library});
+  legacy.setSearchModel(search);
+  search.tagQuery.bindEvents(document.getElementById('app'), {onChange:legacy.renderTagQueryChange});
   const readerTagPicker = createReaderTagPicker({
     ...legacy.readerTagPickerOptions(tagLibrary),
     storage: {

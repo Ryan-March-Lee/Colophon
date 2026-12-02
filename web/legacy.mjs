@@ -3,14 +3,9 @@
    ============================================================ */
 import * as Retrieval from './retrieval.mjs';
 import {transferIcon as importIcon} from './features/transfer/icons.mjs';
-import {parseFilterYear, parseFilterYearRange} from './features/search/year-filter.mjs';
-const METADATA_FACETS = [
-  {key:'year', label:'年份'},
-  {key:'author', label:'作者'},
-  {key:'org', label:'单位'},
-  {key:'venue', label:'期刊'}
-];
+import {METADATA_FACETS, SCOPE_LABELS as LABEL_STATE_LABELS, labelOf, metadataValues} from './features/search/model.mjs';
 let library;
+let searchModel;
 
 
 /* ============================================================
@@ -19,37 +14,19 @@ let library;
 const $  = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labelOf = k => k === 'topic' ? '标签' : (METADATA_FACETS.find(f => f.key === k) || {}).label || k;
-const LABEL_STATE_LABELS = {review:'待补全', untagged:'未打标', tagged:'已打标'};
 const fieldLabel = k => ({title:'标题', authors:'作者', year:'年份', venue:'期刊 / 会议', orgs:'单位', abstract:'摘要'}[k] || k);
 const ORGANIZE_HASH = '#organize';
 
-function initialFacets(){
-  return {
-    groupFilters:{'@year':{terms:[], includeUnknown:true}},
-    yearDraft:{yearFrom:'', yearTo:'', yearSingle:'', adding:false},
-    metadataDraft:{}
-  };
-}
-
 const state = {
-  q:'',
-  organizeQ:'',
-  sort:'year-desc',
   workspace:'search',
   queue:'review',
   searchListScroll:0,
   searchSidebarScroll:0,
   searchExpandedPapers:new Set(),
-  searchFacets:initialFacets(),
-  queueFacets:{review:initialFacets(), untagged:initialFacets()},
   metadataOpen:{search:false, organize:true},
   groupsExpanded:false,
   expandedGroups:new Set(),
   filtersOpen:false,
-  eval:null,
-  queueEval:null,
-  rescue:[],
   paperId:null,
   detailOpen:false,
   detailReturnTo:null,
@@ -78,12 +55,7 @@ const state = {
   readerAiOpen:false,
   readerItemId:null   // 阅读器里正在读的条目（loadPdf 完成前也有效）
 };
-let tagQuery = null;
-function setTagQuery(query){ tagQuery = query; }
-
-function labelState(p){
-  return Retrieval.labelState(p);
-}
+function setSearchModel(model){ searchModel = model; }
 
 let toastTimer = null;
 function toast(msg){
@@ -97,86 +69,8 @@ function toast(msg){
 /* ============================================================
    检索状态与求值
    ============================================================ */
-function activeFacets(){
-  return state.workspace === 'organize' ? state.queueFacets[state.queue] : state.searchFacets;
-}
-
-function getGroupFilter(id, op, facets = activeFacets()){
-  const filters = facets.groupFilters;
-  if(!filters[id]) filters[id] = {op:op || 'any', terms:[]};
-  if(!Array.isArray(filters[id].terms)) filters[id].terms = [];
-  return filters[id];
-}
-
-function metadataValues(p, key){
-  return key === 'year' ? (Number.isFinite(p.year) ? [String(p.year)] : []) : Retrieval.metadataValues(p,key);
-}
-
-function groupKind(id){
-  if(id === Retrieval.YEAR_GROUP) return Retrieval.YEAR;
-  if(id === Retrieval.STAR_GROUP) return Retrieval.ATTR;
-  if(METADATA_FACETS.some(f => '@' + f.key === id)) return Retrieval.META;
-  return Retrieval.TAG;
-}
-
-function searchPapers(){
-  return library.getPapers().filter(p => labelState(p) === 'tagged');
-}
-
-function metadataGroups(papers, facets){
-  const groups = [];
-  const year = getGroupFilter(Retrieval.YEAR_GROUP,'any',facets);
-  groups.push({kind:Retrieval.YEAR, group_id:Retrieval.YEAR_GROUP, terms:year.terms.slice(), includeUnknown:year.includeUnknown});
-
-  METADATA_FACETS.slice(1).forEach(function(f){
-    const id = '@' + f.key;
-    const filter = getGroupFilter(id,'any',facets);
-    const options = new Map();
-    papers.forEach(p => metadataValues(p,f.key).forEach(function(value){
-      const key = Retrieval.termKey(Retrieval.META,value);
-      if(!options.has(key)) options.set(key,value);
-    }));
-    groups.push({kind:Retrieval.META, group_id:id, op:'any', terms:filter.terms.slice(), options:Array.from(options.values()).sort((a,b) => a.localeCompare(b,'zh'))});
-  });
-  return groups;
-}
-
-function retrievalGroups(papers){
-  const groups = metadataGroups(papers,state.searchFacets);
-  const star = getGroupFilter(Retrieval.STAR_GROUP,'any',state.searchFacets);
-  groups.push({kind:Retrieval.ATTR, group_id:Retrieval.STAR_GROUP, terms:star.terms.slice(), options:[{star:true}]});
-
-  (library.getTagTree().groups || []).forEach(function(g){
-    groups.push({kind:Retrieval.TAG, group_id:g.id, op:'any', terms:[], options:(g.tags || []).map(t => t.id)});
-  });
-  groups.push({kind:Retrieval.TAG, group_id:Retrieval.UNFILED, op:'any', terms:[], options:(library.getTagTree().unfiled || []).map(t => t.id)});
-  return groups;
-}
-
-function retrievalFilter(papers){
-  return {q:state.q, tagQuery:tagQuery.get(), groups:retrievalGroups(papers)};
-}
-
-function currentEvaluation(){
-  if(!state.eval){
-    const papers = searchPapers();
-    state.eval = Retrieval.evaluate(papers, retrievalFilter(papers));
-  }
-  return state.eval;
-}
-
-function sorter(a,b, sort = state.sort){
-  if(a.year == null) return b.year == null ? 0 : 1;
-  if(b.year == null) return -1;
-  return sort === 'year-asc' ? a.year - b.year : b.year - a.year;
-}
-
-function getFiltered(){
-  return currentEvaluation().matched.slice().sort(sorter);
-}
-
 function tagSelection(id){
-  return tagQuery.selection(id);
+  return searchModel.tagQuery.selection(id);
 }
 
 function findGroupDef(id){
@@ -188,8 +82,7 @@ function findTagById(id){
 }
 
 function groupEval(id){
-  const evaluation = state.workspace === 'organize' ? queueEvaluation() : currentEvaluation();
-  return evaluation.groups.find(g => g.group_id === id) || null;
+  return searchModel.groupResult(id);
 }
 
 function optionEval(id,key){
@@ -211,14 +104,6 @@ function termLabel(kind,term){
   return '';
 }
 
-function opLabel(op){ return op === 'all' ? '全部' : op === 'none' ? '排除' : '任一'; }
-
-function checkSVG(){
-  return '<svg width="9" height="9" viewBox="0 0 10 10" fill="none" aria-hidden="true">' +
-    '<path d="M2 5.1 4.1 7.2 8 3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>' +
-  '</svg>';
-}
-
 /* ============================================================
    渲染：列表
    ============================================================ */
@@ -227,18 +112,9 @@ function groupColor(id){
   return id === Retrieval.UNFILED ? 'var(--warn)' : ((def && def.color) || 'var(--c-topic)');
 }
 
-function opControl(groupId,current){
-  const ops = [['any','任一'],['all','全部'],['none','排除']];
-  const def = findGroupDef(groupId);
-  const name = (def && def.name) || '标签组';
-  return '<select class="op-select" data-change="group-op" data-group="' + esc(groupId) + '" aria-label="' + esc(name) + '操作符">' +
-    ops.map(([value,label]) => '<option value="' + value + '"' + (value === current ? ' selected' : '') + '>' + label + '</option>').join('') + '</select>';
-}
-
 function renderYearOptions(){
-  const filter = getGroupFilter(Retrieval.YEAR_GROUP);
-  const draft = activeFacets().yearDraft;
-  const chips = filter.terms.filter(Number.isInteger).map(y =>
+  const draft = searchModel.yearDraft();
+  const chips = searchModel.terms(Retrieval.YEAR_GROUP).filter(Number.isInteger).map(y =>
     '<button class="filter-option" data-act="year-remove" data-year="' + y + '" aria-label="移除单年 ' + y + '" title="移除单年 ' + y + '">' + y + '<span aria-hidden="true">×</span></button>').join('');
   const rangeForm = '<span class="year-form" role="group" aria-label="年份区间">' +
     yearInput('yearFrom','起年','起始年份') + '<span class="year-dash">–</span>' + yearInput('yearTo','止年','结束年份') + '</span>';
@@ -248,29 +124,27 @@ function renderYearOptions(){
   return '<span class="attr-label">年份</span>' + rangeForm +
     '<div class="year-singles" role="group" aria-label="单年筛选">' +
     (chips ? '<div class="year-chips">' + chips + '</div>' : '') + singleForm + '</div>' +
-    '<label class="filter-check"><input id="yearIncludeUnknown" type="checkbox"' + (filter.includeUnknown ? ' checked' : '') + '>包含未知年份</label>';
+    '<label class="filter-check"><input id="yearIncludeUnknown" type="checkbox"' + (searchModel.includesUnknown() ? ' checked' : '') + '>包含未知年份</label>';
 }
 
 function yearInput(id,placeholder,label){
   return '<input id="' + id + '" type="text" inputmode="numeric" autocomplete="off" placeholder="' + placeholder +
-    '" aria-label="' + label + '" value="' + esc(activeFacets().yearDraft[id]) + '">';
+    '" aria-label="' + label + '" value="' + esc(searchModel.yearDraft()[id]) + '">';
 }
 
 function renderMetadataFilters(){
-  const draft = activeFacets().metadataDraft;
   return '<div class="metadata-filters" role="group" aria-label="元数据检索">' + METADATA_FACETS.slice(1).map(function(f){
     const id = '@' + f.key;
     const inputId = 'metadataSearch-' + f.key;
     const listId = 'metadataList-' + f.key;
     const group = groupEval(id);
-    const filter = getGroupFilter(id);
     const options = group.options.filter(o => !o.selected).map(o =>
       '<option value="' + esc(o.term) + '">' + esc(o.term) + ' · ' + o.count + '</option>').join('');
-    const selected = filter.terms.map(value =>
+    const selected = searchModel.terms(id).map(value =>
       '<button class="filter-option" data-act="metadata-toggle" data-group="' + id + '" data-value="' + esc(value) + '" aria-pressed="true" title="移除' + f.label + '条件">' + esc(value) + ' ×</button>').join('');
     return '<div class="metadata-filter" data-group="' + id + '"><input id="' + inputId + '" type="search" list="' + listId +
       '" data-metadata-search="' + id + '" autocomplete="off" placeholder="检索' + f.label + '" aria-label="检索' + f.label +
-      '" value="' + esc(draft[id] || '') + '">' +
+      '" value="' + esc(searchModel.metadataDraft(id)) + '">' +
       '<datalist id="' + listId + '">' + options + '</datalist>' +
       (selected ? '<div class="metadata-chips">' + selected + '</div>' : '') + '</div>';
   }).join('') + '</div>';
@@ -329,6 +203,7 @@ function renderGroups(){
 }
 
 function renderSearchGroups(metadata){
+  const tags = searchModel.tagQuery.get();
   const regular = (library.getTagTree().groups || []).filter(g => (g.tags || []).length);
   const limit = 6;
   const visibleRegular = state.groupsExpanded ? regular : regular.slice(0,limit);
@@ -338,23 +213,15 @@ function renderSearchGroups(metadata){
   const noGroups = !regular.length && !hasUnfiled;
   return metadata + '<div class="tag-search-bar"><h3>标签筛选</h3>' +
     '<div class="tag-join" role="group" aria-label="标签组合逻辑">' +
-      '<button id="tagJoinAnd" data-act="tag-join" data-op="and" aria-pressed="' + (tagQuery.get().op === 'and') + '">AND</button><button id="tagJoinOr" data-act="tag-join" data-op="or" aria-pressed="' + (tagQuery.get().op === 'or') + '">OR</button></div>' +
+      '<button id="tagJoinAnd" data-act="tag-join" data-op="and" aria-pressed="' + (tags.op === 'and') + '">AND</button><button id="tagJoinOr" data-act="tag-join" data-op="or" aria-pressed="' + (tags.op === 'or') + '">OR</button></div>' +
       renderStarFilter() +
-      (tagQuery.get().exclude.length ? '<span class="tag-excluded">排除 ' + tagQuery.get().exclude.length + '</span>' : '') + '</div>' +
+      (tags.exclude.length ? '<span class="tag-excluded">排除 ' + tags.exclude.length + '</span>' : '') + '</div>' +
     (noGroups ? '<div class="group-empty"><span>暂无标签分组</span><button class="btn tiny" data-act="new-group">＋ 新建分组</button></div>' : '<div class="group-grid">' + tagGroups + '</div>') +
     (regular.length > limit ? '<div class="group-overflow"><button id="groupsExpand" data-act="groups-expand" aria-expanded="' + state.groupsExpanded + '">' + (hiddenN ? '更多组 ' + hiddenN : '收起分组') + '</button></div>' : '');
 }
 
 function queuePapers(queue){
-  return library.getPapers().filter(p => labelState(p) === queue);
-}
-
-function queueEvaluation(){
-  if(!state.queueEval){
-    const papers = queuePapers(state.queue);
-    state.queueEval = Retrieval.evaluate(papers, {q:state.organizeQ, groups:metadataGroups(papers,activeFacets())});
-  }
-  return state.queueEval;
+  return searchModel.papersIn(queue);
 }
 
 function defaultQueue(){
@@ -363,7 +230,7 @@ function defaultQueue(){
 }
 
 function renderQueueHeader(){
-  const evaluation = queueEvaluation();
+  const evaluation = searchModel.counts();
   $('#queueCount').textContent = evaluation.count + ' / ' + evaluation.total + ' 篇';
   for(const tab of $$('.queue-tabs [role="tab"]')){
     const queue = tab.dataset.queue;
@@ -390,17 +257,17 @@ function renderRescueButton(fix){
 }
 
 function renderSearchHeader(ps){
-  $('#searchHeader').innerHTML = '<div class="countrow"><div class="results-title"><h1 id="resultsTitle" tabindex="-1">文献检索</h1><span class="count" aria-live="polite">' + ps.length + ' / ' + currentEvaluation().total + ' 篇</span></div>' +
-    '<div class="countacts"><button class="btn filter-toggle" id="filterToggle" data-act="open-filters" aria-controls="sidebar" aria-expanded="' + state.filtersOpen + '">筛选</button><select class="sel" id="sort" aria-label="排序"><option value="year-desc"' + (state.sort === 'year-desc' ? ' selected' : '') + '>年份 新→旧</option>' +
-    '<option value="year-asc"' + (state.sort === 'year-asc' ? ' selected' : '') + '>年份 旧→新</option></select></div></div>';
+  $('#searchHeader').innerHTML = '<div class="countrow"><div class="results-title"><h1 id="resultsTitle" tabindex="-1">文献检索</h1><span class="count" aria-live="polite">' + ps.length + ' / ' + searchModel.counts().total + ' 篇</span></div>' +
+    '<div class="countacts"><button class="btn filter-toggle" id="filterToggle" data-act="open-filters" aria-controls="sidebar" aria-expanded="' + state.filtersOpen + '">筛选</button><select class="sel" id="sort" aria-label="排序"><option value="year-desc"' + (searchModel.getSort() === 'year-desc' ? ' selected' : '') + '>年份 新→旧</option>' +
+    '<option value="year-asc"' + (searchModel.getSort() === 'year-asc' ? ' selected' : '') + '>年份 旧→新</option></select></div></div>';
 }
 
 function metadataLink(key,value){
   const id = '@' + key;
-  const filter = getGroupFilter(id);
+  const terms = searchModel.terms(id);
   const term = Retrieval.termKey(Retrieval.META,value);
   const isYear = key === 'year';
-  const on = isYear ? filter.terms.includes(Number(value)) : filter.terms.some(t => Retrieval.termKey(Retrieval.META,t) === term);
+  const on = isYear ? terms.includes(Number(value)) : terms.some(t => Retrieval.termKey(Retrieval.META,t) === term);
   return '<button class="meta-link" data-group="' + id + '" ' +
     (isYear ? 'data-act="year-toggle" data-year="' + esc(value) : 'data-act="metadata-toggle" data-value="' + esc(value)) +
     '" aria-pressed="' + on + '" title="' + esc(labelOf(key) + '：' + value) + '">' + esc(value) + '</button>';
@@ -432,7 +299,7 @@ function renderList(ps){
   if(!ps.length){
     if(!library.isOnline()) el.innerHTML = '<div class="empty"><div class="em">○</div><p>连不上本地服务</p><div style="font-size:11px;color:var(--muted-2);line-height:1.7;margin-bottom:12px">确认 run.py 还在运行，然后点下面重试。</div><button class="btn" data-act="reconnect">重试连接</button></div>';
     else if(organizing){
-      if(queueEvaluation().total){
+      if(searchModel.counts().total){
         el.innerHTML = '<div class="empty"><p>没有符合这些条件的文献</p><button class="btn tiny" data-act="reset-all">清除搜索与筛选</button></div>';
       }else{
         const otherQueue = state.queue === 'review' ? 'untagged' : 'review';
@@ -442,14 +309,13 @@ function renderList(ps){
         el.innerHTML = '<div class="empty"><p>没有' + LABEL_STATE_LABELS[state.queue] + '的文献</p>' + next + '</div>';
       }
     }
-    else if(!currentEvaluation().total){
+    else if(!searchModel.counts().total){
       el.innerHTML = library.getPapers().length
         ? '<div class="empty"><p>还没有已打标的文献</p></div>'
         : '<div class="empty"><p>书库还是空的</p><button class="btn primary" data-act="import">导入文献</button></div>';
     }
     else {
-      const papers = searchPapers();
-      const fixes = Retrieval.rescue(papers,retrievalFilter(papers),5);
+      const fixes = searchModel.rescue();
       const suggestions = fixes.map(renderRescueButton).join('');
       el.innerHTML = '<div class="empty"><div class="em">○</div><p>没有符合这些条件的文献</p>' + suggestions + '<button class="btn tiny" data-act="reset-all">清除搜索与筛选</button></div>';
     }
@@ -1866,23 +1732,9 @@ export function transferOptions(){
 
 export function shareExportOptions(){
   return {
-    sortPapers:sorter,
+    sortPapers:searchModel.sortPapers,
     scopeLabels:LABEL_STATE_LABELS,
-    getSnapshot(){
-      const organizing = state.workspace === 'organize';
-      return {
-        papers:library.getPapers(),
-        scope:organizing ? state.queue : 'tagged',
-        sort:organizing ? 'queue' : state.sort,
-        groupFilters:activeFacets().groupFilters,
-        filter:{q:organizing ? state.organizeQ : state.q,
-          tagQuery:organizing ? {op:'and',include:[],exclude:[]} : tagQuery.get()},
-        choices:metadataGroups(library.getPapers(),initialFacets())
-          .filter(group => group.kind === Retrieval.META)
-          .map(group => ({...group,label:labelOf(group.group_id.slice(1))})),
-        tagGroups:[...library.getTagTree().groups, {name:'未分组',tags:library.getTagTree().unfiled}],
-      };
-    },
+    getSnapshot:searchModel.exportSnapshot,
   };
 }
 
@@ -2282,14 +2134,8 @@ async function applyClean(ops){
    交互
    ============================================================ */
 function toggleTerm(groupId, term){
-  const filter = getGroupFilter(groupId,'any');
-  const kind = groupKind(groupId);
-  const key = Retrieval.termKey(kind,term);
-  const i = filter.terms.findIndex(t => Retrieval.termKey(kind,t) === key);
-  if(i >= 0) filter.terms.splice(i,1); else filter.terms.push(term);
-  state.eval = null;
-  state.pendingScroll = 'top';
-  renderAll();
+  searchModel.toggleTerm(groupId, term);
+  renderFilterChange();
 }
 
 function toggleYear(year){
@@ -2297,65 +2143,33 @@ function toggleYear(year){
 }
 
 function renderFilterChange(focusId){
-  state.eval = null;
   state.pendingScroll = 'top';
   renderAll();
   if(focusId) document.getElementById(focusId)?.focus({preventScroll:true});
 }
 
 function updateYearRange(){
-  const draft = activeFacets().yearDraft;
-  const term = parseFilterYearRange(draft.yearFrom, draft.yearTo);
-  const filter = getGroupFilter(Retrieval.YEAR_GROUP);
-  const current = filter.terms.find(t => t.range);
-  if(term ? current && current.range[0] === term.range[0] && current.range[1] === term.range[1] : !current) return;
-
-  filter.terms = filter.terms.filter(Number.isInteger);
-  if(term) filter.terms.unshift(term);
-  renderFilterChange();
+  if(searchModel.updateRange()) renderFilterChange();
 }
 
 function confirmSingleYear(){
-  const draft = activeFacets().yearDraft;
-  const year = parseFilterYear(draft.yearSingle);
-  if(year === null){ toast('请输入 0 到 9999 之间的整数年份'); $('#yearSingle').focus(); return; }
-  const filter = getGroupFilter(Retrieval.YEAR_GROUP);
-  if(!filter.terms.includes(year)) filter.terms.push(year);
-  draft.yearSingle = '';
+  if(!searchModel.addSingleYear()){ toast('请输入 0 到 9999 之间的整数年份'); $('#yearSingle').focus(); return; }
   renderFilterChange('yearSingle');
 }
 
 function removeSingleYear(year){
-  const filter = getGroupFilter(Retrieval.YEAR_GROUP);
-  filter.terms = filter.terms.filter(t => t !== year);
-  renderFilterChange(activeFacets().yearDraft.adding ? 'yearSingle' : 'yearSingleAdd');
+  searchModel.removeSingleYear(year);
+  renderFilterChange(searchModel.yearDraft().adding ? 'yearSingle' : 'yearSingleAdd');
 }
 
 function addMetadataSelection(input){
-  const groupId = input.dataset.metadataSearch;
-  const value = input.value.trim();
-  if(!value) return;
-  const key = Retrieval.termKey(Retrieval.META,value);
-  const option = groupEval(groupId).options.find(o => o.key === key && !o.selected);
-  if(!option) return;
-  activeFacets().metadataDraft[groupId] = '';
-  getGroupFilter(groupId).terms.push(option.term);
-  renderFilterChange();
+  if(searchModel.addMetadata(input.dataset.metadataSearch, input.value)) renderFilterChange();
 }
 
 function clearAll(){
-  if(state.workspace === 'organize'){
-    state.queueFacets[state.queue] = initialFacets();
-    state.organizeQ = '';
-  }else{
-    state.searchFacets = initialFacets();
-    tagQuery.clear();
-    state.q = '';
-  }
+  searchModel.clear();
   $('#search').value = '';
-  state.eval = null;
-  state.pendingScroll = 'top';
-  renderAll();
+  renderFilterChange();
 }
 
 function selectPaper(id){
@@ -2464,16 +2278,7 @@ sidebarOverlay.addEventListener('change', event => {
 function setLibrary(store){
   library = store;
   library.subscribe(change => {
-    state.eval = null;
-    state.queueEval = null;
-    if(change !== 'groups') return;
-    const {groups, unfiled} = library.getTagTree();
-    const validTags = new Set(groups.flatMap(g => g.tags.map(t => t.id)).concat(unfiled.map(t => t.id)));
-    tagQuery.retain(validTags);
-    const valid = new Set([Retrieval.STAR_GROUP,Retrieval.UNFILED].concat(METADATA_FACETS.map(f => '@' + f.key),groups.map(g => g.id)));
-    const filters = state.searchFacets.groupFilters;
-    Object.keys(filters).forEach(id => { if(!valid.has(id)) delete filters[id]; });
-    readerTagPicker.syncGroups();
+    if(change === 'groups') readerTagPicker.syncGroups();
   });
 }
 
@@ -2669,10 +2474,7 @@ async function submitTagRename(dialog){
     }else{
       if(result.target){
         const targetId = result.target.id;
-        const replace = ids => [...new Set(ids.map(id => id === dialog.tagId ? targetId : id))];
-        const query = tagQuery.get();
-        query.exclude = replace(query.exclude);
-        query.include = replace(query.include).filter(id => !query.exclude.includes(id));
+         searchModel.tagQuery.replace(dialog.tagId, targetId);
         dialog.focusTagId = targetId;
       }
       await refreshPapers();
@@ -2774,10 +2576,8 @@ function syncScope(ps){
 }
 
 function renderAll(){
-  state.eval = null;
-  state.queueEval = null;
   const organizing = state.workspace === 'organize';
-  const ps = organizing ? queueEvaluation().matched : getFiltered();
+  const ps = currentListPapers();
   const restoreDetailFocus = state.detailOpen && state.tab === 'info' &&
     !ps.some(p => p.id === state.paperId) && $('#detail').contains(document.activeElement);
   if(state.paperId !== null && !ps.some(p => p.id === state.paperId)){
@@ -2866,7 +2666,7 @@ function closeMultiAI(){
 }
 
 function currentListPapers(){
-  return state.workspace === 'organize' ? queueEvaluation().matched : getFiltered();
+  return searchModel.matched();
 }
 
 function focusWorkspaceTitle(){
@@ -2901,8 +2701,9 @@ function applyWorkspaceFromLocation(focus = true){
   state.multiAiOpen = false;
   setFiltersOpen(false,false);
   state.workspace = workspace;
+  searchModel.setScope(organizing ? state.queue : 'tagged');
   $('#app').classList.toggle('organizing',organizing);
-  search.value = organizing ? state.organizeQ : state.q;
+  search.value = searchModel.getQuery();
   search.placeholder = organizing ? '搜索当前队列' : '搜索文献';
   search.setAttribute('aria-label', search.placeholder);
   $('#searchHeader').hidden = organizing;
@@ -2930,6 +2731,8 @@ function switchQueue(queue){
   if(state.workspace !== 'organize') return;
   if(state.queue !== queue){
     state.queue = queue;
+    searchModel.setScope(queue);
+    $('#search').value = searchModel.getQuery();
     history.replaceState({...history.state, organizeQueue:queue},'');
     resetWorkspaceDetail();
     $('#papers').scrollTop = 0;
@@ -2987,23 +2790,8 @@ document.addEventListener('click', function(e){
     toggleTerm(el.dataset.group,el.dataset.value);
   }
   else if(act === 'apply-rescue'){
-    const groupId = el.dataset.group;
-    const kind = el.dataset.kind === 'remove-tag' ? Retrieval.TAG : groupKind(groupId);
-    if(el.dataset.kind === 'include-unknown'){
-      getGroupFilter(groupId,'any').includeUnknown = true;
-    }else{
-      const filter = getGroupFilter(groupId,'any');
-      const removedRange = kind === Retrieval.YEAR && filter.terms.some(t => t.range && Retrieval.termKey(kind,t) === el.dataset.key);
-      filter.terms = filter.terms.filter(t => Retrieval.termKey(kind,t) !== el.dataset.key);
-      if(removedRange){
-        const draft = activeFacets().yearDraft;
-        draft.yearFrom = '';
-        draft.yearTo = '';
-      }
-    }
-    state.eval = null;
-    state.pendingScroll = 'top';
-    renderAll();
+    searchModel.applyRescue(el.dataset);
+    renderFilterChange();
   }
   else if(act === 'group-expand'){
     const id = el.dataset.group;
@@ -3018,7 +2806,7 @@ document.addEventListener('click', function(e){
   }
   else if(act === 'reset-all'){ clearAll(); }
   else if(act === 'year-single-add'){
-    activeFacets().yearDraft.adding = true;
+    searchModel.setYearDraft('adding', true);
     renderGroups();
     $('#yearSingle').focus();
   }
@@ -3245,12 +3033,12 @@ document.addEventListener('change', function(e){
     return;
   }
   if(e.target.id === 'yearIncludeUnknown'){
-    getGroupFilter(Retrieval.YEAR_GROUP).includeUnknown = e.target.checked;
+    searchModel.setUnknown(e.target.checked);
     renderFilterChange('yearIncludeUnknown');
     return;
   }
   if(e.target.id === 'starFilter'){
-    getGroupFilter(Retrieval.STAR_GROUP).terms = e.target.checked ? [{star:true}] : [];
+    searchModel.setStar(e.target.checked);
     renderFilterChange('starFilter');
     return;
   }
@@ -3259,15 +3047,8 @@ document.addEventListener('change', function(e){
     if(document.activeElement === e.target) addMetadataSelection(e.target);
     return;
   }
-  if(e.target.dataset.change === 'group-op'){
-    const filter = getGroupFilter(e.target.dataset.group,'any');
-    filter.op = e.target.value;
-    state.eval = null;
-    renderAll();
-    return;
-  }
   if(e.target.id === 'sort'){
-    state.sort = e.target.value;
+    searchModel.setSort(e.target.value);
     renderAll();
   }
   if(e.target.id === 'attachInput'){
@@ -3291,17 +3072,16 @@ document.addEventListener('input', function(e){
     return;
   }
   if(e.target.dataset.metadataSearch){
-    activeFacets().metadataDraft[e.target.dataset.metadataSearch] = e.target.value;
+    searchModel.setMetadataDraft(e.target.dataset.metadataSearch, e.target.value);
     return;
   }
   if(/^year(From|To|Single)$/.test(e.target.id)){
-    activeFacets().yearDraft[e.target.id] = e.target.value;
+    searchModel.setYearDraft(e.target.id, e.target.value);
     if(e.target.id !== 'yearSingle' && !e.isComposing) updateYearRange();
     return;
   }
   if(e.target.id === 'search'){
-    if(state.workspace === 'organize') state.organizeQ = e.target.value;
-    else state.q = e.target.value;
+    searchModel.setQuery(e.target.value);
     $('#papers').scrollTop = 0;
     renderFilterChange();
     return;
@@ -3310,7 +3090,7 @@ document.addEventListener('input', function(e){
 
 document.addEventListener('compositionend', function(e){
   if(e.target.id === 'yearFrom' || e.target.id === 'yearTo'){
-    activeFacets().yearDraft[e.target.id] = e.target.value;
+    searchModel.setYearDraft(e.target.id, e.target.value);
     updateYearRange();
   }
 });
@@ -3365,16 +3145,15 @@ document.addEventListener('keydown', function(e){
       return;
     }
     if(e.key === 'Backspace' && e.target.value === ''){
-      const singles = getGroupFilter(Retrieval.YEAR_GROUP).terms.filter(Number.isInteger);
+      const singles = searchModel.terms(Retrieval.YEAR_GROUP).filter(Number.isInteger);
       e.preventDefault();
       if(!e.repeat && singles.length) removeSingleYear(singles[singles.length - 1]);
       return;
     }
     if(e.key === 'Escape'){
       e.preventDefault();
-      const draft = activeFacets().yearDraft;
-      draft.adding = false;
-      draft.yearSingle = '';
+      searchModel.setYearDraft('adding', false);
+      searchModel.setYearDraft('yearSingle', '');
       renderGroups();
       $('#yearSingleAdd').focus();
       return;
@@ -4003,7 +3782,7 @@ export {
   boot,
   esc as escapeHTML,
   readerTagPickerOptions,
-  setTagQuery,
+  setSearchModel,
   renderFilterChange as renderTagQueryChange,
   setTagLibrary,
   setReaderTagPicker,
