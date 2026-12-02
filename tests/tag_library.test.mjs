@@ -40,7 +40,7 @@ function fixture({groups = [], unfiled = [], paper = {id:'paper', tags:{topic:[]
     },
     removeDeletedTags:() => {},
     findTagById:id => tree.groups.flatMap(group => group.tags).concat(tree.unfiled).find(tag => tag.id === id),
-    scheduleSave:writes.schedule,
+    scheduleSave:writes.schedulePatch,
     onStarChanged:() => {},
   });
   return {calls, paper, tagLibrary, tree, writes, get refreshCount(){return refreshCount;}};
@@ -129,7 +129,7 @@ test('tag writes enter shared serial queue and flush waits for them', async () =
   });
   const first = tagLibrary.writePaperTag('paper', 'first', {groupId:'group'});
   const second = tagLibrary.writePaperTag('paper', 'second', {groupId:'group'});
-  const flushing = writes.flush();
+  const flushing = writes.flushPendingWrites();
   await Promise.resolve();
   await Promise.resolve();
   assert.deepEqual(order, ['first']);
@@ -165,6 +165,6 @@ test('star toggle updates the existing paper and schedules the SQLite patch', as
   const data = fixture();
   data.tagLibrary.toggleStar('paper');
   assert.equal(data.paper.starred, true);
-  await data.writes.flush();
+  await data.writes.flushPendingWrites();
   assert.ok(data.calls.some(call => call.url === '/api/items/paper' && JSON.parse(call.options.body).starred));
 });

@@ -41,7 +41,7 @@ import * as legacy from './legacy.mjs';
     },
   });
   legacy.setReaderTagPicker(readerTagPicker);
-  const updateSettings = createUpdateSettings({flushPendingWrites: writes.flush});
+  const updateSettings = createUpdateSettings({flushPendingWrites: writes.flushPendingWrites});
   legacy.setUpdateSettings(updateSettings);
   const transfer = legacy.transferOptions();
   const request = window.fetch.bind(window);

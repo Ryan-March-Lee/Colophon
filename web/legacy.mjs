@@ -2475,11 +2475,11 @@ function setWriteQueue(queue){
 
 function scheduleSave(itemId, patch){
   if(!apiOnline) return;
-  libraryWrites?.schedule(itemId, patch);
+  libraryWrites?.schedulePatch(itemId, patch);
 }
 
 async function flushPendingWrites(){
-  return libraryWrites?.flush();
+  return libraryWrites?.flushPendingWrites();
 }
 
 function isPaperDeleted(itemId){

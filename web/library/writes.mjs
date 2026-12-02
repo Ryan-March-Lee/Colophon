@@ -43,15 +43,16 @@ export function createWriteQueue({request, isDeleted, onSaveError}) {
     return operation;
   }
 
-  function schedule(itemId, patch) {
-    for (const field of Object.keys(patch)) {
-      revision++;
-      if (activeReads) {
-        const fields = revisions.get(itemId) || new Map();
-        fields.set(field, revision);
-        revisions.set(itemId, fields);
-      }
-    }
+  function recordChange(itemId, fields) {
+    if (!activeReads) return;
+    const changed = revisions.get(itemId) || new Map();
+    for (const field of fields) changed.set(field, ++revision);
+    revisions.set(itemId, changed);
+  }
+
+  function schedulePatch(itemId, patch) {
+    if (isDeleted(itemId)) return;
+    recordChange(itemId, Object.keys(patch));
     pending.set(itemId, {...pending.get(itemId), ...patch});
     clearTimer(itemId);
     timers.set(itemId, setTimeout(() => {
@@ -74,7 +75,7 @@ export function createWriteQueue({request, isDeleted, onSaveError}) {
     return tracked;
   }
 
-  async function flush() {
+  async function flushPendingWrites() {
     while (true) {
       const itemIds = new Set([...pending.keys(), ...active.keys()]);
       if (!itemIds.size && !queuedOperations.size) return;
@@ -85,7 +86,7 @@ export function createWriteQueue({request, isDeleted, onSaveError}) {
   }
 
   function hasPendingField(itemId, field) {
-    return field in (pending.get(itemId) || {}) || field in (activeBodies.get(itemId) || {});
+    return Object.hasOwn(pending.get(itemId) || {}, field) || Object.hasOwn(activeBodies.get(itemId) || {}, field);
   }
 
   function preserveDuringRead() {
@@ -99,6 +100,7 @@ export function createWriteQueue({request, isDeleted, onSaveError}) {
     return {
       shouldPreserve(itemId, field) {
         return Object.hasOwn(dirty.get(itemId) || {}, field) ||
+          hasPendingField(itemId, field) ||
           (revisions.get(itemId)?.get(field) ?? 0) > startedAt;
       },
       finish() {
@@ -113,10 +115,11 @@ export function createWriteQueue({request, isDeleted, onSaveError}) {
   return Object.freeze({
     discardPending,
     enqueue,
-    flush,
+    flushPendingWrites,
     hasPendingField,
     preserveDuringRead,
+    recordChange,
     save,
-    schedule,
+    schedulePatch,
   });
 }
