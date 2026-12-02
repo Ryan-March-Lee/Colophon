@@ -3,13 +3,11 @@
    ============================================================ */
 import * as Retrieval from './retrieval.mjs';
 import {tagColor} from './library/tag-color.mjs';
-import {createPdfDocument} from './features/reader/pdf-document.mjs';
-import {createPdfPages} from './features/reader/pdf-pages.mjs';
-import {createPdfNavigation} from './features/reader/navigation.mjs';
 let library;
 let searchModel;
 let searchWorkspace;
 let detail;
+let reader;
 
 
 /* ============================================================
@@ -37,11 +35,8 @@ const state = {
   multiAiPendingScroll:false,
   readerAiPendingScroll:false,
   readerAiSessions:{},
-  readerOpen:false,
   clean:null,         // 数据清洗的扫描结果与待处理记录
-  readerTags:true,    // 阅读器右侧的打标栏是否展开
   readerAiOpen:false,
-  readerItemId:null   // 阅读器里正在读的条目（loadPdf 完成前也有效）
 };
 export function setSearchWorkspace(model, workspace){
   searchModel = model;
@@ -64,7 +59,7 @@ export function searchWorkspaceOptions(){
         renderAll();
       },
       beforeWorkspaceChange(){
-        closeReader();
+        reader.close();
         detail.reset();
         state.multiAiOpen = false;
       },
@@ -86,10 +81,7 @@ export function detailPanelOptions(){
       readerAction:() => searchWorkspace.readerAction(),
       focusWorkspaceTitle,
       notify:toast,
-      openReader(itemId, opener, tagging){
-        if(tagging) state.readerTags = true;
-        openReader(itemId, opener);
-      },
+      openReader:(itemId, opener, tagging) => reader.open(itemId, opener, tagging),
       confirmDelete:openDeletePaperDialog,
       editMetadata:id => openMetaEdit(id, true),
       refreshMetadata:openMetadataRefresh,
@@ -122,7 +114,7 @@ async function openTagDefDialog(tagId, name){
   // 先取一次最新标签树：弹层里的预填必须是库里的值，
   // 否则一个过期的空定义会把用户之前写的定义覆盖掉。
   await refreshGroups();
-  const hit = findTag(name);
+  const hit = findTagById(tagId);
   const def = (hit && hit.tag && hit.tag.definition) || '';
   state.modalMode = 'tag-def';
   state.modalOpen = true;
@@ -365,29 +357,14 @@ function isTagMoveDialog(){
 }
 
 /* ---------- 组 ---------- */
-let readerTagPicker = null;
 let updateSettingsApi = null;
 let tagLibrary = null;
-function setReaderTagPicker(picker){ readerTagPicker = picker; }
+export function setReader(controller){ reader = controller; }
 function setUpdateSettings(api){ updateSettingsApi = api; }
 function setTagLibrary(library){ tagLibrary = library; }
-function findTag(name){ return readerTagPicker.findTag(name); }
-function topicColor(name){ return readerTagPicker.topicColor(name); }
-/* ---------- 阅读器右侧打标栏 ---------- */
-function readerPaper(){
-  // 打开阅读器时 pdfView.itemId 还没赋值（loadPdf 是异步的），
-  // 所以用 state.readerItemId 作为唯一来源，避免侧栏先渲染成「不在书库」。
-  const id = state.readerItemId || pdfView.itemId;
-  return library.getPaper(id) || null;
-}
-
-function canEditReaderNote(itemId){
-  return state.readerOpen && state.readerItemId === itemId &&
-    pdfDocument.itemId() === itemId && navigation.hasPages();
-}
 
 function readerAISession(){
-  const p = readerPaper();
+  const p = reader.getPaper();
   if(!p) return null;
   if(!state.readerAiSessions[p.id]){
     state.readerAiSessions[p.id] = {chat:[], busy:false, conversationId:null};
@@ -395,84 +372,10 @@ function readerAISession(){
   return state.readerAiSessions[p.id];
 }
 
-function renderReaderSide(){
-  const el = $('#readerSide');
-  const tagsPane = $('.reader-tags-pane', el);
-  const active = document.activeElement;
-  const inTagsPane = tagsPane.contains(active);
-  const activeId = inTagsPane ? active.id : '';
-  const tagsOn = state.readerTags !== false;
-  const layoutChanged = el.hidden !== !tagsOn;
-  el.hidden = !tagsOn;
-  if(layoutChanged && pdfDocument.itemId() === state.readerItemId) navigation.layoutChanged();
-  const tagsButton = $('#readerTagsBtn');
-  if(tagsButton) tagsButton.setAttribute('aria-pressed', String(tagsOn));
-  if(!tagsOn){ tagsPane.replaceChildren(); return; }
-  const tagsScroll = tagsPane.scrollTop;
-
-  const p = readerPaper();
-  const pending = p ? readerTagPicker.pendingTags(p.id) : new Map();
-  const existing = p ? [...new Set([...p.tags.topic, ...Array.from(pending || [])
-    .filter(([, adding]) => adding).map(([name]) => name)])] : [];
-    const tagsHTML = !p
-    ? '<p class="rs-now">这一篇不在书库里，无法打标。</p>'
-    :
-    '<div>' +
-      '<div class="rs-lab">本文标签 <span class="hint">' + (existing.length ? existing.length + ' 个' : '') + '</span>' +
-        '<button class="linkbtn sp" data-act="rt-open-lib">标签库</button>' +
-        '<button class="rs-st' + (p.starred ? ' on' : '') + '" data-act="rt-star">' +
-          (p.starred ? '★ 已标' : '☆ 标星') + '</button>' +
-      '</div>' +
-      '<div class="rs-tags">' +
-        (existing.length
-          ? existing.map(function(t){
-              const hit = findTag(t);
-              const def = (hit && hit.tag && hit.tag.definition) ? hit.tag.definition : '';
-              return '<span class="tag" style="--c:' + topicColor(t) + '"' +
-                (def ? ' title="' + esc(def) + '"' : '') + '>' +
-                '<span class="taglabel">' + esc(t) + '</span>' +
-                '<button class="tagx" data-act="rt-del-tag" data-name="' + esc(t) +
-                '" aria-label="从本文移除标签「' + esc(t) + '」" title="从本文移除"' +
-                (pending?.has(t) ? ' disabled' : '') + '>×</button>' +
-              '</span>';
-            }).join('')
-          : '<span class="none">还没有标签</span>') +
-      '</div>' +
-    '</div>' +
-    readerTagPicker.readerTagPickerHTML(existing, pending) +
-    '<section id="readerNoteSection"' + (canEditReaderNote(p.id) ? '' : ' hidden') + '>' +
-      '<label class="rs-lab" for="readerNote">我的笔记 <span class="hint">' + (library.isOnline() ? '自动保存' : '未连接') + '</span></label>' +
-      '<textarea class="note" id="readerNote" data-item-id="' + esc(p.id) + '" rows="5" placeholder="摘录、疑问、可以借鉴的地方…">\n' + esc(p.note) + '</textarea>' +
-    '</section>';
-
-  tagsPane.innerHTML = tagsHTML;
-
-  const nextActive = activeId ? document.getElementById(activeId) :
-    inTagsPane && active.dataset.name ? $$("[data-act='" + active.dataset.act + "']", tagsPane)
-      .find(button => button.dataset.name === active.dataset.name) : null;
-  if(nextActive && !nextActive.closest('[hidden]') &&
-     (activeId !== 'readerNote' || active.dataset.itemId === p?.id)){
-    nextActive.focus({preventScroll:true});
-    if(typeof active.selectionStart === 'number'){
-      nextActive.setSelectionRange(active.selectionStart, active.selectionEnd, active.selectionDirection);
-      nextActive.scrollTop = active.scrollTop;
-    }
-  }
-  tagsPane.scrollTop = tagsScroll;
-}
-
-function toggleReaderSide(){
-  state.readerTags = state.readerTags === false;
-  if(!state.readerTags && state.readerAiOpen) closeReaderAI(false);
-  renderReaderSide();
-  const target = state.readerTags ? ($('#rtName') || $('#rtGroup') || $('#rtNewGroup')) : $('#readerTagsBtn');
-  target?.focus({preventScroll:true});
-}
-
 function renderReaderAI(){
   const launcher = $('#readerAiLauncher');
   const panel = $('#readerAiPanel');
-  const paper = state.readerOpen && readerPaper();
+  const paper = reader.getPaper();
   const open = Boolean(paper && state.readerAiOpen);
   launcher.innerHTML = paper ? aiLauncherButton('reader-ai-open', panel.id, open, '1 篇') : '';
   syncAiPanel(launcher, panel, open);
@@ -501,11 +404,8 @@ function focusReaderAI(){
 }
 
 function openReaderAI(){
-  if(!state.readerOpen || !readerPaper()) return;
-  if(state.readerTags === false){
-    state.readerTags = true;
-    renderReaderSide();
-  }
+  if(!reader.getPaper()) return;
+  reader.showSidebar();
   state.readerAiOpen = true;
   renderReaderAI();
   focusReaderAI();
@@ -524,7 +424,7 @@ function aiScope(){
 
 function renderAI(options = {}){
   const readerMode = options.mode === 'reader';
-  const paper = readerMode ? readerPaper() : null;
+  const paper = readerMode ? reader.getPaper() : null;
   const session = readerMode ? readerAISession() : null;
   const messages = readerMode ? (session ? session.chat : []) : state.chat;
   const total = readerMode ? (paper ? 1 : 0) : aiScope().length;
@@ -662,12 +562,12 @@ async function send(text, options = {}){
   const readerMode = options.mode === 'reader';
   const session = readerMode ? readerAISession() : null;
   if(readerMode ? !session || session.busy : state.busy) return;
-  const scope = readerMode ? [readerPaper()].filter(Boolean) : aiScope();
+  const scope = readerMode ? [reader.getPaper()].filter(Boolean) : aiScope();
   if(!scope.length) return;
   if(!state.ai.hasKey){ toast('先配置模型 Key'); openSettings('model'); return; }
 
   const messages = readerMode ? session.chat : state.chat;
-  const readerRequestItemId = readerMode ? readerPaper()?.id : null;
+  const readerRequestItemId = readerMode ? reader.itemId() : null;
   const listRequestScope = readerMode ? '' : scope.map(p => p.id).sort().join(',');
   const listRequestRevision = state.scopeRevision;
   const listScopeIsCurrent = () => state.scopeRevision === listRequestRevision &&
@@ -746,7 +646,7 @@ async function send(text, options = {}){
     if(readerMode) session.busy = false;
     else if(state.scopeRevision === listRequestRevision) state.busy = false;
     if(readerMode){
-      if(state.readerOpen && state.readerItemId === readerRequestItemId){
+      if(reader.itemId() === readerRequestItemId){
         state.readerAiPendingScroll = true;
         if(state.readerAiOpen) renderReaderAI();
       }
@@ -755,7 +655,7 @@ async function send(text, options = {}){
       renderMultiAI(currentListPapers());
     }
     const input = readerMode
-      ? (state.readerAiOpen && state.readerItemId === readerRequestItemId ? $('#readerAiInput') : null)
+      ? (state.readerAiOpen && reader.itemId() === readerRequestItemId ? $('#readerAiInput') : null)
       : (listScopeIsCurrent() && $('#multiAiPanel').classList.contains('open') ? $('#chatInput') : null);
     if(input && !state.modalOpen) input.focus({preventScroll:true});
   }
@@ -763,12 +663,12 @@ async function send(text, options = {}){
 
 function citeJump(itemId, page){
   detail.select(itemId);
-  openReader(itemId);
+  reader.open(itemId);
   let tries = 0;
   (function step(){
     tries++;
-    if(!state.readerOpen) return;
-    if(pdfDocument.itemId() === itemId && navigation.goToPage(page)){
+    if(!reader.isOpen()) return;
+    if(reader.goToPage(itemId, page)){
       return;
     }
     if(tries < 120) setTimeout(step, 100);
@@ -804,7 +704,7 @@ function closeSettings(){
   state.modalOpen = false;
   renderModal();
   const opener = settingsOpener?.isConnected ? settingsOpener : $('.topacts [data-act="open-settings"]');
-  if(state.readerOpen && state.readerAiOpen) focusReaderAI();
+  if(state.readerAiOpen) focusReaderAI();
   else opener?.focus({preventScroll:true});
   settingsOpener = null;
 }
@@ -989,7 +889,7 @@ async function saveAISettings(button){
       if(state.modalMode === 'model') closeSettings();
       else renderModelSettings();
     }
-    if(state.readerOpen && state.readerAiOpen){
+    if(state.readerAiOpen){
       renderReaderAI();
       if(!state.modalOpen) focusReaderAI();
     }
@@ -1017,7 +917,7 @@ async function clearAIKey(button){
     }
     detail.render();
     renderMultiAI(currentListPapers());
-    if(state.readerOpen && state.readerAiOpen) renderReaderAI();
+    if(state.readerAiOpen) renderReaderAI();
     toast('已清除模型 Key');
   }catch(err){
     toast('操作失败，请重试');
@@ -1188,7 +1088,7 @@ async function saveMetaFields(){
     if(!res.ok) throw new Error('http ' + res.status);
     toast('元数据已保存');
     await refreshPapers();
-    if(state.readerOpen) renderReaderSide();
+    if(reader.isOpen()) reader.renderSidebar();
     if(state.modalMode === 'meta' && state.metaItemId === p.id && state.modalOpen) closeMetaEdit();
   }catch(err){
     toast('保存失败，请重试');
@@ -1304,7 +1204,7 @@ async function fetchMeta(itemId){
   if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
   state.metaBusy = itemId;
   renderAll();
-  if(state.readerOpen) renderReaderSide();
+  if(reader.isOpen()) reader.renderSidebar();
   try{
     const res = await fetch('/api/items/' + encodeURIComponent(itemId) + '/metadata', {
       method: 'POST',
@@ -1325,7 +1225,7 @@ async function fetchMeta(itemId){
   }finally{
     state.metaBusy = null;
     renderAll();
-    if(state.readerOpen) renderReaderSide();
+    if(reader.isOpen()) reader.renderSidebar();
   }
 }
 
@@ -1832,7 +1732,7 @@ sidebarOverlay.addEventListener('change', event => {
 function setLibrary(store){
   library = store;
   library.subscribe(change => {
-    if(change === 'groups') readerTagPicker.syncGroups();
+    if(change === 'groups') reader.syncGroups();
   });
 }
 
@@ -1848,7 +1748,7 @@ function refreshGroups(){
 async function createGroupId(name, color){
   try{
     const group = await tagLibrary.createGroup(name, color);
-    readerTagPicker.rememberGroup(group.id);
+    reader.rememberGroup(group.id);
     return group.id;
   }catch(err){
     toast(esc(err instanceof TypeError ? '分组创建失败，请重试' : err.message));
@@ -1885,7 +1785,7 @@ async function moveTagGroup(dialog){
     library.moveTag(dialog.tagId, dialog.targetId);
     await refreshGroups();
     renderAll();
-    if(state.readerOpen) renderReaderSide();
+    if(reader.isOpen()) reader.renderSidebar();
     dialog.busy = false;
     closeDialog();
     toast('已将「' + esc(dialog.name) + '」移到「' + esc(dialog.targetName) + '」');
@@ -1945,7 +1845,7 @@ async function deletePaper(dialog){
     return;
   }
 
-  if(state.readerItemId === id) closeReader();
+  if(reader.itemId() === id) reader.close();
   try{ localStorage.removeItem('colophon:pos:' + id); }catch(err){ /* 隐私模式 */ }
   closeDialog();
   renderAll();
@@ -2032,7 +1932,7 @@ async function submitTagRename(dialog){
         dialog.focusTagId = targetId;
       }
       await refreshPapers();
-      if(state.readerOpen) renderReaderSide();
+      if(reader.isOpen()) reader.renderSidebar();
       dialog.busy = false;
       closeDialog();
       toast((result.target ? '已合并到标签「' : '已重命名为「') + esc(result.name) + '」');
@@ -2132,7 +2032,7 @@ function syncScope(ps){
 
 function renderAll(){
   const ps = currentListPapers();
-  readerNoteChanged = false;
+  reader.markNotesReconciled();
   const restoreDetailFocus = detail.reconcile(ps);
   syncScope(ps);
   searchWorkspace.render(ps);
@@ -2231,8 +2131,6 @@ document.addEventListener('click', function(e){
 
   if(act === 'multi-ai-open'){ openMultiAI(); }
   else if(act === 'multi-ai-close'){ closeMultiAI(); }
-  else if(act === 'reader-close'){ closeReader(); }
-  else if(act === 'reader-attach'){ $('#attachInput').click(); }
   else if(act === 'open-clean'){
     openClean();
     return;
@@ -2267,8 +2165,6 @@ document.addEventListener('click', function(e){
   else if(act === 'new-group'){
     openLibraryDialog('create-group', null, '');
   }
-  /* ---------- 阅读器里的打标签 ---------- */
-  else if(act === 'reader-tags'){ toggleReaderSide(); }
   else if(act === 'reader-ai-open'){ openReaderAI(); }
   else if(act === 'reader-ai-close'){ closeReaderAI(); }
   else if(act === 'reader-ai-quick'){
@@ -2287,9 +2183,9 @@ document.addEventListener('click', function(e){
   else if(act === 'cite'){
     if(state.multiAiOpen) closeMultiAI();
     const page = parseInt(el.dataset.page || '0', 10) || 0;
-    if(state.readerAiOpen && state.readerItemId === el.dataset.id){
+    if(state.readerAiOpen && reader.itemId() === el.dataset.id){
       closeReaderAI(false);
-      if(page > 0) navigation.goToPage(page);
+      if(page > 0) reader.goToPage(el.dataset.id, page);
       $('#readerBody').focus({preventScroll:true});
       return;
     }
@@ -2408,25 +2304,11 @@ document.addEventListener('change', function(e){
     try { localStorage.setItem('colophon:theme', theme); } catch(err) { /* 隐私模式 */ }
     return;
   }
-  if(e.target.id === 'attachInput'){
-    const id = state.readerOpen ? state.readerItemId : null;
-    const picked = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if(id && picked) attachPdfTo(id, picked);
-  }
 });
 
 document.addEventListener('input', function(e){
   if(e.target.id === 'tagRenameInput'){
     state.dialog.draft = e.target.value;
-    return;
-  }
-  if(e.target.id === 'readerNote'){
-    const p = readerPaper();
-    if(p && e.target.dataset.itemId === p.id && canEditReaderNote(p.id) && p.note !== e.target.value){
-      library.schedulePatch(p.id, {note_md:e.target.value});
-      readerNoteChanged = true;
-    }
     return;
   }
 });
@@ -2450,7 +2332,7 @@ document.addEventListener('keydown', function(e){
     }
     return;
   }
-  if(!state.modalOpen && !state.readerOpen && searchWorkspace.handleKey(e)) return;
+  if(!state.modalOpen && !reader.isOpen() && searchWorkspace.handleKey(e)) return;
   if(e.key === 'Escape' && state.modalOpen){
     if(e.isComposing || e.keyCode === 229) return;
     if(state.modalMode === 'transfer'){ transferPanel.close(); return; }
@@ -2477,27 +2359,9 @@ document.addEventListener('keydown', function(e){
     }
     if(e.target.closest('#readerAiPanel')) return;
   }
-  if(state.readerOpen && !state.modalOpen){
-    if(e.isComposing || e.keyCode === 229) return;
-    if(e.key === 'Escape'){
-      e.preventDefault();
-      if(readerTagPicker.handleEscape(e.target)) return;
-      if(e.target.matches('input,textarea,select')) e.target.blur();
-      else closeReader();
-      return;
-    }
-    if(e.target.closest('.reader-tags-pane') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if(navigation.handleKey(e)) return;
-    if((e.key === 't' || e.key === 'T') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
-      e.preventDefault();
-      toggleReaderSide();
-      return;
-    }
-    if((e.key === 'a' || e.key === 'A') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
-      e.preventDefault();
-      openReaderAI();
-      return;
-    }
+  if(reader.isOpen() && !state.modalOpen){
+    reader.handleKey(e);
+    return;
   }
   if(state.modalOpen && (['transfer','delete-paper','tag-rename','meta-refresh','meta'].includes(state.modalMode) || state.dialog?.kind === 'delete-tag' || isTagMoveDialog())){
     if(e.key === 'Tab'){
@@ -2517,13 +2381,13 @@ document.addEventListener('keydown', function(e){
     }
     return;
   }
-  if(!state.modalOpen && !state.readerOpen && e.key === 'Escape' && !e.isComposing){
+  if(!state.modalOpen && e.key === 'Escape' && !e.isComposing){
     if(detail.closeMetadataMenu()) return;
     if(searchWorkspace.filtersOpen()){ searchWorkspace.setFiltersOpen(false); return; }
     if(state.multiAiOpen){ closeMultiAI(); return; }
     if(detail.isOpen()){ detail.close(); return; }
   }
-  if(e.key === '/' && !state.modalOpen && !state.readerOpen && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
+  if(e.key === '/' && !state.modalOpen && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)){
     e.preventDefault();
     $('#search').focus();
   }
@@ -2540,211 +2404,6 @@ document.addEventListener('keydown', function(e){
     return;
   }
 });
-
-/* ============================================================
-   PDF 阅读器（只读，不做批注）
-   ============================================================ */
-const pdfDocument = createPdfDocument({getPdfJs:() => window.pdfjsLib});
-const pdfPages = createPdfPages({body:$('#readerBody'), pdfJs:() => window.pdfjsLib});
-const navigation = createPdfNavigation({root:$('#reader'), pages:pdfPages, storage:{
-  getItem(key){ try{ return localStorage.getItem(key); }catch(err){ return null; } },
-  setItem(key, value){ try{ localStorage.setItem(key, value); }catch(err){ /* 隐私模式 */ } },
-}});
-
-function setReaderLoading(on, text){
-  const el = $('#readerLoading');
-  if(!el) return;
-  if(text) el.textContent = text;
-  el.classList.toggle('show', !!on);
-}
-
-function destroyPdf(){
-  navigation.clear();
-  pdfDocument.release();
-}
-
-function documentPageUrl(item){
-  const resolver = /^https?:\/\/(?:dx\.)?doi\.org\//i;
-  const doiValue = (item.doi || '').trim().replace(/^doi\s*:\s*/i, '');
-  try{
-    const doi = resolver.test(doiValue) ? decodeURIComponent(new URL(doiValue).pathname.slice(1)) : doiValue;
-    if(/^10\.\d{4,9}\/[^\s\x00-\x1f\x7f]+$/i.test(doi) && !/(?:^|\/)\.{1,2}(?:\/|$)/.test(doi)){
-      return 'https://doi.org/' + doi.split('/').map(encodeURIComponent).join('/');
-    }
-  }catch(err){ /* 无法解析的 DOI 不阻断其他入口 */ }
-
-  const savedUrl = (item.url || '').trim();
-  if(/^https?:\/\//i.test(savedUrl)){
-    try{
-      const url = new URL(savedUrl);
-      if(!url.username && !url.password) return url.href;
-    }catch(err){ /* 没有可用的文献页地址 */ }
-  }
-
-  const arxiv = (item.arxivId || '').trim()
-    .replace(/^(?:arxiv\s*:\s*|https?:\/\/arxiv\.org\/(?:abs|pdf)\/)/i, '')
-    .replace(/\.pdf$/i, '');
-  if(/^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?$/i.test(arxiv)){
-    return 'https://arxiv.org/abs/' + arxiv;
-  }
-  return '';
-}
-
-function documentSearchUrl(item){
-  const title = (item.title || '').trim().replace(/\s+/g, ' ');
-  if(!title) return '';
-  const firstAuthor = (item.authors?.[0] || '').trim();
-  const qualifier = title.length < 24 ? firstAuthor || item.year : '';
-  const query = qualifier ? title + ' ' + qualifier : title;
-  return 'https://www.bing.com/search?' + new URLSearchParams({q:query});
-}
-
-function readerMissing(item){
-  destroyPdf();
-  const page = documentPageUrl(item);
-  const search = documentSearchUrl(item);
-  const link = (url, label, cssClass) =>
-    '<a class="' + cssClass + '" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' +
-      label + ' <span aria-hidden="true">↗</span></a>';
-  const body = $('#readerBody');
-  body.classList.add('blank');
-  body.innerHTML =
-    '<div class="rmissing">' +
-      '<div class="em">▤</div>' +
-      '<p>这条文献缺少 PDF。<br>下载后，选择本地 PDF 文件补到这条文献。</p>' +
-      '<div class="rmissing-actions">' +
-        (page ? link(page, '打开文献页', 'btn primary') : '') +
-        (search && !page ? link(search, '搜索文献', 'btn primary') : '') +
-        '<button class="btn' + (page || search ? '' : ' primary') + '" data-act="reader-attach">选择 PDF 文件</button>' +
-        (page && search ? link(search, '按标题搜索', 'linkbtn') : '') +
-      '</div>' +
-    '</div>';
-  setReaderLoading(false);
-}
-
-let readerOpener = null;
-let readerOpenerPanel = null;
-let readerRevision = 0;
-let readerNoteChanged = false;
-
-function openReader(itemId, opener = document.activeElement){
-  const p = library.getPaper(itemId);
-  if(!p) return;
-  if(!state.readerOpen){
-    readerOpener = opener instanceof HTMLElement ? opener : null;
-    readerOpenerPanel = readerOpener?.closest('#detail, #papers');
-  }
-  if(state.readerAiOpen) closeReaderAI(false);
-  if(state.readerItemId !== p.id){
-    readerRevision++;
-    $('#readerAiPanel').replaceChildren();
-    readerTagPicker.resetEditor();
-  }
-  state.readerOpen = true;
-  state.readerItemId = p.id;
-  $('#reader').hidden = false;
-  $('#readerTitle').innerHTML =
-    '<span>' + esc(p.title || '未命名') + '</span>' +
-    (p.fileName ? '<span class="rname">' + esc(p.fileName) + '</span>' : '');
-  renderReaderSide();
-  renderReaderAI();
-
-  if(!p.hasFile) readerMissing(p);
-  else if(pdfDocument.itemId() !== p.id) loadPdf(p);
-
-  $('#readerBody').focus({preventScroll:true});
-}
-
-function closeReader(){
-  if(!state.readerOpen) return;
-  state.readerOpen = false;
-  readerTagPicker.resetEditor();
-  state.readerItemId = null;
-  closeReaderAI(false);
-  state.readerAiPendingScroll = false;
-  $('#reader').hidden = true;
-  const body = $('#readerBody');
-  body.innerHTML = '';
-  body.classList.remove('blank');
-  setReaderLoading(false);
-  destroyPdf();
-  $('#readerSide .reader-tags-pane').replaceChildren();
-  // Notes participate in search. Reconcile results before restoring the reader opener.
-  if(readerNoteChanged) renderAll();
-  const {act, id} = readerOpener?.dataset || {};
-  const replacement = act && id && $$('[data-act][data-id]', readerOpenerPanel || document).find(button =>
-    button.dataset.act === act && button.dataset.id === id && button.getClientRects().length && !button.closest('[inert]'));
-  const target = readerOpener?.getClientRects().length ? readerOpener : replacement;
-  readerOpener = null;
-  readerOpenerPanel = null;
-  if(target && target !== document.body && !target.closest('[inert]')) target.focus({preventScroll:true});
-  else focusWorkspaceTitle();
-}
-
-async function loadPdf(p){
-  destroyPdf();
-  $('#readerNoteSection')?.setAttribute('hidden', '');
-  const body = $('#readerBody');
-  body.innerHTML = '';
-  body.classList.remove('blank');
-  setReaderLoading(true, '正在载入 PDF…');
-  const operation = pdfDocument.load(p.id, (doc, isCurrent) => navigation.mount(doc, p.id, isCurrent));
-  const status = await operation.ready;
-  if(!operation.isCurrent()) return;
-  if(status === 'ready'){
-    navigation.restorePosition();
-    setReaderLoading(false);
-    $('#readerNoteSection')?.toggleAttribute('hidden', !canEditReaderNote(p.id));
-  }else if(status === 'missing'){
-    readerMissing(p);
-  }else{
-    destroyPdf();
-    setReaderLoading(false);
-    body.classList.add('blank');
-    body.innerHTML = status === 'unavailable'
-      ? '<div class="rmissing"><div class="em">⚠</div><p>PDF 组件没有加载成功。<br>请确认 web/vendor/pdfjs/ 下的文件存在。</p></div>'
-      :
-      '<div class="rmissing">' +
-        '<div class="em">⚠</div>' +
-        '<p>这个 PDF 打不开。文件可能已损坏，或已不在原来的位置。</p>' +
-        '<button class="btn" data-act="reader-close">关闭</button>' +
-      '</div>';
-  }
-}
-
-async function attachPdfTo(itemId, file){
-  if(!file) return;
-  if(!library.isOnline()){ toast('未连接本地服务，无法上传 PDF'); return; }
-  if(!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf'){ toast('只接受 PDF 文件'); return; }
-  const fd = new FormData();
-  fd.append('file', file, file.name);
-  // Opening a different reader or starting another upload invalidates UI work from this request.
-  const revision = ++readerRevision;
-  const isCurrent = () => state.readerOpen && state.readerItemId === itemId && readerRevision === revision;
-  setReaderLoading(true, '正在上传…');
-  try{
-    const res = await fetch('/api/items/' + encodeURIComponent(itemId) + '/file', { method:'POST', body: fd });
-    if(!res.ok) throw new Error('http ' + res.status);
-    const data = await res.json();
-    const duplicate = data.status === 'duplicate' && data.item_id && data.item_id !== itemId;
-    const targetId = duplicate ? data.item_id : itemId;
-    if(!duplicate || !library.getPaper(targetId)?.hasFile) await refreshPapers();
-    if(!isCurrent()) return;
-
-    const target = library.getPaper(targetId);
-    if(!target?.hasFile){
-      setReaderLoading(false);
-      toast(duplicate ? '这个 PDF 已属于另一条文献，但暂时无法打开。' : '上传后没有找到这个文件');
-      return;
-    }
-    openReader(targetId);
-    if(duplicate) toast('这个文件已经在库里的另一条上，已跳过去');
-  }catch(err){
-    if(!isCurrent()) return;
-    setReaderLoading(false);
-    toast('上传失败，请检查本地服务是否在运行');
-  }
-}
 
 /* ============================================================
    与后端同步
@@ -2791,34 +2450,26 @@ async function boot(){
 export {
   boot,
   esc as escapeHTML,
-  readerTagPickerOptions,
   setTagLibrary,
-  setReaderTagPicker,
   setUpdateSettings,
   setLibrary,
   showSaveFailure,
 };
 
-function readerTagPickerOptions(tagLibraryApi){
+export function readerOptions(){
   return {
-    root:$('#readerSide'),
-    getTagTree:() => ({groups:library.getTagTree().groups, unfiled:library.getTagTree().unfiled}),
-    findGroupDef,
     escapeHTML:esc,
-    getPaper:readerPaper,
-    isOnline:() => library.isOnline(),
-    createGroup:(name, color) => tagLibraryApi.createGroup(name, color),
-    persistTag:(itemId, name, options) => tagLibraryApi.writePaperTag(itemId, name, options),
-    renderSide:renderReaderSide,
-    renderLibrary:() => {
-      renderAll();
-      if(state.readerOpen) renderReaderSide();
+    notify:toast,
+    refreshPapers,
+    renderLibrary:renderAll,
+    focusWorkspaceTitle,
+    openTagLibrary:() => openSettings('tags'),
+    onItemChange:() => {
+      $('#readerAiPanel').replaceChildren();
+      state.readerAiPendingScroll = false;
+      renderReaderAI();
     },
-    showError:message => toast(esc(message)),
-    toggleStar:itemId => tagLibraryApi.toggleStar(itemId),
-    openLibrary:() => {
-      closeReader();
-      openSettings('tags');
-    },
+    closeAI:restoreFocus => { if(state.readerAiOpen) closeReaderAI(restoreFocus); },
+    openAI:openReaderAI,
   };
 }

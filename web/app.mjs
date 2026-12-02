@@ -2,7 +2,7 @@
  * 装配独立功能模块，并启动仍在渐进迁移中的页面功能。
  */
 import {createUpdateSettings} from './features/settings/update.mjs';
-import {createReaderTagPicker} from './features/reader/tag-picker.mjs';
+import {createReader} from './features/reader/reader.mjs';
 import {createLibrary} from './library/store.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
@@ -25,18 +25,20 @@ import * as legacy from './legacy.mjs';
   const searchWorkspace = createSearchWorkspace({library, searchModel:search, ...legacy.searchWorkspaceOptions()});
   legacy.setSearchWorkspace(search, searchWorkspace);
   legacy.setDetailPanel(createDetailPanel({library, ...legacy.detailPanelOptions()}));
-  const readerTagPicker = createReaderTagPicker({
-    ...legacy.readerTagPickerOptions(tagLibrary),
-    storage: {
-      getItem(key) {
-        try { return window.localStorage.getItem(key); } catch (error) { return null; }
-      },
-      setItem(key, value) {
-        try { window.localStorage.setItem(key, value); } catch (error) { /* Storage is optional. */ }
-      },
+  const storage = {
+    getItem(key) {
+      try { return window.localStorage.getItem(key); } catch (error) { return null; }
     },
-  });
-  legacy.setReaderTagPicker(readerTagPicker);
+    setItem(key, value) {
+      try { window.localStorage.setItem(key, value); } catch (error) { /* Storage is optional. */ }
+    },
+    removeItem(key) {
+      try { window.localStorage.removeItem(key); } catch (error) { /* Storage is optional. */ }
+    },
+  };
+  const reader = createReader({root:document.querySelector('#reader'), library, tags:tagLibrary,
+    request, storage, ...legacy.readerOptions()});
+  legacy.setReader(reader);
   const updateSettings = createUpdateSettings({flushPendingWrites:library.flushPendingWrites});
   legacy.setUpdateSettings(updateSettings);
   const transfer = legacy.transferOptions();

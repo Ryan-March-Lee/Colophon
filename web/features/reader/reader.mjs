@@ -1,0 +1,199 @@
+import {createPdfDocument} from './pdf-document.mjs';
+import {createPdfPages} from './pdf-pages.mjs';
+import {createPdfNavigation} from './navigation.mjs';
+import {createReaderSidebar} from './sidebar.mjs';
+import {missingPdfHTML} from './missing-pdf.mjs';
+
+export function createReader({root, library, tags, storage, request, escapeHTML:esc, notify,
+  refreshPapers, renderLibrary, focusWorkspaceTitle, openTagLibrary, onItemChange, closeAI, openAI}) {
+  const document = root.ownerDocument;
+  const body = root.querySelector('#readerBody');
+  const loading = root.querySelector('#readerLoading');
+  const fileInput = root.querySelector('#attachInput');
+  const pdfJs = () => document.defaultView.pdfjsLib;
+  const pdf = createPdfDocument({getPdfJs:pdfJs});
+  const pages = createPdfPages({body, pdfJs});
+  const navigation = createPdfNavigation({root, pages, storage});
+  let itemId = null, opener = null, openerPanel = null;
+  let uploadRevision = 0;
+  let operation = null;
+  const getPaper = () => itemId === null ? null : library.getPaper(itemId);
+  const canEditNote = id => id != null && itemId === id && pdf.itemId() === id && navigation.hasPages();
+  const sidebar = createReaderSidebar({
+    root, library, tags, storage, escapeHTML:esc, getPaper, canEditNote,
+    onLayoutChange:() => { if (pdf.itemId() === itemId) navigation.layoutChanged(); },
+    onHide:() => closeAI(false),
+    renderLibrary:() => { renderLibrary(); sidebar.render(); },
+    showError:message => notify(esc(message)),
+    openLibrary:() => { close(); openTagLibrary(); },
+  });
+
+  function setLoading(on, text) {
+    if (text) loading.textContent = text;
+    loading.classList.toggle('show', on);
+  }
+
+  function releasePdf() {
+    operation = null;
+    navigation.clear();
+    pdf.release();
+  }
+
+  function showMissing(paper) {
+    releasePdf();
+    body.classList.add('blank');
+    body.innerHTML = missingPdfHTML(paper, esc);
+    sidebar.syncNoteVisibility();
+    setLoading(false);
+  }
+
+  function loadPdf(paper) {
+    releasePdf();
+    body.classList.remove('blank');
+    sidebar.syncNoteVisibility();
+    setLoading(true, '正在载入 PDF…');
+    const task = pdf.load(paper.id, (doc, isCurrent) => navigation.mount(doc, paper.id, isCurrent));
+    const ready = task.ready.then(status => {
+      if (!task.isCurrent()) return false;
+      if (status === 'ready') {
+        navigation.restorePosition();
+        setLoading(false);
+        sidebar.syncNoteVisibility();
+        return true;
+      }
+      if (status === 'missing') {
+        showMissing(paper);
+      } else {
+        releasePdf();
+        setLoading(false);
+        body.classList.add('blank');
+        body.innerHTML = status === 'unavailable'
+          ? '<div class="rmissing"><div class="em">⚠</div><p>PDF 组件没有加载成功。<br>请确认 web/vendor/pdfjs/ 下的文件存在。</p></div>'
+          : '<div class="rmissing"><div class="em">⚠</div>' +
+            '<p>这个 PDF 打不开。文件可能已损坏，或已不在原来的位置。</p>' +
+            '<button class="btn" data-act="reader-close">关闭</button></div>';
+      }
+      return false;
+    });
+    operation = {ready};
+  }
+
+  function open(id, anchor = document.activeElement, tagging = false) {
+    const paper = library.getPaper(id);
+    if (!paper) return;
+    if (itemId === null) {
+      opener = anchor instanceof document.defaultView.HTMLElement ? anchor : null;
+      openerPanel = opener?.closest('#detail, #papers');
+    }
+    closeAI(false);
+    if (itemId !== id) {
+      uploadRevision++;
+      releasePdf();
+      sidebar.resetEditor();
+    }
+    itemId = id;
+    root.hidden = false;
+    root.querySelector('#readerTitle').innerHTML = '<span>' + esc(paper.title || '未命名') + '</span>' +
+      (paper.fileName ? '<span class="rname">' + esc(paper.fileName) + '</span>' : '');
+    if (tagging) sidebar.show();
+    sidebar.render();
+    onItemChange();
+    if (!paper.hasFile) showMissing(paper);
+    else if (!operation) loadPdf(paper);
+    body.focus({preventScroll:true});
+  }
+
+  function close() {
+    if (itemId === null) return;
+    itemId = null;
+    uploadRevision++;
+    closeAI(false);
+    onItemChange();
+    root.hidden = true;
+    body.classList.remove('blank');
+    setLoading(false);
+    releasePdf();
+    sidebar.clear();
+    // Notes participate in search. Reconcile results before restoring the reader opener.
+    if (sidebar.hasNoteChanges()) renderLibrary();
+    const {act, id} = opener?.dataset || {};
+    const isFocusable = element => element && element !== document.body && element.getClientRects().length &&
+      !element.closest('[inert]');
+    const replacement = act && id && [...(openerPanel || document).querySelectorAll('[data-act][data-id]')]
+      .find(button => button.dataset.act === act && button.dataset.id === id && isFocusable(button));
+    const target = isFocusable(opener) ? opener : replacement;
+    opener = openerPanel = null;
+    if (target) target.focus({preventScroll:true});
+    else focusWorkspaceTitle();
+  }
+
+  async function attachPdf(id, file) {
+    if (!library.isOnline()) { notify('未连接本地服务，无法上传 PDF'); return; }
+    if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { notify('只接受 PDF 文件'); return; }
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const revision = ++uploadRevision;
+    const isCurrent = () => itemId === id && uploadRevision === revision;
+    setLoading(true, '正在上传…');
+    try {
+      const res = await request('/api/items/' + encodeURIComponent(id) + '/file', {method:'POST', body:form});
+      if (!res.ok) throw new Error('http ' + res.status);
+      const data = await res.json();
+      const duplicate = data.status === 'duplicate' && data.item_id && data.item_id !== id;
+      const targetId = duplicate ? data.item_id : id;
+      if (!duplicate || !library.getPaper(targetId)?.hasFile) await refreshPapers();
+      if (!isCurrent()) return;
+      if (!library.getPaper(targetId)?.hasFile) {
+        setLoading(false);
+        notify(duplicate ? '这个 PDF 已属于另一条文献，但暂时无法打开。' : '上传后没有找到这个文件');
+        return;
+      }
+      open(targetId);
+      if (duplicate) notify('这个文件已经在库里的另一条上，已跳过去');
+    } catch (error) {
+      if (!isCurrent()) return;
+      setLoading(false);
+      notify('上传失败，请检查本地服务是否在运行');
+    }
+  }
+
+  root.addEventListener('click', event => {
+    const action = event.target.closest('[data-act]')?.dataset.act;
+    if (action === 'reader-close') close();
+    if (action === 'reader-attach') fileInput.click();
+  });
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (itemId !== null && file) attachPdf(itemId, file);
+  });
+
+  function handleKey(event) {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (sidebar.handleEscape(event.target)) return;
+      if (event.target.matches('input,textarea,select')) event.target.blur();
+      else close();
+      return;
+    }
+    if (event.target.closest('.reader-tags-pane') || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (navigation.handleKey(event)) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+    if (event.key === 't' || event.key === 'T') { event.preventDefault(); sidebar.toggle(); }
+    if (event.key === 'a' || event.key === 'A') { event.preventDefault(); openAI(); }
+  }
+
+  return {
+    open, close, getPaper, handleKey,
+    isOpen:() => itemId !== null,
+    itemId:() => itemId,
+    renderSidebar:sidebar.render,
+    showSidebar:sidebar.show,
+    markNotesReconciled:sidebar.markNotesReconciled,
+    syncGroups:sidebar.syncGroups,
+    rememberGroup:sidebar.rememberGroup,
+    // Temporary adapter for legacy citation navigation.
+    goToPage:(id, page) => itemId === id && navigation.goToPage(page),
+  };
+}
