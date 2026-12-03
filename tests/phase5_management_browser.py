@@ -1,0 +1,326 @@
+"""Exercise management panels against a temporary library and a simulated desktop bridge."""
+
+from playwright.sync_api import expect
+
+from phase2_transfer_browser import items, main
+from phase4_reader_browser import action, open_pdf, ready, seed
+
+
+def section(page, name):
+    page.locator(f'.settings-nav [data-section="{name}"]').click()
+
+
+def settings(page, name):
+    action(page, 'open-settings', 'header').click()
+    section(page, name)
+
+
+def tag_checks(page, ids):
+    tag_id = next(paper for paper in items(page) if paper['id'] == ids['Alpha'])['topicIds'][0]
+    source = f'[data-id="{tag_id}"]'
+    action(page, 'tag-toggle', '#filterzone').click()
+    settings(page, 'tags')
+    action(page, 'new-group').click()
+    page.locator('#libNewGroupName').fill('Fixture group')
+    page.locator('#libNewGroupName').press('Enter')
+    group = page.locator('.libgroup').filter(has_text='Fixture group')
+    expect(group).to_contain_text('空组')
+    group_id = group.get_attribute('data-tag-drop')
+
+    definition = action(page, 'tag-def').and_(page.locator(source))
+    definition.click()
+    page.locator('#tagDefInput').fill('Fixture definition')
+    action(page, 'dialog-confirm').click()
+    expect(definition).to_be_focused()
+    definition.click()
+    expect(page.locator('#tagDefInput')).to_have_value('Fixture definition')
+    page.keyboard.press('Escape')
+    expect(definition).to_be_focused()
+
+    handle = action(page, 'pick-tag-group').and_(page.locator(source))
+    drag = page.evaluate_handle('new DataTransfer()')
+    handle.dispatch_event('dragstart', {'dataTransfer': drag})
+    expect(group).to_have_class('libgroup lib-drop-ready')
+    handle.dispatch_event('dragend', {'dataTransfer': drag})
+    expect(group).to_have_class('libgroup')
+    handle.drag_to(group)
+    expect(page.locator('#libMoveImpact')).to_contain_text('Fixture group')
+    page.keyboard.press('Escape')
+    expect(handle).to_be_focused()
+    handle.click()
+    action(page, 'dialog-pick-group').click()
+    page.route('**/api/groups/assign', lambda route: route.fulfill(status=503), times=1)
+    action(page, 'dialog-confirm').click()
+    expect(page.get_by_role('alert')).to_contain_text('移动失败')
+    with page.expect_request('**/api/groups/assign') as moved:
+        action(page, 'dialog-confirm').click()
+    assert moved.value.post_data_json == {'tag_id': tag_id, 'group_id': group_id, 'expected_group_id': None}
+    expect(group.locator(source).first).to_be_visible()
+
+    assert page.request.post(f'/api/items/{ids["Alpha"]}/tags', data={
+        'facet': 'topic', 'name': 'Merge target', 'group_id': group_id,
+    }).ok
+    action(page, 'close-settings').click()
+    page.reload()
+    ready(page)
+    page.locator('#filterzone [data-act="tag-toggle"]').filter(has_text='Reader fixture').click()
+    settings(page, 'tags')
+
+    rename = action(page, 'tag-rename').and_(page.locator(source))
+    for confirm in (False, True):
+        rename.click()
+        page.locator('#tagRenameInput').fill('Merge target')
+        page.locator('#tagRenameInput').press('Enter')
+        expect(page.locator('#tagRenameTitle')).to_have_text('合并标签？')
+        if confirm:
+            page.get_by_role('button', name='确认合并').click()
+        else:
+            page.keyboard.press('Escape')
+            expect(rename).to_be_focused()
+    expect(rename).to_have_count(0)
+    action(page, 'close-settings').click()
+    expect(page.locator('#papers .paper')).to_have_count(3)
+    settings(page, 'tags')
+    action(page, 'del-tag').click()
+    expect(page.locator('#libDeleteImpact')).to_contain_text('3 篇文献')
+    page.route('**/api/tags/*?expected_count=*', lambda route: route.fulfill(status=503), times=1)
+    action(page, 'dialog-confirm').click()
+    expect(page.locator('#libDeleteImpact')).to_contain_text('删除失败')
+    action(page, 'dialog-confirm').click()
+    expect(action(page, 'del-tag')).to_have_count(0)
+    action(page, 'del-group').click()
+    action(page, 'dialog-confirm').click()
+    expect(group).to_have_count(0)
+    action(page, 'close-settings').click()
+    expect(page.locator('#filterzone [data-act="tag-toggle"]')).to_have_count(0)
+    search_create = action(page, 'new-group', '#filterzone')
+    search_create.click()
+    page.keyboard.press('Escape')
+    expect(search_create).to_be_focused()
+    search_create.click()
+    page.locator('#libNewGroupName').fill('Created from search')
+    action(page, 'dialog-confirm').click()
+    expect(page.locator('#modal')).to_be_hidden()
+    expect(search_create).to_be_focused()
+    assert any(group['name'] == 'Created from search' for group in page.request.get('/api/tags').json()['groups'])
+    print('Tags: empty group, definition, drag and cancel, move retry, merge and delete with live filters passed')
+
+
+def metadata_checks(page, ids):
+    item_id = ids['Alpha']
+    assert page.request.post(f'/api/items/{item_id}/tags', data={'facet': 'topic', 'name': 'Metadata fixture'}).ok
+    page.reload()
+    ready(page)
+    open_pdf(page, ids, 'Alpha')
+    edit = action(page, 'reader-edit-meta')
+    page.set_viewport_size({'width': 320, 'height': 680})
+    assert page.locator('#reader .rtop').evaluate('el => el.scrollWidth <= el.clientWidth')
+    page.set_viewport_size({'width': 1280, 'height': 720})
+    edit.click()
+    page.locator('#mfTitle').fill('Reader Alpha edited')
+    page.route(f'**/api/items/{item_id}/fields', lambda route: route.fulfill(status=503), times=1)
+    action(page, 'save-meta').click()
+    expect(page.locator('#toast')).to_contain_text('保存失败')
+    expect(page.locator('#mfTitle')).to_have_value('Reader Alpha edited')
+    action(page, 'save-meta').click()
+    expect(edit).to_be_focused()
+    expect(page.locator('#readerTitle')).to_contain_text('Reader Alpha edited')
+
+    url = f'**/api/items/{item_id}/metadata/refresh/preview'
+    deferred = []
+    page.route(url, lambda route: deferred.append(route), times=1)
+    refresh = action(page, 'reader-refresh-meta')
+    with page.expect_request(url):
+        refresh.click()
+    expect(page.get_by_text('正在抓取元数据…')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(refresh).to_be_focused()
+    preview = {'candidate': {'title': 'Reader Alpha refreshed'}, 'token': '0' * 64, 'found': True,
+               'changes': [{'field': 'title', 'before': 'Reader Alpha edited', 'after': 'Reader Alpha refreshed'}]}
+    deferred.pop().fulfill(json=preview)
+    expect(page.locator('#metadataRefreshTitle')).to_have_count(0)
+    action(page, 'reader-close').click()
+    page.route(url, lambda route: route.fulfill(json=preview), times=1)
+    page.locator('#detail .dmeta-menu summary').click()
+    action(page, 'refresh-meta', '#detail').click()
+    expect(page.locator('.meta-refresh-diff')).to_contain_text('Reader Alpha refreshed')
+    action(page, 'refresh-meta-confirm').click()
+    expect(page.get_by_role('alert')).to_contain_text('请核对更新后的差异')
+    action(page, 'refresh-meta-confirm').click()
+    expect(page.locator('#papers')).to_contain_text('Reader Alpha refreshed')
+    expect(page.locator('#detail .dmeta-menu summary')).to_be_focused()
+    assert next(paper for paper in items(page) if paper['id'] == item_id)['title'] == 'Reader Alpha refreshed'
+    print('Metadata: reader edit retry, canceled delayed preview, detail conflict and real SQLite update passed')
+
+
+def batch_checks(page, ids):
+    for name in ('Beta', 'Missing'):
+        assert page.request.patch(f'/api/items/{ids[name]}/fields', data={'year': None, 'venue': ''}).ok
+    page.goto('/#organize')
+    page.reload()
+    ready(page)
+    page.locator('#queue-review').click()
+    beta = page.locator(f'#papers [data-act="fetch-meta"][data-id="{ids["Beta"]}"]')
+    page.route(f'**/api/items/{ids["Beta"]}/metadata', lambda route: route.fulfill(status=503), times=1)
+    beta.click()
+    expect(page.locator('#toast')).to_contain_text('抓取失败')
+    expect(beta).to_be_enabled()
+    page.route(f'**/api/items/{ids["Beta"]}/metadata', lambda route: route.fulfill(
+        json={'ok': False, 'report': {'message': 'Fixture single lookup completed'}}), times=1)
+    beta.click()
+    expect(page.locator('#toast')).to_contain_text('Fixture single lookup completed')
+    page.locator('#search').fill('No matching titles')
+    requests = []
+
+    def queue(route):
+        requests.append(route)
+        if len(requests) > 1:
+            route.fulfill(status=503)
+
+    page.route('**/api/import/queue/fetch', queue)
+    with page.expect_request('**/api/import/queue/fetch'):
+        action(page, 'fetch-all').click()
+    expect(page.locator('#batchProgress')).to_contain_text('补全中 0/')
+    expect(action(page, 'fetch-all')).to_have_count(0)
+    requests[0].fulfill(json={'total': 1, 'completed': 1})
+    expect(page.locator('#toast')).to_contain_text('批量抓取中断，已处理 1/')
+    expect(action(page, 'fetch-all')).to_be_enabled()
+    assert len(requests) == 2
+    assert all(request.request.post_data_json['limit'] == 1 for request in requests)
+    page.unroute('**/api/import/queue/fetch', queue)
+    page.route('**/api/import/queue/fetch', lambda route: route.fulfill(json={'total': 1, 'completed': 0}))
+    action(page, 'fetch-all').click()
+    expect(page.locator('#toast')).to_contain_text('其余仍待补全')
+    print('Batch: unfiltered queue snapshot, repeat guard, partial failure and retry passed')
+
+
+def clean_checks(page, ids):
+    author = 'fixture.author@example.test'
+    for name in ('Alpha', 'Beta'):
+        assert page.request.post(f'/api/items/{ids[name]}/tags', data={'facet': 'author', 'name': author}).ok
+    org = 'Fixture Lab &amp; Systems'
+    assert page.request.patch(f'/api/items/{ids["Alpha"]}/fields', data={'orgs': [org]}).ok
+    page.goto('/')
+    ready(page)
+    settings(page, 'tags')
+    action(page, 'open-clean').click()
+    preview = page.get_by_role('button', name=f'打开 PDF：{author}')
+    preview.click()
+    picker = page.locator('.clean-pdf-picker')
+    expect(picker).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(preview).to_be_focused()
+    for title in ('Reader Alpha refreshed', 'Reader Beta'):
+        preview.click()
+        picker.get_by_role('button', name=title).click()
+        pdf = page.locator('#cleanPdfPreview')
+        expect(pdf.locator('canvas').first).to_be_visible()
+        page.keyboard.press('Shift+Tab')
+        assert pdf.evaluate('el => el.contains(document.activeElement)')
+        page.keyboard.press('Escape')
+        expect(pdf).to_have_count(0)
+        expect(preview).to_be_focused()
+    action(page, 'clean-apply-all').click()
+    expect(page.locator('.clean-confirm')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(preview).to_be_visible()
+    page.route('**/api/clean/apply', lambda route: route.fulfill(status=503), times=1)
+    page.get_by_role('button', name=f'应用：{org}').click()
+    expect(page.locator('#toast')).to_contain_text('应用失败')
+    page.get_by_role('button', name=f'应用：{org}').click()
+    expect(page.get_by_role('button', name=f'应用：{org}')).to_have_count(0)
+    action(page, 'clean-apply-all').click()
+    page.get_by_role('button', name='确认应用').click()
+    expect(preview).to_have_count(0)
+    page.keyboard.press('Escape')
+    expect(action(page, 'open-clean')).to_be_focused()
+    action(page, 'close-settings').click()
+    print('Cleanup: scan, two source PDFs, native dialog focus, cancel, individual retry and batch apply passed')
+
+
+def settings_checks(page):
+    opener = action(page, 'open-settings', 'header')
+    opener.click()
+    page.locator('.theme-option').filter(has_text='夜间').click()
+    page.keyboard.press('Escape')
+    expect(opener).to_be_focused()
+    page.reload()
+    ready(page)
+    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    settings(page, 'model')
+    page.locator('#setModel').fill('fixture-model')
+    page.locator('#setKey').fill('sk-local-fixture')
+    action(page, 'save-settings').click()
+    expect(opener).to_be_focused()
+    assert page.request.get('/api/settings/ai').json()['hasKey']
+    settings(page, 'model')
+    action(page, 'clear-key').click()
+    expect(page.locator('#setKey')).to_be_focused()
+    assert not page.request.get('/api/settings/ai').json()['hasKey']
+    section(page, 'workspace')
+    expect(page.locator('#settings-workspace')).to_contain_text('Windows 桌面版')
+    section(page, 'update')
+    expect(page.locator('#update-status')).to_contain_text('Windows 安装版')
+
+    page.evaluate('''() => {
+      window.calls = {ready:0, status:0, start:0};
+      window.workspacePath = 'fixture/library';
+      window.pywebview = {api:{
+        workspace_ready:async () => { window.calls.ready++; return {}; },
+        workspace_info:async () => ({path:window.workspacePath}),
+        workspace_choose:async () => ({target:'fixture/new', bytes:1024, files:1, free:2048}),
+        workspace_start:async () => { window.calls.start++; return {error:'Fixture migration stopped'}; },
+        update_status:async () => ({version:'0.1.0', ...(++window.calls.status < 2 ?
+          {state:'downloading', received:50, size:100} : {state:'ready'})}),
+      }};
+      window.dispatchEvent(new Event('pywebviewready'));
+    }''')
+    expect(action(page, 'software-update')).to_have_text('重启并更新')
+    assert page.evaluate('window.calls.ready') == 1
+    section(page, 'workspace')
+    expect(page.locator('#settings-workspace')).to_contain_text('fixture/library')
+    action(page, 'workspace-choose').click()
+    expect(action(page, 'workspace-start')).to_be_focused()
+    action(page, 'workspace-cancel').click()
+    expect(action(page, 'workspace-choose')).to_be_focused()
+    assert page.evaluate('window.calls.start') == 0
+    action(page, 'workspace-choose').click()
+    action(page, 'workspace-start').click()
+    expect(page.locator('#settings-workspace')).to_contain_text('Fixture migration stopped')
+    assert page.evaluate('window.calls.start') == 1
+    page.evaluate("window.workspacePath = 'fixture/new'; window.dispatchEvent(new Event('colophon-workspace-updated'))")
+    expect(page.locator('#settings-workspace dd').first).to_have_text('fixture/new')
+    page.keyboard.press('Escape')
+    expect(opener).to_be_focused()
+    print('Settings: theme persistence, model save/clear, browser fallback, bridge events, migration confirm and update polling passed')
+
+
+def run(page, files):
+    page.set_default_timeout(7000)
+    errors = []
+    modules = {}
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    def record_module(response):
+        if '/static/' in response.url and response.status == 200:
+            modules[response.url.split('/static/')[-1]] = response.headers.get('content-type', '')
+
+    page.on('response', record_module)
+    page.goto('/')
+    ready(page)
+    ids = seed(page, files)
+    page.reload()
+    ready(page)
+    tag_checks(page, ids)
+    metadata_checks(page, ids)
+    batch_checks(page, ids)
+    clean_checks(page, ids)
+    settings_checks(page)
+    assert not errors, errors
+    for name in ('tags/dialogs', 'tags/view', 'metadata/single', 'metadata/batch', 'clean/panel',
+                 'clean/pdf-preview', 'settings/panel', 'settings/model', 'settings/workspace',
+                 'settings/desktop', 'settings/update'):
+        assert 'javascript' in modules.get(f'features/{name}.mjs', ''), name
+
+
+if __name__ == '__main__':
+    main(run, phase=5, description=__doc__)

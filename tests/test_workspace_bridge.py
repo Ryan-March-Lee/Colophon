@@ -1,8 +1,10 @@
+import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
+from app import workspace
 from app.updater import UpdateError
 from app.workspace_ui import WorkspaceBridge
 
@@ -60,6 +62,37 @@ class WorkspaceBridgeTests(unittest.TestCase):
         result = self.bridge.update_status()
         self.assertIn("error", result)
         self.updater.status.assert_not_called()
+
+    def test_workspace_confirmation_migrates_a_temporary_library(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            store = workspace.WorkspaceStore(root / 'settings')
+            source, target = root / 'source', root / 'target'
+            schema = Path(__file__).resolve().parents[1] / 'app' / 'schema.sql'
+            store.select(source, existing=False, schema=schema)
+            (source / 'files').mkdir()
+            (source / 'files' / 'fixture.pdf').write_bytes(b'fixture')
+            bridge = WorkspaceBridge(store, source, self.bridge._url, '', self.stop, self.updater)
+            bridge._window = self.bridge._window
+            bridge._window.create_file_dialog.side_effect = [None, [str(target)]]
+            self.assertEqual(bridge.workspace_choose(), {})
+            self.assertNotIn('job', store.load())
+            self.assertEqual(bridge.workspace_choose()['target'], str(target))
+            self.assertEqual(bridge.workspace_start(), {})
+            bridge._window.destroy.assert_called_once_with()
+            workspace.migrate(store, store.load(), lambda **_progress: None, self.stop.is_set)
+            self.assertTrue((source / 'library.db').exists())
+            self.assertEqual((target / 'files' / 'fixture.pdf').read_bytes(), b'fixture')
+
+            restarted = WorkspaceBridge(store, target, bridge._url, '', self.stop, self.updater)
+            restarted._window = bridge._window
+            self.assertEqual(restarted.workspace_info()['path'], str(target))
+            self.assertEqual(restarted.workspace_ready(), {})
+            restarted._cleanup_thread.join(timeout=10)
+            self.assertFalse(restarted._cleanup_thread.is_alive())
+            self.assertNotIn('job', store.load())
+            self.assertFalse((source / 'library.db').exists())
+            restarted._window.run_js.assert_called_once()
 
 
 if __name__ == "__main__":

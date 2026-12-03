@@ -91,3 +91,15 @@ python tests/phase4_reader_browser.py
 The script creates two multi-page PDFs in a temporary library and uses a local OpenAI-compatible test server, so no external model or credentials are needed. It checks missing and damaged files, canvas cleanup, text copying, page navigation, scrolling, pointer zoom, fit width, rotation, viewport resize, saved position, and note focus. The AI checks cover a delayed single-paper answer while another paper is open, model errors, focus restoration, persisted list conversation recovery, and citations to both open and unloaded PDFs. The delayed PDF test completes an old load after the same paper has been reopened and verifies that the canceled citation cannot change its page. The script also checks JavaScript MIME types and the PDF Worker response. Rerun phase 3 for scope changes during pending list requests, sidebar writes, and PDF attachment races.
 
 The phase 4 review adds keyboard checks in both directions and verifies focus return from model settings to single-paper AI, then to the reader and its launcher. It also verifies that same-scope list drafts survive reopening and redraws, and that single-paper messages scroll to new answers and preserve their reading position when reopened. `node --test tests/ai_conversation.test.mjs` checks that malformed HTTP 200 responses preserve the conversation ID in both modes and that stale requests remove their pending turn. Separately, closing the reader while the PDF HTTP response is still pending can emit `Worker was terminated` from the bundled PDF.js worker; this differs from the citation regression, which delays page preparation after the document has loaded.
+
+## Phase 5 management checks
+
+Use the same Playwright setup as phase 2. Run from the repository root:
+
+```powershell
+python tests/phase5_management_browser.py
+python -m unittest discover -s tests -p test_workspace_bridge.py -v
+node --test tests/library_writes.test.mjs
+```
+
+The browser script uses a temporary library to check group creation, tag definitions, drag and move confirmation, merge and deletion, and live tag filters. It verifies metadata editing and refresh from the reader and details, canceled and conflicting previews, and interrupted batch fetches. It also exercises cleanup with real PDFs, nested Tab/Escape and focus restoration, single and batch writes, theme persistence, and setting and clearing a fixture model key. A simulated desktop bridge covers browser fallback, workspace selection and confirmation, bridge events, and update status polling. The Python bridge test migrates a temporary library and verifies startup confirmation and old-copy cleanup. The Node write-queue test verifies that a failed save prevents invoking the installer.
