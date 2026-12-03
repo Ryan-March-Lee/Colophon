@@ -129,10 +129,9 @@ test('failed save blocks update install; retry drains edits made during flush', 
     isDeleted:() => false,
     onSaveError:() => {},
   });
-  globalThis.document = {querySelector:() => null};
-  globalThis.window = {pywebview:{api:{update_install:async () => { installs++; return {}; }}}};
-  t.after(() => { delete globalThis.document; delete globalThis.window; });
-  const update = createUpdateSettings({flushPendingWrites:queue.flushPendingWrites});
+  const root = {querySelector:() => null, addEventListener() {}};
+  const desktop = {async call(method) { assert.equal(method, 'update_install'); installs++; return {}; }};
+  const update = createUpdateSettings({root, desktop, flushPendingWrites:queue.flushPendingWrites});
   queue.schedulePatch('paper', {note_md:'first'});
   const first = update.handleAction('install');
   await Promise.resolve();

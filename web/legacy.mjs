@@ -1,8 +1,7 @@
 /* ============================================================
    数据：全部从 /api/items 读取；连不上就显示重连提示，没有演示数据
    ============================================================ */
-import * as Retrieval from './retrieval.mjs';
-import {tagColor} from './library/tag-color.mjs';
+import {settingsIcon} from './features/settings/panel.mjs';
 let library;
 let searchModel;
 let searchWorkspace;
@@ -10,6 +9,7 @@ let detail;
 let reader;
 let listQuestions;
 let readerQuestions;
+let management;
 
 
 /* ============================================================
@@ -18,18 +18,53 @@ let readerQuestions;
 const $  = (s, el=document) => el.querySelector(s);
 const $$ = (s, el=document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fieldLabel = k => ({title:'标题', authors:'作者', year:'年份', venue:'期刊 / 会议', orgs:'单位', abstract:'摘要'}[k] || k);
+const nestedModal = () => $('dialog.modal-card[open]');
 const state = {
   modalOpen:false,
-  modalMode:'tags',
-  metaItemId:null,
-  metaEditFromDetail:false,
-  metaRefresh:null,
-  metaBusy:null,
-  batchProgress:null,
-  ai:{baseUrl:'', model:'', hasKey:false, keyHint:''},
-  clean:null,         // 数据清洗的扫描结果与待处理记录
+  modalMode:null,
 };
+let managementPanel = null;
+
+export function setManagement(controllers){ management = controllers; }
+export function setReader(controller){ reader = controller; }
+
+export function managementOptions(){
+  return {
+    escapeHTML:esc, notify:toast, refreshPapers, renderLibrary:renderAll,
+    focusWorkspaceTitle,
+    dialog:{
+      root:$('#modal'),
+      isOpen:panel => state.modalMode === 'management' && managementPanel === panel,
+      open(panel){
+        if(managementPanel !== panel) $('#modal').replaceChildren();
+        managementPanel = panel;
+        state.modalMode = 'management';
+        state.modalOpen = true;
+        renderModal();
+      },
+      close(panel){
+        if(managementPanel !== panel) return;
+        managementPanel = null;
+        state.modalMode = null;
+        state.modalOpen = false;
+        renderModal();
+      },
+    },
+    focusMetadata:(id, opener) => {
+      if(opener?.isConnected) opener.focus({preventScroll:true});
+      else if(reader.itemId() === id) $('#readerBody').focus({preventScroll:true});
+      else if(detail.selectedId() === id) detail.focusMetadataAction(id);
+      else focusWorkspaceTitle();
+    },
+    restoreSettingsFocus(opener){
+      if(readerQuestions.isOpen()) readerQuestions.focus();
+      else if(opener?.isConnected) opener.focus({preventScroll:true});
+      else $('.topacts [data-act="open-settings"]')?.focus({preventScroll:true});
+    },
+    renderReader:() => { if(reader.isOpen()) reader.renderSidebar(); },
+    renderReaderQuestions:() => { if(readerQuestions.isOpen()) readerQuestions.render(); },
+  };
+}
 export function setSearchWorkspace(model, workspace){
   searchModel = model;
   searchWorkspace = workspace;
@@ -41,8 +76,12 @@ export function searchWorkspaceOptions(){
     notify:toast,
     hooks:{
       selectedId:() => detail.selectedId(),
-      getBatchProgress:() => state.batchProgress,
-      getMetadataBusy:() => state.metaBusy,
+      getBatchProgress:() => management.batch.progress(),
+      getMetadataBusy:() => management.metadata.busyItem(),
+      createGroup:opener => management.tags.createGroup(opener),
+      fetchAllMissing:() => management.batch.run(),
+      fetchMetadata:id => management.metadata.fetch(id),
+      editMetadata:(id, opener) => management.metadata.edit(id, false, opener),
       onListRendered:() => detail.measure(true),
       isModalOpen:() => state.modalOpen,
       onFiltersToggle:syncWorkspaceFocus,
@@ -75,8 +114,8 @@ export function detailPanelOptions(){
       notify:toast,
       openReader:(itemId, opener, tagging) => reader.open(itemId, opener, tagging),
       confirmDelete:openDeletePaperDialog,
-      editMetadata:id => openMetaEdit(id, true),
-      refreshMetadata:openMetadataRefresh,
+      editMetadata:id => management.metadata.edit(id, true),
+      refreshMetadata:id => management.metadata.preview(id),
     },
   };
 }
@@ -88,823 +127,6 @@ function toast(msg){
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
-}
-
-/* ============================================================
-   渲染：详情
-   ============================================================ */
-function findGroupDef(id){
-  return library.findGroup(id);
-}
-
-function findTagById(id){
-  return library.findTag(id);
-}
-
-/* ---------- 确认 / 归组弹层 ---------- */
-async function openTagDefDialog(tagId, name){
-  // 先取一次最新标签树：弹层里的预填必须是库里的值，
-  // 否则一个过期的空定义会把用户之前写的定义覆盖掉。
-  await refreshGroups();
-  const hit = findTagById(tagId);
-  const def = (hit && hit.tag && hit.tag.definition) || '';
-  state.modalMode = 'tag-def';
-  state.modalOpen = true;
-  state.dialog = { kind: 'tag-def', tagId: tagId, name: name, definition: def };
-  renderModal();
-}
-
-/* 一句话定义属于标签：它压的是一个概念，不是一篇文献。 */
-function renderTagDefDialog(){
-  const modal = $('#modal');
-  const d = state.dialog || {};
-  modal.classList.add('open');
-  modal.innerHTML = '<div class="modal-card" style="width:min(460px,92vw)">' +
-    '<div class="mhead"><div><h3>「' + esc(d.name) + '」的一句话定义</h3>' +
-      '<p>让它说清这个标签收什么。它会出现在标签库的悬停提示里，不进检索。</p></div></div>' +
-    '<div class="groupbar">' +
-      '<input id="tagDefInput" maxlength="120" placeholder="如「数字预失真，用于功放线性化」" value="' + esc(d.definition || '') + '" autocomplete="off">' +
-    '</div>' +
-    '<div class="metafoot">' +
-      '<button class="btn" data-act="dialog-cancel">取消</button>' +
-      '<button class="btn primary" data-act="dialog-confirm">保存定义</button>' +
-    '</div>' +
-  '</div>';
-  setTimeout(function(){ const i = $('#tagDefInput'); if(i){ i.focus(); i.select(); } }, 0);
-}
-
-function openLibraryDialog(kind, id, name, count){
-  state.modalMode = 'group-dialog';
-  state.modalOpen = true;
-  state.dialog = { kind, tagId: id, name, count, groupId: kind === 'delete-group' ? id : null };
-  renderModal();
-  if(kind === 'delete-tag') $('[data-act="dialog-cancel"]').focus();
-}
-
-function openTagRenameDialog(tagId){
-  const hit = findTagById(tagId);
-  if(!hit) return;
-  state.dialog = {kind:'rename-tag', tagId, name:hit.tag.name, draft:hit.tag.name,
-    libraryScroll:$('.settings-content').scrollTop};
-  state.modalMode = 'tag-rename';
-  renderModal();
-  $('#tagRenameInput').select();
-}
-
-function renderTagRenameDialog(){
-  const d = state.dialog;
-  const modal = $('#modal');
-  const plan = d.plan;
-  const target = plan?.target;
-  const title = plan ? (target ? '合并标签？' : '确认重命名？') : '重命名标签「' + d.name + '」';
-  const group = esc((target || plan?.source)?.group_name ?? '未分组');
-  let impact = '';
-  if(target){
-    impact = '「<b>' + esc(plan.name) + '</b>」已存在。将「' + esc(plan.source.name) + '」并入该标签，' +
-      '归入「' + group + '」，合并后共关联 ' + plan.item_count + ' 篇文献，重复关联只保留一次。';
-    if(plan.source.definition && target.definition && plan.source.definition !== target.definition){
-      impact += '<br>原定义：' + esc(plan.source.definition) + '<br>保留的定义：' + esc(target.definition);
-    }
-  }else if(plan){
-    impact = '将「' + esc(plan.source.name) + '」改为「<b>' + esc(plan.name) + '</b>」，' +
-      '保留原分组「' + group + '」和 ' + plan.item_count + ' 篇文献的关联。';
-  }
-  const disabled = d.busy ? ' disabled' : '';
-  const submitLabel = plan ? (target ? '确认合并' : '确认改名') : '继续';
-  modal.classList.add('open');
-  modal.innerHTML = '<form id="tagRenameForm" class="modal-card tag-rename-card" role="' + (plan ? 'alertdialog' : 'dialog') +
-    '" tabindex="-1" aria-modal="true" aria-labelledby="tagRenameTitle"' + (plan ? ' aria-describedby="tagRenameImpact"' : '') + '>' +
-    '<div class="mhead"><div><h3 id="tagRenameTitle">' + esc(title) + '</h3>' +
-    (plan ? '<p id="tagRenameImpact">' + impact + '</p>' : '') + '</div></div>' +
-    (plan ? '' : '<div class="groupbar"><input id="tagRenameInput" aria-label="新标签名" maxlength="120" autocomplete="off" value="' +
-      esc(d.draft) + '"' + disabled + '></div>') +
-    (d.message ? '<p class="lib-move-error" role="alert">' + esc(d.message) + '</p>' : '') +
-    '<div class="metafoot">' +
-      '<button type="button" class="btn" data-act="dialog-cancel"' + disabled + '>取消</button>' +
-      (plan && !d.stale ? '<button type="button" class="btn" data-act="tag-rename-back"' + disabled + '>返回修改</button>' : '') +
-      '<button type="submit" class="btn primary"' + (d.stale ? ' disabled' : disabled) + '>' +
-        (d.busy ? (plan ? '保存中…' : '检查中…') : submitLabel) + '</button>' +
-    '</div></form>';
-  const focusTarget = d.busy ? $('#tagRenameForm') : (plan ? $('[data-act="dialog-cancel"]', modal) : $('#tagRenameInput'));
-  focusTarget.focus({preventScroll:true});
-}
-
-function renderGroupDialog(){
-  const modal = $('#modal');
-  const d = state.dialog || {};
-  const groups = library.getTagTree().groups || [];
-  modal.classList.add('open');
-
-  if(d.kind === 'create-group'){
-    modal.innerHTML = '<div class="modal-card" style="width:min(460px,92vw)">' +
-      '<div class="mhead"><h3>新建组</h3></div>' +
-      '<div class="groupbar">' +
-        '<input id="libNewGroupName" placeholder="组名，如「功放组」" autocomplete="off" maxlength="120">' +
-      '</div>' +
-      '<div class="metafoot">' +
-        '<button class="btn" data-act="dialog-cancel">取消</button>' +
-        '<button class="btn primary" data-act="dialog-confirm">建组</button>' +
-      '</div>' +
-    '</div>';
-    setTimeout(function(){ const i = $('#libNewGroupName'); if(i) i.focus(); }, 0);
-    return;
-  }
-
-  if(d.kind === 'delete-group' || d.kind === 'delete-tag'){
-    const subject = d.kind === 'delete-tag' ? '标签' : '组';
-    const impact = d.kind === 'delete-tag'
-      ? (d.count ? '将从 ' + d.count + ' 篇文献中移除这个标签，文献和 PDF 会保留。' : '当前有 0 篇文献使用这个标签。') + ' 此操作无法撤销。'
-      : '组里的标签会退回未分组，标签本身不会被删掉。';
-    const disabled = d.busy ? ' disabled' : '';
-    modal.innerHTML = '<div class="modal-card" role="alertdialog" aria-modal="true" aria-labelledby="libDeleteTitle" aria-describedby="libDeleteImpact" style="width:min(460px,92vw)">' +
-      '<div class="mhead"><div><h3 id="libDeleteTitle">删除' + subject + '「' + esc(d.name) + '」？</h3>' +
-        '<p id="libDeleteImpact">' + (d.message ? esc(d.message) + ' ' : '') + impact + '</p></div></div>' +
-      '<div class="metafoot">' +
-        '<button class="btn" data-act="dialog-cancel"' + disabled + '>取消</button>' +
-        '<button class="btn primary" data-act="dialog-confirm" style="background:var(--warn);border-color:var(--warn)"' + disabled + '>' +
-          (d.busy ? '删除中…' : '删除' + subject) + '</button>' +
-      '</div>' +
-    '</div>';
-    return;
-  }
-
-  if(d.kind === 'move-tag'){
-    modal.innerHTML = '<div class="modal-card" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="libMoveTitle" aria-describedby="libMoveImpact" style="width:min(460px,100%)">' +
-      '<div class="mhead"><div><h3 id="libMoveTitle">移动标签「' + esc(d.name) + '」？</h3>' +
-        '<p id="libMoveImpact">从「<b>' + esc(d.sourceName) + '</b>」移到「<b>' + esc(d.targetName) + '</b>」。' +
-        '此操作会改变标签在整库中的分组。已关联的文献会保留这个标签。</p></div></div>' +
-      (d.message ? '<p class="lib-move-error" role="alert">' + esc(d.message) + '</p>' : '') +
-      '<div class="metafoot">' +
-        '<button class="btn" data-act="dialog-cancel"' + (d.busy ? ' disabled' : '') + '>取消</button>' +
-        '<button class="btn primary" data-act="dialog-confirm"' + (d.busy || d.stale ? ' disabled' : '') + '>' +
-          (d.busy ? '移动中…' : '确认移动') + '</button>' +
-      '</div>' +
-    '</div>';
-    return;
-  }
-
-  const destinations = groups.concat(findGroupDef(Retrieval.UNFILED)).filter(g => g.id !== d.sourceId);
-  modal.innerHTML = '<div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="libPickTitle" style="width:min(460px,100%)">' +
-    '<div class="mhead"><h3 id="libPickTitle">移动标签「' + esc(d.name) + '」</h3></div>' +
-    '<div class="pickgrouplist">' + destinations.map(function(g){
-      return '<button class="pickgroup" data-act="dialog-pick-group" data-id="' + esc(g.id) +
-        '" style="--c:' + tagColor(g) + '">' +
-        '<span class="gdot"></span>' + esc(g.name) +
-        '<span class="cnt">' + g.tags.length + ' 个标签</span></button>';
-    }).join('') + '</div>' +
-    '<div class="metafoot"><button class="btn" data-act="dialog-cancel">取消</button></div>' +
-  '</div>';
-}
-
-function chooseTagDestination(tagId){
-  const hit = findTagById(tagId);
-  if(!hit) return;
-  const sourceId = hit.group?.id ?? Retrieval.UNFILED;
-  state.dialog = {kind:'pick-tag-group', tagId, name:hit.tag.name, sourceId,
-    libraryScroll:$('#settings-tags').parentElement.scrollTop};
-  state.modalMode = 'group-dialog';
-  renderModal();
-}
-
-function confirmTagMove(tagId, sourceId, targetId){
-  if(sourceId === targetId) return;
-  const hit = findTagById(tagId);
-  const target = findGroupDef(targetId);
-  if(!hit || !target || (hit.group?.id ?? Retrieval.UNFILED) !== sourceId){
-    toast('标签或分组已变化，请重新选择');
-    return;
-  }
-  const libraryScroll = state.dialog?.libraryScroll ?? $('#settings-tags').parentElement.scrollTop;
-  state.dialog = {kind:'move-tag', tagId, name:hit.tag.name, sourceId, targetId,
-    sourceName:hit.group?.name ?? '未分组', targetName:target.name, libraryScroll};
-  state.modalMode = 'group-dialog';
-  renderModal();
-}
-
-let libraryDrag = null;
-let libraryDropTarget = null;
-
-function clearLibraryDrag(){
-  if(!libraryDrag) return;
-  libraryDrag.pill.classList.remove('lib-dragging');
-  for(const group of $$('#modal .lib-drop-ready')) group.classList.remove('lib-drop-ready', 'lib-drop-active');
-  libraryDrag = null;
-  libraryDropTarget = null;
-}
-
-const libraryModal = $('#modal');
-libraryModal.addEventListener('dragstart', function(e){
-  const handle = e.target.closest('[data-tag-drag]');
-  if(state.modalMode !== 'tags' || !handle || !e.dataTransfer) return;
-  clearLibraryDrag();
-  const pill = handle.closest('.tag');
-  const sourceId = pill.closest('[data-tag-drop]').dataset.tagDrop;
-  const targets = $$('[data-tag-drop]', libraryModal).filter(group => group.dataset.tagDrop !== sourceId);
-  if(!targets.length){ e.preventDefault(); return; }
-  e.dataTransfer.setData('application/x-colophon-tag', handle.dataset.id);
-  e.dataTransfer.effectAllowed = 'move';
-  const rect = pill.getBoundingClientRect();
-  e.dataTransfer.setDragImage(pill, e.clientX - rect.left, e.clientY - rect.top);
-  libraryDrag = {tagId:handle.dataset.id, sourceId, pill};
-  pill.classList.add('lib-dragging');
-  for(const group of targets) group.classList.add('lib-drop-ready');
-});
-
-libraryModal.addEventListener('dragover', function(e){
-  if(!libraryDrag) return;
-  const target = e.target.closest('[data-tag-drop].lib-drop-ready');
-  if(target !== libraryDropTarget){
-    libraryDropTarget?.classList.remove('lib-drop-active');
-    target?.classList.add('lib-drop-active');
-    libraryDropTarget = target;
-  }
-  if(target){
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-  }
-});
-
-libraryModal.addEventListener('dragleave', function(e){
-  if(libraryDropTarget && !libraryDropTarget.contains(e.relatedTarget)){
-    libraryDropTarget.classList.remove('lib-drop-active');
-    libraryDropTarget = null;
-  }
-});
-
-libraryModal.addEventListener('drop', function(e){
-  if(!libraryDrag) return;
-  const target = e.target.closest('[data-tag-drop].lib-drop-ready');
-  const {tagId, sourceId} = libraryDrag;
-  clearLibraryDrag();
-  if(!target) return;
-  e.preventDefault();
-  confirmTagMove(tagId, sourceId, target.dataset.tagDrop);
-});
-
-libraryModal.addEventListener('dragend', clearLibraryDrag);
-
-function isTagMoveDialog(){
-  return state.modalMode === 'group-dialog' &&
-    (state.dialog?.kind === 'move-tag' || state.dialog?.kind === 'pick-tag-group');
-}
-
-/* ---------- 组 ---------- */
-let updateSettingsApi = null;
-let tagLibrary = null;
-export function setReader(controller){ reader = controller; }
-function setUpdateSettings(api){ updateSettingsApi = api; }
-function setTagLibrary(library){ tagLibrary = library; }
-
-/* ============================================================
-   通用设置
-   ============================================================ */
-const SETTINGS_SECTIONS = [
-  {id:'appearance', label:'外观设置', icon:'<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/>'},
-  {id:'workspace', label:'工作区', icon:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>'},
-  {id:'tags', label:'标签设置', icon:'<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>'},
-  {id:'model', label:'模型配置', icon:'<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v2m6-2v2M9 20v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/>'},
-  {id:'update', label:'关于与更新', icon:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'},
-];
-const settingsIcon = inner => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
-let settingsOpener = null;
-
-function isSettingsMode(){
-  return SETTINGS_SECTIONS.some(section => section.id === state.modalMode);
-}
-
-function openSettings(section = 'appearance', opener = null){
-  settingsOpener = opener;
-  state.modalOpen = true;
-  selectSettingsSection(section);
-  $('.settings-nav [aria-current="true"]').focus();
-}
-
-function closeSettings(){
-  if(updateSettingsApi?.isInstalling()) return;
-  state.modalOpen = false;
-  renderModal();
-  const opener = settingsOpener?.isConnected ? settingsOpener : $('.topacts [data-act="open-settings"]');
-  if(readerQuestions.isOpen()) readerQuestions.focus();
-  else opener?.focus({preventScroll:true});
-  settingsOpener = null;
-}
-
-function selectSettingsSection(section){
-  if(updateSettingsApi?.isInstalling()) return;
-  state.modalMode = section;
-  renderModal();
-  $('.settings-content').scrollTop = 0;
-}
-
-function renderSettingsModal(){
-  const modal = $('#modal');
-  modal.classList.add('open');
-  if(!$('.settings-card', modal)){
-    const themeOption = (value, label, icon) => '<label class="theme-option"><input type="radio" name="theme" value="' + value + '"' +
-      (document.documentElement.dataset.theme === value ? ' checked' : '') + '><span>' + settingsIcon(icon) + label + '</span></label>';
-    modal.innerHTML = '<div class="modal-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">' +
-      '<header class="mhead"><h3 id="settingsTitle">通用设置</h3>' +
-        '<button class="btn icon" data-act="close-settings" title="关闭" aria-label="关闭通用设置">' +
-          settingsIcon('<path d="m18 6-12 12M6 6l12 12"/>') + '</button>' +
-      '</header>' +
-      '<div class="settings-layout"><nav class="settings-nav" aria-label="设置分类">' +
-        SETTINGS_SECTIONS.map(({id, label, icon}) => '<button data-act="settings-section" data-section="' + id +
-          '" aria-controls="settings-' + id + '">' + settingsIcon(icon) + label + '</button>').join('') +
-      '</nav><div class="settings-content">' +
-        '<section id="settings-appearance" hidden><h4>外观设置</h4><fieldset class="settings-field"><legend>主题</legend><div class="theme-options">' +
-          themeOption('light', '日间', '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>') +
-          themeOption('dark', '夜间', '<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6.5 6.5 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>') +
-        '</div></fieldset></section><section id="settings-workspace" hidden></section><section id="settings-tags" hidden></section><section id="settings-model" hidden></section><section id="settings-update" hidden></section>' +
-      '</div></div></div>';
-  }
-  $$('.settings-nav button', modal).forEach(function(button){
-    const active = button.dataset.section === state.modalMode;
-    button.setAttribute('aria-current', active ? 'true' : 'false');
-    document.getElementById(button.getAttribute('aria-controls')).hidden = !active;
-  });
-  if(state.modalMode === 'tags') renderTagSettings();
-  if(state.modalMode === 'model' && !$('#settings-model').hasChildNodes()) renderModelSettings();
-  if(state.modalMode === 'workspace' && !$('#settings-workspace').hasChildNodes()) loadWorkspaceSettings();
-  if(state.modalMode === 'update'){
-    updateSettingsApi?.render();
-    updateSettingsApi?.refreshStatus();
-  }
-}
-
-let workspaceInfo = null;
-let workspaceTarget = null;
-let workspaceMessage = '';
-let workspaceBusy = false;
-
-function workspaceSize(bytes){
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  let unit = 0;
-  while(bytes >= 1024 && unit < units.length - 1){ bytes /= 1024; unit++; }
-  return bytes.toLocaleString(undefined, {maximumFractionDigits:1}) + ' ' + units[unit];
-}
-
-function renderWorkspaceSettings(){
-  const section = $('#settings-workspace');
-  if(!section) return;
-  const info = workspaceInfo;
-  const target = workspaceTarget;
-  const disabled = workspaceBusy ? ' disabled' : '';
-  section.innerHTML = '<h4>工作区</h4>' + (info?.path ?
-    '<dl class="workspace-settings-paths"><dt>当前位置</dt><dd>' + esc(info.path) + '</dd>' +
-    (target ? '<dt>新位置</dt><dd>' + esc(target.target) + '</dd><dt>待复制</dt><dd>' +
-      esc(workspaceSize(target.bytes)) + ' · ' + target.files + ' 个文件</dd><dt>目标磁盘剩余</dt><dd>' +
-      esc(workspaceSize(target.free)) + '</dd>' : '') + '</dl>' +
-    '<div class="metafoot workspace-settings-actions"><button class="btn" data-act="workspace-open"' + disabled + '>打开文件夹</button>' +
-    '<button class="btn' + (target ? '' : ' primary') + '" data-act="workspace-choose"' +
-      (info.disabled ? ' disabled' : disabled) + '>' + (target ? '重新选择…' : '更改工作区…') + '</button></div>' : '') +
-    (target ? '<p class="setnote">应用将暂停使用书库，迁移完成后自动打开新位置。确认新书库可用后，将清理旧副本。</p>' +
-      '<div class="metafoot"><button class="btn" data-act="workspace-cancel"' + disabled + '>取消</button>' +
-      '<button class="btn primary" data-act="workspace-start"' + disabled + '>确认迁移</button></div>' : '') +
-    '<p class="settings-sub" role="status">' + esc(workspaceMessage || info?.notice || info?.disabled || (!info ? '正在读取工作区…' : '')) + '</p>';
-}
-
-async function loadWorkspaceSettings(){
-  renderWorkspaceSettings();
-  try{
-    const api = window.pywebview?.api;
-    workspaceInfo = api ? await api.workspace_info() : {disabled:'请在 Windows 桌面版管理工作区。'};
-    if(workspaceInfo.error) workspaceMessage = workspaceInfo.error;
-  }catch(err){
-    workspaceInfo = {disabled:'无法读取工作区设置。'};
-  }
-  renderWorkspaceSettings();
-}
-
-async function workspaceAction(action){
-  if(workspaceBusy) return;
-  workspaceMessage = '';
-  if(action === 'cancel'){
-    workspaceTarget = null;
-    renderWorkspaceSettings();
-    $('.settings-content [data-act="workspace-choose"]')?.focus();
-    return;
-  }
-  if(action === 'choose') workspaceTarget = null;
-  workspaceBusy = true;
-  if(action === 'start') workspaceMessage = '正在关闭书库并准备迁移…';
-  renderWorkspaceSettings();
-  try{
-    const result = await window.pywebview.api['workspace_' + action]();
-    if(result.error) workspaceMessage = result.error;
-    else if(action === 'choose' && result.target) workspaceTarget = result;
-  }catch(err){
-    workspaceMessage = '工作区操作失败，请重试。';
-  }finally{
-    workspaceBusy = false;
-    renderWorkspaceSettings();
-    $('.settings-content [data-act="workspace-' + (action === 'choose' && workspaceTarget ? 'start' : action) + '"]')?.focus();
-  }
-}
-
-async function confirmWorkspaceStarted(){
-  const api = window.pywebview?.api;
-  if(!api?.workspace_ready || !library.isOnline()) return;
-  try{
-    const result = await api.workspace_ready();
-    if(result.error) toast(result.error);
-  }catch(err){
-    toast('未能确认工作区启动，旧副本已保留。');
-  }
-}
-
-window.addEventListener('pywebviewready', function(){
-  if($('#settings-workspace')) loadWorkspaceSettings();
-  updateSettingsApi?.refreshStatus();
-  confirmWorkspaceStarted();
-});
-window.addEventListener('colophon-workspace-updated', function(){
-  if($('#settings-workspace')) loadWorkspaceSettings();
-});
-
-function renderModelSettings(){
-  const ai = state.ai;
-
-  const field = (id, value, placeholder, type) =>
-    '<input class="textinput" id="' + id + '"' + (type ? ' type="' + type + '"' : '') +
-      ' value="' + esc(value ?? '') + '" placeholder="' + esc(placeholder || '') + '">';
-  const row = (label, id, value, placeholder, type) => '<div class="mfrow"><label for="' + id + '">' + label + '</label>' +
-    field(id, value, placeholder, type) + '</div>';
-
-  $('#settings-model').innerHTML = '<h4>模型配置</h4><p class="settings-sub">OpenAI 兼容接口；Key 只保存在本地书库</p>' +
-    '<div class="metaform">' +
-      row('接口地址', 'setBaseUrl', ai.baseUrl || 'https://api.openai.com/v1', 'https://api.openai.com/v1') +
-      row('模型', 'setModel', ai.model || 'gpt-4o-mini', 'gpt-4o-mini') +
-      row('API Key', 'setKey', '', ai.hasKey ? ('已保存' + (ai.keyHint ? ' ' + ai.keyHint : '') + '，留空不改') : 'sk-...', 'password') +
-    '</div>' +
-    '<p class="setnote">' +
-      'Key 只写在本机的 <code>library/library.db</code>，不会出现在页面或日志里。' +
-      '提问时只把问题与命中文献的摘录发给这个接口；「抓取元数据」在规则补不全时，会发 PDF 前两页文本，扫描件则发首页图片。整库文件不会上传。' +
-      '换成本地模型（Ollama、LM Studio 等）时，把接口地址指向它的 /v1 即可；识图需要模型支持 image_url，纯文本模型只能读有文本层的 PDF。' +
-    '</p>' +
-    '<div class="metafoot">' +
-      (ai.hasKey ? '<button class="btn tiny" data-act="clear-key">清除 Key</button>' : '<span></span>') +
-      '<button class="btn primary" data-act="save-settings">保存</button>' +
-    '</div>';
-}
-
-async function saveAISettings(button){
-  const val = id => {
-    const el = document.getElementById(id);
-    return el ? el.value.trim() : '';
-  };
-  const payload = { baseUrl: val('setBaseUrl'), model: val('setModel') };
-  const key = val('setKey');
-  if(key) payload.apiKey = key;
-  button.disabled = true;
-  try{
-    const res = await fetch('/api/settings/ai', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if(!res.ok) throw new Error('http ' + res.status);
-    state.ai = await res.json();
-    renderAll();
-    if(button.isConnected){
-      if(state.modalMode === 'model') closeSettings();
-      else renderModelSettings();
-    }
-    if(readerQuestions.isOpen()){
-      readerQuestions.render();
-      readerQuestions.focus();
-    }
-    toast(state.ai.hasKey ? '模型配置已保存' : '已保存，但还没有填 Key');
-  }catch(err){
-    toast('保存失败，请重试');
-  }finally{
-    button.disabled = false;
-  }
-}
-
-async function clearAIKey(button){
-  button.disabled = true;
-  try{
-    const res = await fetch('/api/settings/ai', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clearKey: true })
-    });
-    if(!res.ok) throw new Error('http ' + res.status);
-    state.ai = await res.json();
-    if(button.isConnected){
-      renderModelSettings();
-      if(state.modalMode === 'model') $('#setKey').focus();
-    }
-    detail.render();
-    listQuestions.render();
-    if(readerQuestions.isOpen()) readerQuestions.render();
-    toast('已清除模型 Key');
-  }catch(err){
-    toast('操作失败，请重试');
-  }finally{
-    button.disabled = false;
-  }
-}
-
-async function loadAISettings(){
-  try{
-    const res = await fetch('/api/settings/ai', { cache: 'no-store' });
-    if(res.ok) state.ai = await res.json();
-  }catch(err){
-    /* 离线时保留默认值，界面会提示配置 */
-  }
-}
-
-/* ============================================================
-   渲染：标签库
-   ============================================================ */
-/* ============================================================
-   渲染：补全元数据
-   ============================================================ */
-function openMetaEdit(id, fromDetail = false){
-  state.metaItemId = id;
-  state.metaEditFromDetail = fromDetail;
-  state.modalMode = 'meta';
-  state.modalOpen = true;
-  renderModal();
-}
-
-function closeMetaEdit(){
-  state.modalOpen = false;
-  renderModal();
-  if(state.metaEditFromDetail) detail.focusMetadataAction(state.metaItemId);
-}
-
-function renderMetaModal(){
-  const modal = $('#modal');
-  const p = library.getPaper(state.metaItemId);
-  if(!p){ state.modalOpen = false; modal.classList.remove('open'); modal.innerHTML = ''; return; }
-  if($('.meta-card', modal)?.dataset.itemId === p.id) return;
-  modal.classList.add('open');
-
-  const field = (id, value, placeholder, type) =>
-    '<input class="textinput" id="' + id + '"' + (type ? ' type="' + type + '"' : '') +
-      ' value="' + esc(value || '') + '" placeholder="' + esc(placeholder || '') + '">';
-  const row = (label, id, value, placeholder, type) => '<div class="mfrow"><label for="' + id + '">' + label + '</label>' +
-    field(id, value, placeholder, type) + '</div>';
-
-  modal.innerHTML = '<div class="modal-card meta-card" data-item-id="' + esc(p.id) + '" role="dialog" aria-modal="true" aria-labelledby="metaEditTitle">' +
-    '<div class="mhead">' +
-      '<div><h3 id="metaEditTitle">' + (state.metaEditFromDetail ? '修改元数据' : '补全元数据') + '</h3><p>' + esc(p.title || '未命名') + '</p></div>' +
-      '<button class="btn icon" data-act="close-meta" title="关闭" aria-label="关闭">' +
-        '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">' +
-          '<path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>' +
-        '</svg>' +
-      '</button>' +
-    '</div>' +
-    '<div class="metaform">' +
-      row('标题', 'mfTitle', p.title, '论文标题') +
-      row('作者', 'mfAuthors', (p.authors || []).join('; '), '多个作者用分号分隔') +
-      row('单位', 'mfOrgs', (p.tags.org || []).join('; '), '多个单位用分号分隔') +
-      row('年份', 'mfYear', p.year, '例如 2024', 'number') +
-      row('期刊 / 会议', 'mfVenue', p.venue, '例如 NeurIPS、Nature') +
-      row('DOI', 'mfDoi', p.doi, '10.xxxx/...') +
-      row('arXiv', 'mfArxiv', p.arxivId, '例如 1706.03762') +
-      row('文献链接', 'mfUrl', p.url, 'https://…') +
-      '<div class="mfrow"><label for="mfAbstract">摘要</label><textarea id="mfAbstract" placeholder="粘贴原文摘要">\n' + esc(p.abstract || '') + '</textarea></div>' +
-    '</div>' +
-    '<div class="metafoot">' +
-      '<span class="mnote-inline">保存后「待补全」标记会按缺失字段自动更新</span>' +
-      '<button class="btn primary" data-act="save-meta">保存</button>' +
-    '</div>' +
-  '</div>';
-  $('#mfTitle').focus({preventScroll:true});
-}
-
-async function saveMetaFields(){
-  const p = library.getPaper(state.metaItemId);
-  if(!p) return;
-  if(!library.isOnline()){ toast('未连接本地服务，改动不会保存'); return; }
-
-  const val = id => {
-    const el = document.getElementById(id);
-    return el ? el.value.trim() : '';
-  };
-  const payload = {};
-  const textFields = [['title', 'mfTitle'], ['abstract', 'mfAbstract'], ['venue', 'mfVenue'],
-    ['doi', 'mfDoi'], ['arxiv_id', 'mfArxiv'], ['url', 'mfUrl']];
-  for(const [key, id] of textFields){
-    const value = val(id);
-    if(value !== document.getElementById(id).defaultValue.trim()) payload[key] = value;
-  }
-  for(const [key, id] of [['authors', 'mfAuthors'], ['orgs', 'mfOrgs']]){
-    const value = val(id);
-    if(value !== document.getElementById(id).defaultValue.trim()){
-      const separator = state.metaEditFromDetail ? /[;；]/ : /[;,；、]/;
-      payload[key] = value.split(separator).map(s => s.trim()).filter(Boolean);
-    }
-  }
-  const year = val('mfYear');
-  if($('#mfYear').validity.badInput || (year && !/^\d{1,4}$/.test(year))){
-    toast('请输入有效的年份');
-    $('#mfYear').focus();
-    return;
-  }
-  if(year !== $('#mfYear').defaultValue) payload.year = year ? Number(year) : null;
-
-  const save = $('[data-act="save-meta"]');
-  save.disabled = true;
-  try{
-    const res = await fetch('/api/items/' + encodeURIComponent(p.id) + '/fields', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if(res.status === 409){
-      const err = await res.json().catch(function(){ return {}; });
-      toast(esc(err.detail || '文献标识已经在另一条上'));
-      return;
-    }
-    if(!res.ok) throw new Error('http ' + res.status);
-    toast('元数据已保存');
-    await refreshPapers();
-    if(reader.isOpen()) reader.renderSidebar();
-    if(state.modalMode === 'meta' && state.metaItemId === p.id && state.modalOpen) closeMetaEdit();
-  }catch(err){
-    toast('保存失败，请重试');
-  }finally{
-    save.disabled = false;
-  }
-}
-
-const refreshFieldLabel = field => ({doi:'DOI', arxiv_id:'arXiv', url:'文献链接'}[field] || fieldLabel(field));
-
-function renderMetadataRefresh(){
-  const dialog = state.metaRefresh;
-  const modal = $('#modal');
-  const plan = dialog.plan;
-  const changes = plan?.changes || [];
-  const value = v => {
-    const text = Array.isArray(v) ? v.join('；') : v;
-    return esc(text == null || text === '' ? '（空）' : text);
-  };
-  const diff = changes.length ? '<table class="meta-refresh-diff"><thead><tr>' +
-    '<th scope="col">字段</th><th scope="col">当前值</th><th scope="col">抓取结果</th></tr></thead><tbody>' +
-    changes.map(change => '<tr><th scope="row">' + esc(refreshFieldLabel(change.field)) + '</th><td>' +
-      value(change.before) + '</td><td>' + value(change.after) + '</td></tr>').join('') + '</tbody></table>' : '';
-  const status = dialog.loading ? '正在抓取元数据…' : plan && !changes.length ?
-    (plan.found ? '没有可更新的字段。' : '没有抓到可用的元数据。') : '';
-  const conflicts = plan?.conflicts?.length ?
-    plan.conflicts.map(refreshFieldLabel).join('、') + '已被其他文献使用，将保留当前值。' : '';
-
-  modal.classList.add('open');
-  modal.innerHTML = '<div class="modal-card meta-refresh-card" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="metadataRefreshTitle">' +
-    '<div class="mhead"><div><h3 id="metadataRefreshTitle">重新抓取元数据</h3><p>' + esc(dialog.title) + '</p></div></div>' +
-    (plan?.source ? '<p class="meta-refresh-status">来源：' + esc(plan.source) + '</p>' : '') +
-    (status ? '<p class="meta-refresh-status" role="status">' + status + '</p>' : '') +
-    (dialog.message ? '<p class="lib-move-error" role="alert">' + esc(dialog.message) + '</p>' : '') +
-    (conflicts ? '<p class="meta-refresh-status">' + esc(conflicts) + '</p>' : '') + diff +
-    '<div class="metafoot"><button class="btn" data-act="refresh-meta-close"' + (dialog.saving ? ' disabled' : '') + '>' +
-    (dialog.loading || changes.length ? '取消' : '关闭') + '</button>' +
-    (changes.length ? '<button class="btn primary" data-act="refresh-meta-confirm"' + (dialog.saving ? ' disabled' : '') + '>' +
-      (dialog.saving ? '保存中…' : '确认更新') + '</button>' : '') + '</div></div>';
-  const focus = dialog.saving ? $('.meta-refresh-card', modal) : $('[data-act="refresh-meta-close"]', modal);
-  focus.focus({preventScroll:true});
-}
-
-function closeMetadataRefresh(){
-  const dialog = state.metaRefresh;
-  if(!dialog || dialog.saving) return;
-  state.metaRefresh = null;
-  state.modalOpen = false;
-  renderModal();
-  detail.focusMetadataAction(dialog.itemId);
-}
-
-async function openMetadataRefresh(itemId){
-  if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
-  const paper = library.getPaper(itemId);
-  if(!paper) return;
-  const dialog = {itemId, title:paper.title, loading:true};
-  state.metaRefresh = dialog;
-  state.modalOpen = true;
-  state.modalMode = 'meta-refresh';
-  renderModal();
-  try{
-    const res = await fetch('/api/items/' + encodeURIComponent(itemId) + '/metadata/refresh/preview', {method:'POST'});
-    if(!res.ok) throw new Error('preview metadata');
-    dialog.plan = await res.json();
-  }catch(err){
-    dialog.message = '重新抓取失败，请稍后重试。';
-  }finally{
-    dialog.loading = false;
-    if(state.metaRefresh === dialog) renderModal();
-  }
-}
-
-async function confirmMetadataRefresh(){
-  const dialog = state.metaRefresh;
-  if(!dialog?.plan?.changes.length || dialog.saving) return;
-  dialog.saving = true;
-  dialog.message = '';
-  renderModal();
-  try{
-    const {candidate, token} = dialog.plan;
-    const res = await fetch('/api/items/' + encodeURIComponent(dialog.itemId) + '/metadata/refresh', {
-      method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({candidate, token})
-    });
-    if(res.status === 409){
-      const {detail} = await res.json();
-      dialog.plan = {...dialog.plan, ...detail};
-      dialog.message = '书库中的元数据有变化，请核对更新后的差异。';
-      return;
-    }
-    if(res.status === 404){
-      dialog.plan = null;
-      dialog.message = '这篇文献已不存在。';
-      await refreshPapers();
-      return;
-    }
-    if(!res.ok) throw new Error('apply metadata');
-    const {updated} = await res.json();
-    await refreshPapers();
-    dialog.saving = false;
-    closeMetadataRefresh();
-    toast(updated ? '已更新 ' + updated + ' 项元数据' : '没有需要更新的元数据');
-  }catch(err){
-    dialog.message = '更新失败，请重试。';
-  }finally{
-    dialog.saving = false;
-    if(state.metaRefresh === dialog) renderModal();
-  }
-}
-
-async function fetchMeta(itemId){
-  if(state.metaBusy) return;
-  if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
-  state.metaBusy = itemId;
-  renderAll();
-  if(reader.isOpen()) reader.renderSidebar();
-  try{
-    const res = await fetch('/api/items/' + encodeURIComponent(itemId) + '/metadata', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: '{}'
-    });
-    if(!res.ok) throw new Error('http ' + res.status);
-    const data = await res.json();
-    const report = data.report || {};
-    if(!data.ok){
-      toast(esc(report.message || '没有抓到元数据'));
-    }else{
-      toast((report.source ? '<b>' + esc(report.source) + '</b> · ' : '') + esc(report.message || '已补全'));
-    }
-    await refreshPapers();
-  }catch(err){
-    toast('抓取失败：检查网络或模型设置后再试');
-  }finally{
-    state.metaBusy = null;
-    renderAll();
-    if(reader.isOpen()) reader.renderSidebar();
-  }
-}
-
-function batchProgressText(batch){
-  return '补全中 ' + batch.done + '/' + batch.total;
-}
-
-async function fetchAllMissing(){
-  if(state.batchProgress) return;
-  if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
-  const papers = searchModel.papersIn('review');
-  if(!papers.length) return;
-  const batch = {done:0, total:papers.length};
-  state.batchProgress = batch;
-  searchWorkspace.renderQueueHeader();
-  let completed = 0;
-  let attempted = 0;
-  let summary;
-  try{
-    for(const {id} of papers){
-      const res = await fetch('/api/import/queue/fetch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({itemId:id, limit:1})
-      });
-      if(!res.ok) throw new Error('http ' + res.status);
-      const data = await res.json();
-      completed += data.completed ?? data.results.filter(result => result.complete).length;
-      attempted += data.total;
-      batch.done++;
-      const progress = $('#batchProgress');
-      if(progress) progress.textContent = batchProgressText(batch);
-    }
-    summary = '已补全 <b>' + completed + '</b> / ' + attempted + ' 篇' +
-      (batch.total > attempted ? '，跳过 ' + (batch.total - attempted) + ' 篇' : '') +
-      (attempted > completed ? '，其余仍待补全' : '');
-  }catch(err){
-    summary = '批量抓取中断，已处理 ' + batch.done + '/' + batch.total + ' 篇，请稍后再试';
-  }finally{
-    await refreshPapers();
-    state.batchProgress = null;
-    if(searchWorkspace.isOrganizing()) searchWorkspace.renderQueueHeader();
-  }
-  toast(summary);
 }
 
 let transferPanel = null;
@@ -931,7 +153,7 @@ export function transferOptions(){
         transferPanel = panel;
         state.modalOpen = true;
         state.modalMode = 'transfer';
-        clearLibraryDrag();
+        renderModal();
       },
       close(panel, anchor){
         if(!isOpen(panel)) return;
@@ -958,396 +180,14 @@ export function transferOptions(){
 function renderModal(){
   const modal = $('#modal');
   $('#reader').inert = state.modalOpen;
-  clearLibraryDrag();
-  if(!state.modalOpen){ modal.classList.remove('open'); modal.innerHTML = ''; return; }
-  if(state.modalMode === 'delete-paper'){ renderDeletePaperDialog(); return; }
-  if(state.modalMode === 'transfer') return; // Transfer panels render their own drafts.
-  if(state.modalMode === 'meta'){ renderMetaModal(); return; }
-  if(state.modalMode === 'meta-refresh'){ renderMetadataRefresh(); return; }
-  if(isSettingsMode()){ renderSettingsModal(); return; }
-  if(state.modalMode === 'group-dialog'){
-    renderGroupDialog();
-    if(isTagMoveDialog()) ($('[data-act="dialog-cancel"]:not(:disabled)') || $('[role="alertdialog"]', modal)).focus();
-    return;
-  }
-  if(state.modalMode === 'tag-def'){ renderTagDefDialog(); return; }
-  if(state.modalMode === 'tag-rename'){ renderTagRenameDialog(); return; }
-  if(state.modalMode === 'clean'){ renderCleanModal(); return; }
-}
-
-function renderTagSettings(){
-  const tagCount = (library.getTagTree().groups || []).reduce((n, g) => n + g.tags.length, (library.getTagTree().unfiled || []).length);
-
-  const tagPill = function(t, color){
-    const def = (t.definition || '').trim();
-    const hint = def || '还没有一句话定义';
-    const id = esc(t.id);
-    const moveLabel = esc('移动标签「' + t.name + '」');
-    const renameLabel = esc('重命名标签「' + t.name + '」');
-    const deleteLabel = esc('删除标签「' + t.name + '」');
-    return '<span class="tag" style="--c:' + color + '" title="' + esc(hint) + '">' +
-      ((library.getTagTree().groups || []).length ? '<button class="tagx tagmove" data-act="pick-tag-group" data-id="' + id +
-        '" data-tag-drag draggable="true" title="' + moveLabel + '（可拖拽）" aria-label="' + moveLabel + '">' +
-        '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
-        '<circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/>' +
-        '<circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg></button>' : '') +
-      '<button class="taglabel defopen" data-act="tag-def" data-id="' + id + '" data-name="' + esc(t.name) + '">' + esc(t.name) + '</button>' +
-      '<b>' + t.count + '</b>' +
-      '<button class="tagx tagrename" data-act="tag-rename" data-id="' + id + '" title="' + renameLabel + '" aria-label="' + renameLabel + '">' +
-        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
-        '<path d="m15 5 4 4M4 20l4-1L20 7l-4-4L4 15z"/></svg></button>' +
-      '<button class="tagx" data-act="del-tag" data-id="' + id + '" data-name="' + esc(t.name) + '" data-count="' + t.count +
-        '" title="' + deleteLabel + '" aria-label="' + deleteLabel + '">×</button></span>';
-  };
-
-  const groupsHTML = (library.getTagTree().groups || []).map(function(g){
-    const vals = g.tags.slice().sort(function(a,b){ return b.count - a.count || a.name.localeCompare(b.name,'zh'); });
-    const color = tagColor(g);
-    return '<section class="libgroup" data-tag-drop="' + esc(g.id) + '" style="--c:' + color + '">' +
-      '<div class="libhead"><span>' + esc(g.name) + '</span><span>' + (vals.length ? vals.length + ' 个' : '空组') + '</span></div>' +
-      '<div class="libvals">' + (vals.length
-        ? vals.map(function(t){
-            return tagPill(t, color);
-          }).join('')
-        : '<span class="none">还没有标签。打标时选这个组，标签就落进来。</span>') +
-      '</div>' +
-      '<div class="libacts">' +
-        '<button class="linkbtn" data-act="del-group" data-id="' + g.id + '" data-name="' + esc(g.name) + '">删除组</button>' +
-      '</div>' +
-    '</section>';
-  }).join('');
-
-  const unfiledHTML = '<section class="libgroup" data-tag-drop="' + Retrieval.UNFILED + '" style="--c:var(--warn)">' +
-    '<div class="libhead"><span>未分组</span><span>' + ((library.getTagTree().unfiled || []).length || '无') + '</span></div>' +
-    '<div class="libvals">' + ((library.getTagTree().unfiled || []).length
-      ? library.getTagTree().unfiled.map(function(t){
-          return tagPill(t, 'var(--warn)');
-        }).join('')
-      : '<span class="none">没有落在未分组的标签。</span>') +
-    '</div>' +
-  '</section>';
-
-  const groupCount = (library.getTagTree().groups || []).length;
-
-  $('#settings-tags').innerHTML = '<h4>标签库</h4><p class="settings-sub">标签 ' + tagCount + ' · ' + groupCount + ' 个组</p>' +
-    '<section>' +
-      '<div class="slabel">分组 <button class="linkbtn" data-act="new-group" style="margin-left:auto">＋ 新建组</button></div>' +
-      groupsHTML + unfiledHTML +
-    '</section>' +
-    '<section>' +
-       '<div class="slabel">数据清洗 <span class="hint">作者 / 单位的脏写法</span>' +
-         '<button class="linkbtn" data-act="open-clean" style="margin-left:auto">检查</button></div>' +
-       '<p class="hintline" style="margin:0">PDF 抽字会把上标、重音、邮箱和正文片段粘进作者名；单位常有 HTML 实体和截断。检查后逐条确认，不会自动写库。</p>' +
-    '</section>';
-}
-
-function cleanOperation(item){
-  if(item.action === 'drop') return {id:item.id, action:'drop'};
-  if(item.suggest?.trim() && item.suggest !== item.name){
-    return {id:item.id, action:'rename', value:item.suggest};
-  }
-  return null;
-}
-
-function cleanBatch(data){
-  // 「待确认」的建议只能逐条应用，不纳入批量操作。
-  const ops = list => list.filter(it => it.action !== 'review').map(cleanOperation).filter(Boolean);
-  return {authors:ops(data.authors), orgs:ops(data.orgs)};
-}
-
-function cleanPdfSources(){
-  const sources = {authors:new Map(), orgs:new Map()};
-  for(const paper of library.getPapers()){
-    if(!paper.hasFile) continue;
-    for(const [kind, field] of [['authors', 'author'], ['orgs', 'org']]){
-      for(const name of new Set(Retrieval.metadataValues(paper, field))){
-        const byName = sources[kind];
-        if(!byName.has(name)) byName.set(name, []);
-        byName.get(name).push(paper);
-      }
-    }
-  }
-  return sources;
-}
-
-function renderCleanModal(){
-  const modal = $('#modal');
-  const s = state.clean || { loading: true };
-  const scrollTop = $('.clean-list', modal)?.scrollTop || 0;
-  modal.classList.add('open');
-
-  if(s.loading){
-    modal.innerHTML = '<div class="modal-card clean-card"><div class="mhead"><div>' +
-      '<h3>检查作者 / 单位</h3><p>正在扫一遍词表…</p></div>' +
-      '<button class="btn icon" data-act="close-clean" aria-label="关闭">✕</button></div></div>';
-    return;
-  }
-  if(s.error){
-    modal.innerHTML = '<div class="modal-card clean-card"><div class="mhead"><div>' +
-      '<h3>检查作者 / 单位</h3><p style="color:var(--warn)">' + esc(s.error) + '</p></div>' +
-      '<button class="btn icon" data-act="close-clean" title="关闭">✕</button></div>' +
-      '<div class="metafoot"><button class="btn" data-act="open-clean">重试</button></div></div>';
-    return;
-  }
-
-  const batch = cleanBatch(s.data);
-  const batchCount = batch.authors.length + batch.orgs.length;
-  s.pdfSources = cleanPdfSources();
-  const disabled = s.busy ? ' disabled' : '';
-  const row = function(kind, it){
-    const op = cleanOperation(it);
-    const hasPdf = s.pdfSources[kind].has(it.name);
-    const original = esc(it.name || '（空）');
-    let suggestion = '<span class="cempty">无明确建议</span>';
-    if(op?.action === 'drop'){
-      suggestion = '<span class="cdelete"><s>' + original + '</s>（删除）</span>';
-    }else if(op){
-      suggestion = '<span class="cnew">' + esc(op.value) + '</span>';
-    }
-    return '<div class="crow" data-kind="' + kind + '" data-id="' + esc(it.id) + '">' +
-      '<div class="cname">' +
-        '<div class="cvalue"><span class="clabel">修改前</span><span>' + original + '</span></div>' +
-        '<div class="cvalue"><span class="clabel">建议修改</span>' + suggestion + '</div>' +
-        '<div class="cwhy">' + (it.action === 'review' ? '待确认 · ' : '') +
-          esc(it.reason || '') + ' · ' + it.count + ' 篇</div>' +
-      '</div>' +
-      '<div class="cact">' +
-        '<button class="btn tiny" data-act="clean-apply-one" aria-label="应用：' + original + '"' +
-          (op ? disabled : ' disabled') + '>应用</button>' +
-        '<button class="btn tiny" data-act="clean-ignore" aria-label="忽略：' + original + '"' + disabled + '>忽略</button>' +
-        '<button class="btn tiny" data-act="clean-open-pdf" aria-label="打开 PDF：' + original + '"' +
-          (hasPdf ? disabled : ' disabled title="没有关联的 PDF"') + '>打开 PDF</button>' +
-      '</div>' +
-    '</div>';
-  };
-
-  const sect = function(title, kind){
-    const list = s.data[kind];
-    return '<section class="csec">' +
-      '<div class="slabel">' + title + ' <span class="hint">' + list.length + ' 条待处理</span></div>' +
-      (list.length
-        ? list.map(it => row(kind, it)).join('')
-        : '<p class="hintline">没有待处理记录。</p>') +
-    '</section>';
-  };
-
-  modal.innerHTML = '<div class="modal-card clean-card" role="dialog" aria-modal="true" aria-labelledby="cleanTitle">' +
-    '<div class="mhead">' +
-      '<div><h3 id="cleanTitle">检查作者 / 单位</h3><p>本次扫描：' +
-        s.data.totals.authors + ' 位作者、' + s.data.totals.orgs + ' 个单位</p></div>' +
-      '<button class="btn icon" data-act="close-clean" aria-label="关闭"' + disabled + '>✕</button>' +
-    '</div>' +
-    '<div class="clean-list">' + sect('作者', 'authors') + sect('单位', 'orgs') + '</div>' +
-    '<div class="metafoot">' +
-      '<span class="mnote-inline">待确认项不参与批量应用</span>' +
-      '<button class="btn primary" data-act="clean-apply-all"' + (batchCount ? disabled : ' disabled') + '>' +
-        (s.busy ? '应用中…' : '全部应用' + (batchCount ? '（' + batchCount + '）' : '')) + '</button>' +
-    '</div>' +
-  '</div>';
-  $('.clean-list', modal).scrollTop = scrollTop;
-}
-
-async function openClean(){
-  state.modalMode = 'clean';
-  state.modalOpen = true;
-  const scan = state.clean = {loading:true};
-  renderModal();
-  try{
-    const res = await fetch('/api/clean/scan', {cache:'no-store'});
-    if(!res.ok) throw new Error('http ' + res.status);
-    scan.data = await res.json();
-  }catch(err){
-    scan.error = '读取失败，请重试';
-  }
-  scan.loading = false;
-  if(state.clean === scan && state.modalMode === 'clean'){
-    renderModal();
-    $('[data-act="close-clean"]')?.focus({preventScroll:true});
+  modal.classList.toggle('open', state.modalOpen);
+  if(!state.modalOpen){ modal.replaceChildren(); return; }
+  if(state.modalMode === 'delete-paper') renderDeletePaperDialog();
+  if(state.modalMode === 'management' && !nestedModal()){
+    managementPanel.render();
   }
 }
 
-function closeClean(){
-  if(state.clean?.busy) return;
-  state.modalMode = 'tags';
-  state.clean = null;
-  renderModal();
-  $('[data-act="open-clean"]')?.focus({preventScroll:true});
-}
-
-function openCleanPdf(opener){
-  const s = state.clean;
-  if(!s?.data || s.busy) return;
-  const {kind, id} = opener.closest('.crow').dataset;
-  const item = s.data[kind].find(it => it.id === id);
-  const papers = s.pdfSources[kind].get(item?.name) || [];
-  if(!papers.length) return;
-
-  const preview = function(paper){
-    if(state.clean === s) showCleanPdfPreview(paper, opener);
-  };
-  if(papers.length === 1){ preview(papers[0]); return; }
-
-  const dialog = document.createElement('dialog');
-  dialog.className = 'modal-card clean-dialog clean-pdf-picker';
-  dialog.setAttribute('aria-labelledby', 'cleanPdfTitle');
-  dialog.innerHTML = '<form method="dialog">' +
-    '<div class="mhead"><h3 id="cleanPdfTitle">选择 PDF 核对</h3></div>' +
-    '<div class="pickgrouplist">' + papers.map(paper =>
-      '<button class="pickgroup" value="' + esc(paper.id) + '">' + esc(paper.title || paper.fileName || '未命名') + '</button>'
-    ).join('') + '</div>' +
-    '<div class="metafoot"><button class="btn" value="" autofocus>取消</button></div></form>';
-  $('#modal').append(dialog);
-  dialog.addEventListener('close', function(){
-    dialog.remove();
-    const paper = papers.find(p => p.id === dialog.returnValue);
-    if(paper) preview(paper);
-  }, {once:true});
-  dialog.showModal();
-}
-
-function showCleanPdfPreview(paper, opener){
-  if($('#cleanPdfPreview')) return;
-  const dialog = document.createElement('dialog');
-  dialog.id = 'cleanPdfPreview';
-  dialog.className = 'modal-card clean-dialog clean-pdf-preview';
-  dialog.setAttribute('aria-labelledby', 'cleanPdfPreviewTitle');
-  dialog.innerHTML = '<div class="mhead"><h3 id="cleanPdfPreviewTitle">' +
-    esc(paper.title || paper.fileName || 'PDF 预览') + '</h3>' +
-    '<form method="dialog"><button class="btn" autofocus>关闭</button></form></div>' +
-    '<div class="clean-pdf-pages" tabindex="0" role="region" aria-label="PDF 页面">' +
-      '<p class="clean-pdf-status" role="status">正在载入 PDF…</p></div>';
-  document.body.append(dialog);
-  const pages = $('.clean-pdf-pages', dialog);
-  const status = $('.clean-pdf-status', pages);
-  const visible = new Map();
-  let observer, loading;
-
-  function releasePage(slot){
-    const job = visible.get(slot);
-    if(!job) return;
-    visible.delete(slot);
-    job.task?.cancel();
-    slot.replaceChildren();
-  }
-
-  dialog.addEventListener('close', function(){
-    observer?.disconnect();
-    for(const slot of visible.keys()) releasePage(slot);
-    if(loading) loading.destroy().catch(() => {});
-    dialog.remove();
-    const target = opener.isConnected ? opener : $('[data-act="close-clean"]');
-    target?.focus({preventScroll:true});
-  }, {once:true});
-
-  async function renderPreviewPage(doc, slot){
-    const job = {};
-    visible.set(slot, job);
-    try{
-      const page = await doc.getPage(Number(slot.dataset.page));
-      if(!dialog.open || visible.get(slot) !== job) return;
-      const base = page.getViewport({scale:1});
-      const scale = Math.min(slot.clientWidth / base.width * Math.min(devicePixelRatio || 1, 2),
-        4096 / Math.max(base.width, base.height));
-      const viewport = page.getViewport({scale});
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      canvas.setAttribute('aria-label', '第 ' + slot.dataset.page + ' 页');
-      slot.style.aspectRatio = base.width + ' / ' + base.height;
-      job.task = page.render({canvasContext:canvas.getContext('2d'), viewport});
-      await job.task.promise;
-      if(dialog.open && visible.get(slot) === job) slot.replaceChildren(canvas);
-    }catch(err){
-      if(dialog.open && visible.get(slot) === job) slot.textContent = '无法显示第 ' + slot.dataset.page + ' 页';
-    }
-  }
-
-  async function loadPreview(){
-    try{
-      loading = window.pdfjsLib.getDocument({url:'/api/items/' + encodeURIComponent(paper.id) + '/file'});
-      const doc = await loading.promise;
-      const first = (await doc.getPage(1)).getViewport({scale:1});
-      if(!dialog.open) return;
-      const fragment = document.createDocumentFragment();
-      for(let n = 1; n <= doc.numPages; n++){
-        const slot = document.createElement('div');
-        slot.className = 'clean-pdf-page';
-        slot.dataset.page = n;
-        slot.style.aspectRatio = first.width + ' / ' + first.height;
-        fragment.append(slot);
-      }
-      pages.replaceChildren(fragment);
-      observer = new IntersectionObserver(entries => {
-        if(!dialog.open) return;
-        for(const {target, isIntersecting} of entries){
-          if(isIntersecting && !visible.has(target)) renderPreviewPage(doc, target);
-          else if(!isIntersecting) releasePage(target);
-        }
-      }, {root:pages, rootMargin:'400px 0px'});
-      for(const slot of pages.children) observer.observe(slot);
-    }catch(err){
-      if(dialog.open){
-        status.textContent = '无法打开 PDF。文件可能已损坏或被移走。';
-        pages.replaceChildren(status);
-      }
-    }
-  }
-  dialog.showModal();
-  loadPreview();
-}
-
-function confirmCleanBatch(){
-  const s = state.clean;
-  if(!s?.data || s.busy || $('.clean-confirm[open]')) return;
-  const batch = cleanBatch(s.data);
-  const ops = batch.authors.concat(batch.orgs);
-  if(!ops.length) return;
-  const dropCount = ops.filter(op => op.action === 'drop').length;
-
-  const dialog = document.createElement('dialog');
-  dialog.className = 'modal-card clean-dialog clean-confirm';
-  dialog.setAttribute('aria-labelledby', 'cleanConfirmTitle');
-  dialog.setAttribute('aria-describedby', 'cleanConfirmImpact');
-  dialog.innerHTML = '<div class="mhead"><div><h3 id="cleanConfirmTitle">全部应用清洗建议？</h3>' +
-    '<p id="cleanConfirmImpact">将修改 ' + (ops.length - dropCount) + ' 条、删除 ' + dropCount +
-    ' 条。此操作无法撤销。</p></div></div>' +
-    '<form method="dialog" class="metafoot"><button class="btn" value="cancel" autofocus>取消</button>' +
-    '<button class="btn primary" value="apply">确认应用</button></form>';
-  $('#modal').append(dialog);
-  dialog.addEventListener('close', function(){
-    dialog.remove();
-    if(dialog.returnValue === 'apply' && state.clean === s) applyClean(batch);
-  }, {once:true});
-  dialog.showModal();
-}
-
-async function applyClean(ops){
-  const s = state.clean;
-  if(!s?.data || s.busy) return;
-  s.busy = true;
-  renderModal();
-  try{
-    const res = await fetch('/api/clean/apply', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(ops)
-    });
-    if(!res.ok) throw new Error('apply');
-    const r = await res.json();
-    for(const kind of ['authors', 'orgs']){
-      const appliedIds = new Set(ops[kind].map(op => op.id));
-      s.data[kind] = s.data[kind].filter(it => !appliedIds.has(it.id));
-    }
-    await refreshPapers();
-    toast('已改 ' + (r.authorsRenamed + r.orgsRenamed) + ' 条、删 ' +
-      (r.authorsDropped + r.orgsDropped) + ' 条，涉及 ' + r.itemsTouched + ' 篇');
-  }catch(err){
-    toast('应用失败，请重试');
-  }finally{
-    s.busy = false;
-    if(state.clean === s) renderModal();
-  }
-}
 
 /* ============================================================
    交互
@@ -1374,63 +214,6 @@ function setLibrary(store){
 
 function showSaveFailure(){
   toast('保存失败，改动只在本页');
-}
-
-/* ---------- 组 ---------- */
-function refreshGroups(){
-  return library.refreshGroups();
-}
-
-async function createGroupId(name, color){
-  try{
-    const group = await tagLibrary.createGroup(name, color);
-    reader.rememberGroup(group.id);
-    return group.id;
-  }catch(err){
-    toast(esc(err instanceof TypeError ? '分组创建失败，请重试' : err.message));
-    return null;
-  }
-}
-
-async function moveTagGroup(dialog){
-  if(dialog.busy || dialog.stale) return;
-  if(!library.isOnline()){ toast('未连接本地服务'); return; }
-  dialog.busy = true;
-  dialog.message = '';
-  renderModal();
-  try{
-    const res = await fetch('/api/groups/assign', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({
-        tag_id:dialog.tagId,
-        group_id:dialog.targetId === Retrieval.UNFILED ? null : dialog.targetId,
-        expected_group_id:dialog.sourceId === Retrieval.UNFILED ? null : dialog.sourceId
-      })
-    });
-    if(res.status === 409 || res.status === 404 || res.status === 400){
-      dialog.stale = true;
-      dialog.message = '标签或分组已变化，请取消后重新选择。';
-      await refreshGroups();
-      renderAll();
-      return;
-    }
-    if(!res.ok) throw new Error('assign');
-
-    // 服务已保存：即使随后读库失败，也显示这次已确认的归属。
-    library.moveTag(dialog.tagId, dialog.targetId);
-    await refreshGroups();
-    renderAll();
-    if(reader.isOpen()) reader.renderSidebar();
-    dialog.busy = false;
-    closeDialog();
-    toast('已将「' + esc(dialog.name) + '」移到「' + esc(dialog.targetName) + '」');
-  }catch(err){
-    dialog.message = '移动失败，请重试。';
-  }finally{
-    dialog.busy = false;
-    if(state.dialog === dialog) renderModal();
-  }
 }
 
 function openDeletePaperDialog(paper){
@@ -1505,149 +288,6 @@ function closeDialog(){
         getComputedStyle(button).visibility !== 'hidden');
     if(trigger) trigger.focus({preventScroll:true});
     else focusWorkspaceTitle();
-    return;
-  }
-  const focusActions = {'pick-tag-group':'pick-tag-group', 'move-tag':'pick-tag-group', 'delete-tag':'del-tag', 'rename-tag':'tag-rename'};
-  const focusAction = focusActions[dialog?.kind];
-  state.dialog = null;
-  if(state.modalMode === 'group-dialog' || state.modalMode === 'tag-def' || state.modalMode === 'tag-rename'){
-    state.modalMode = 'tags';
-  }
-  renderModal();
-  if(dialog?.libraryScroll !== undefined){
-    const content = $('.settings-content');
-    if(content) content.scrollTop = dialog.libraryScroll;
-  }
-  if(focusAction){
-    const button = $('[data-act="' + focusAction + '"][data-id="' + CSS.escape(dialog.focusTagId || dialog.tagId) + '"]');
-    (button || $('.settings-nav [aria-current="true"]'))?.focus({preventScroll:dialog?.libraryScroll !== undefined});
-  }
-}
-
-async function submitTagRename(dialog){
-  if(dialog.busy || dialog.stale) return;
-  const name = dialog.draft.trim();
-  if(!name || !library.isOnline()){
-    dialog.message = name ? '未连接本地服务。' : '标签名不能为空。';
-    renderModal();
-    return;
-  }
-  const plan = dialog.plan;
-  const url = '/api/tags/' + encodeURIComponent(dialog.tagId) + '/rename';
-  dialog.busy = true;
-  dialog.message = '';
-  renderModal();
-  try{
-    const res = await fetch(url + (plan ? '' : '/preview'), {
-      method:plan ? 'PATCH' : 'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({name, token:plan?.token})
-    });
-    const data = await res.json();
-    if(res.status === 404 && data.detail === 'tag not found'){
-      dialog.stale = true;
-      dialog.message = '这个标签已不存在。';
-      await refreshPapers();
-      return;
-    }
-    if(!res.ok && res.status !== 409) throw new Error('rename tag');
-    const result = res.status === 409 ? data.detail : data;
-    dialog.name = result.source.name;
-    if(result.action === 'unchanged'){
-      dialog.plan = null;
-      dialog.message = '新旧标签名相同。';
-    }else if(res.status === 409){
-      dialog.plan = result;
-      dialog.message = '标签或关联信息已变化，请核对后重新确认。';
-    }else if(!plan){
-      dialog.plan = result;
-    }else{
-      if(result.target){
-        const targetId = result.target.id;
-        searchModel.tagQuery.replace(dialog.tagId, targetId);
-        dialog.focusTagId = targetId;
-      }
-      await refreshPapers();
-      if(reader.isOpen()) reader.renderSidebar();
-      dialog.busy = false;
-      closeDialog();
-      toast((result.target ? '已合并到标签「' : '已重命名为「') + esc(result.name) + '」');
-    }
-  }catch(err){
-    dialog.message = plan ? '保存失败，请重试。' : '无法检查标签名，请重试。';
-  }finally{
-    dialog.busy = false;
-    if(state.dialog === dialog) renderModal();
-  }
-}
-
-async function deleteTag(dialog){
-  if(dialog.busy) return;
-  if(!library.isOnline()){ toast('未连接本地服务'); return; }
-  dialog.busy = true;
-  dialog.message = '';
-  renderModal();
-  try{
-    const res = await fetch('/api/tags/' + encodeURIComponent(dialog.tagId) + '?expected_count=' + dialog.count, {method:'DELETE'});
-    const data = await res.json().catch(() => null);
-    if(res.status === 409 && Number.isInteger(data?.detail?.affectedItems)){
-      dialog.count = data.detail.affectedItems;
-      dialog.message = '关联文献数量已变化，请重新确认。';
-      return;
-    }
-    if(res.status === 404 && data?.detail === 'Not Found'){
-      dialog.message = '当前服务缺少删除标签接口，请重启 Colophon 后重试。';
-      return;
-    }
-    const deleted = res.ok && data?.ok === true;
-    if(!deleted && !(res.status === 404 && data?.detail === 'tag not found')) throw new Error('delete tag');
-
-    library.removeTag(dialog.tagId);
-    renderAll();
-    await refreshPapers();
-    dialog.busy = false;
-    closeDialog();
-    toast(deleted ? '已删除标签 <b>' + esc(dialog.name) + '</b>' : '这个标签已不存在');
-  }catch(err){
-    dialog.message = '删除失败，请重试。';
-  }finally{
-    dialog.busy = false;
-    if(state.dialog === dialog){
-      renderModal();
-      $('[data-act="dialog-cancel"]')?.focus();
-    }
-  }
-}
-
-async function deleteGroup(id, name){
-  if(!library.isOnline()){ toast('未连接本地服务'); return; }
-  try{
-    const res = await fetch('/api/groups/' + encodeURIComponent(id), {method:'DELETE'});
-    if(!res.ok) throw new Error('delete');
-    const data = await res.json();
-    await refreshGroups();
-    await refreshPapers();
-    renderModal();
-    toast('已删除组 <b>' + esc(name) + '</b>' + (data.movedToUnfiled ? '，' + data.movedToUnfiled + ' 个标签退回未分组' : ''));
-  }catch(err){
-    toast('删除失败，请重试');
-  }
-}
-
-async function setTagDefinition(tagId, definition){
-  if(!library.isOnline()){ toast('未连接本地服务'); return; }
-  try{
-    const res = await fetch('/api/tags/' + encodeURIComponent(tagId) + '/definition', {
-      method:'PATCH',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({definition: definition})
-    });
-    if(!res.ok) throw new Error('definition');
-    await refreshGroups();
-    renderModal();
-    toast('已保存定义');
-  }catch(err){
-    toast('保存失败，请重试');
   }
 }
 
@@ -1659,7 +299,7 @@ function renderAll(){
   searchWorkspace.render(ps);
   listQuestions.render();
   detail.render();
-  if(restoreDetailFocus) focusWorkspaceTitle();
+  if(restoreDetailFocus && !state.modalOpen) focusWorkspaceTitle();
   if(state.modalOpen) renderModal();
 }
 
@@ -1673,12 +313,8 @@ function focusWorkspaceTitle(){ searchWorkspace.focusWorkspaceTitle(); }
 document.addEventListener('click', function(e){
   if(e.target.id === 'modal'){
     if(state.modalMode === 'transfer') transferPanel.close();
-    else if(state.modalMode === 'clean') closeClean();
-    else if(state.modalMode === 'meta-refresh') closeMetadataRefresh();
-    else if(state.modalMode === 'meta') closeMetaEdit();
-    else if(state.modalMode === 'delete-paper' || state.modalMode === 'tag-rename' || state.dialog?.kind === 'delete-tag' || isTagMoveDialog()) closeDialog();
-    else if(isSettingsMode()) closeSettings();
-    else { state.modalOpen = false; renderModal(); }
+    else if(state.modalMode === 'management') managementPanel.close();
+    else if(state.modalMode === 'delete-paper') closeDialog();
     return;
   }
 
@@ -1686,116 +322,8 @@ document.addEventListener('click', function(e){
   if(!el) return;
   const act = el.dataset.act;
 
-  if(act === 'open-clean'){
-    openClean();
-    return;
-  }
-  else if(act === 'close-clean'){
-    closeClean();
-  }
-  else if(act === 'clean-open-pdf'){
-    openCleanPdf(el);
-    return;
-  }
-  else if(act === 'clean-apply-one' || act === 'clean-ignore'){
-    const s = state.clean;
-    if(!s?.data || s.busy) return;
-    const {kind, id} = el.closest('.crow').dataset;
-    const list = s.data[kind];
-    const item = list.find(it => it.id === id);
-    if(!item) return;
-    if(act === 'clean-ignore'){
-      s.data[kind] = list.filter(it => it.id !== id);
-      renderModal();
-    }else{
-      const op = cleanOperation(item);
-      if(op) applyClean({authors:[], orgs:[], [kind]:[op]});
-    }
-    return;
-  }
-  else if(act === 'clean-apply-all'){
-    confirmCleanBatch();
-    return;
-  }
-  else if(act === 'new-group'){
-    openLibraryDialog('create-group', null, '');
-  }
-  else if(act === 'open-settings'){ openSettings(el.dataset.section, el); }
-  else if(act === 'settings-section'){ selectSettingsSection(el.dataset.section); }
-  else if(['workspace-open','workspace-choose','workspace-cancel','workspace-start'].includes(act)){ workspaceAction(act.slice(10)); }
-  else if(act === 'software-update'){ updateSettingsApi?.handleAction(el.dataset.updateAction); }
-  else if(act === 'close-settings'){ closeSettings(); }
-  else if(act === 'save-settings'){ saveAISettings(el); }
-  else if(act === 'clear-key'){ clearAIKey(el); }
-  else if(act === 'edit-meta'){ openMetaEdit(el.dataset.id || detail.selectedId()); }
-  else if(act === 'fetch-meta'){ fetchMeta(el.dataset.id); }
-  else if(act === 'refresh-meta-close'){ closeMetadataRefresh(); }
-  else if(act === 'refresh-meta-confirm'){ confirmMetadataRefresh(); }
-  else if(act === 'close-meta'){ closeMetaEdit(); }
-  else if(act === 'save-meta'){ saveMetaFields(); }
-  else if(act === 'fetch-all'){ fetchAllMissing(); }
-  else if(act === 'del-group'){
-    openLibraryDialog('delete-group', el.dataset.id, el.dataset.name || '');
-  }
-  else if(act === 'del-tag'){
-    openLibraryDialog('delete-tag', el.dataset.id, el.dataset.name, Number(el.dataset.count));
-  }
-  else if(act === 'pick-tag-group'){
-    chooseTagDestination(el.dataset.id);
-  }
-  else if(act === 'tag-def'){
-    openTagDefDialog(el.dataset.id, el.dataset.name || '');
-  }
-  else if(act === 'tag-rename'){
-    openTagRenameDialog(el.dataset.id);
-  }
-  else if(act === 'tag-rename-back'){
-    state.dialog.plan = null;
-    state.dialog.message = '';
-    renderModal();
-  }
-  else if(act === 'dialog-pick-group'){
-    const dialog = state.dialog;
-    if(dialog?.kind === 'pick-tag-group') confirmTagMove(dialog.tagId, dialog.sourceId, el.dataset.id);
-  }
-  else if(act === 'dialog-confirm'){
-    if(state.modalMode === 'delete-paper'){
-      deletePaper(state.dialog);
-      return;
-    }
-    if(state.dialog?.kind === 'move-tag'){
-      moveTagGroup(state.dialog);
-      return;
-    }
-    if(state.dialog?.kind === 'delete-tag'){
-      deleteTag(state.dialog);
-      return;
-    }
-    if(state.dialog && state.dialog.kind === 'tag-def'){
-      const input = $('#tagDefInput');
-      const def = input ? input.value.trim() : '';
-      const tagId = state.dialog.tagId;
-      closeDialog();
-      if(tagId) setTagDefinition(tagId, def);
-      return;
-    }
-    if(state.dialog && state.dialog.kind === 'create-group'){
-      const input = $('#libNewGroupName');
-      const name = input ? input.value.trim() : '';
-      if(!name){ toast('组名不能为空'); if(input) input.focus(); return; }
-      closeDialog();
-      createGroupId(name).then(function(id){
-        if(id) toast('已新建组 <b>' + esc(name) + '</b>');
-        renderModal();
-      });
-      return;
-    }
-    const id = state.dialog ? state.dialog.groupId : null;
-    const name = state.dialog ? state.dialog.name : '';
-    closeDialog();
-    if(id) deleteGroup(id, name);
-  }
-  else if(act === 'dialog-cancel'){
+  if(act === 'dialog-confirm' && state.modalMode === 'delete-paper') deletePaper(state.dialog);
+  else if(act === 'dialog-cancel' && state.modalMode === 'delete-paper'){
     closeDialog();
   }
   else if(act === 'import'){ if(!state.modalOpen) shareImport.open(el); }
@@ -1803,63 +331,32 @@ document.addEventListener('click', function(e){
   else if(act === 'reconnect'){ boot(); }
 });
 
-document.addEventListener('submit', function(e){
-  if(e.target.id === 'tagRenameForm'){
-    e.preventDefault();
-    submitTagRename(state.dialog);
-    return;
-  }
-});
-
-document.addEventListener('change', function(e){
-  if(e.target.matches('#settings-appearance input[name="theme"]')){
-    const theme = e.target.value;
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem('colophon:theme', theme); } catch(err) { /* 隐私模式 */ }
-    return;
-  }
-});
-
-document.addEventListener('input', function(e){
-  if(e.target.id === 'tagRenameInput'){
-    state.dialog.draft = e.target.value;
-    return;
-  }
-});
+function keepModalTabInside(event, scope){
+  const checkedRadio = $('input[type="radio"]:checked',scope);
+  const controls = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, a[href], [tabindex]',scope)
+    .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length &&
+      (el.type !== 'radio' || el.checked || !checkedRadio));
+  const active = document.activeElement;
+  if(controls.includes(active) && active !== (event.shiftKey ? controls[0] : controls.at(-1))) return;
+  event.preventDefault();
+  const target = event.shiftKey ? controls.at(-1) : controls[0];
+  (target || $('.modal-card[tabindex]',scope))?.focus({preventScroll:true});
+}
 
 document.addEventListener('keydown', function(e){
-  if($('#cleanPdfPreview[open]')) return;
-  if(state.modalOpen && isSettingsMode()){
-    if(e.key === 'Escape' && !e.isComposing && e.keyCode !== 229){
-      e.preventDefault();
-      closeSettings();
-    }
-    if(e.key === 'Tab'){
-      const card = $('.settings-card');
-      const controls = $$('button:not(:disabled), input:not(:disabled)', card)
-        .filter(el => !el.closest('[hidden]') && (el.type !== 'radio' || el.checked));
-      const first = controls[0], last = controls[controls.length - 1];
-      if(!card.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last)){
-        e.preventDefault();
-        (e.shiftKey ? last : first)?.focus();
-      }
-    }
+  const nested = nestedModal();
+  if(nested){
+    if(e.key === 'Tab') keepModalTabInside(e, nested);
+    if(e.key === 'Escape' && (e.isComposing || e.keyCode === 229)) e.preventDefault();
     return;
   }
   if(!state.modalOpen && !reader.isOpen() && searchWorkspace.handleKey(e)) return;
   if(e.key === 'Escape' && state.modalOpen){
     if(e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
     if(state.modalMode === 'transfer'){ transferPanel.close(); return; }
-    if(state.modalMode === 'meta-refresh'){ closeMetadataRefresh(); return; }
-    if(state.modalMode === 'meta'){ closeMetaEdit(); return; }
-    if(state.modalMode === 'clean'){
-      if(!$('.clean-dialog[open]')) closeClean();
-      return;
-    }
-    if(state.modalMode === 'delete-paper' || state.modalMode === 'tag-rename' || state.dialog?.kind === 'delete-tag' || isTagMoveDialog()){ closeDialog(); return; }
-    state.modalOpen = false;
-    renderModal();
-    readerQuestions.focus();
+    if(state.modalMode === 'management') managementPanel.close();
+    else if(state.modalMode === 'delete-paper') closeDialog();
     return;
   }
   if(!state.modalOpen && reader.isOpen() && e.key === 'Tab'){
@@ -1871,22 +368,8 @@ document.addEventListener('keydown', function(e){
     reader.handleKey(e);
     return;
   }
-  if(state.modalOpen && (['transfer','delete-paper','tag-rename','meta-refresh','meta'].includes(state.modalMode) || state.dialog?.kind === 'delete-tag' || isTagMoveDialog())){
-    if(e.key === 'Tab'){
-      const modal = $('#modal');
-      const checkedRadio = $('input[type="radio"]:checked',modal);
-      const controls = $$('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary',modal)
-        .filter(el => (!el.hasAttribute('tabindex') || el.tabIndex >= 0) && el.getClientRects().length &&
-          (el.type !== 'radio' || el.checked || !checkedRadio));
-      const first = controls[0], last = controls[controls.length - 1];
-      const active = document.activeElement;
-      if(!controls.length || !modal.contains(active) || active === (e.shiftKey ? first : last) ||
-          (state.modalMode === 'transfer' && !controls.includes(active))){
-        e.preventDefault();
-        const target = e.shiftKey ? last : first;
-        (target || $('.modal-card[tabindex]',modal))?.focus({preventScroll:true});
-      }
-    }
+  if(state.modalOpen){
+    if(e.key === 'Tab') keepModalTabInside(e, $('#modal'));
     return;
   }
   if(!state.modalOpen && e.key === 'Escape' && !e.isComposing){
@@ -1899,18 +382,6 @@ document.addEventListener('keydown', function(e){
     e.preventDefault();
     $('#search').focus();
   }
-  if(e.key === 'Enter' && e.target.id === 'libNewGroupName'){
-    e.preventDefault();
-    const input = $('#libNewGroupName');
-    const name = input ? input.value.trim() : '';
-    if(!name){ toast('组名不能为空'); return; }
-    closeDialog();
-    createGroupId(name).then(function(id){
-      if(id) toast('已新建组 <b>' + esc(name) + '</b>');
-      renderModal();
-    });
-    return;
-  }
 });
 
 /* ============================================================
@@ -1920,7 +391,7 @@ async function refreshPapers(){
   if(!library.isOnline()) return;
   try{
     await library.refreshPapers();
-    await refreshGroups();
+    await library.refreshGroups();
     renderAll();
   }catch(err){
     toast('读取书库失败，界面可能不是最新');
@@ -1935,17 +406,17 @@ async function boot(){
     try{
       await library.refreshPapers();
     }catch(err){ /* 初次连接失败时保留空库与重试入口。 */ }
-    if(library.isOnline()) await refreshGroups();
+    if(library.isOnline()) await library.refreshGroups();
     // Restore only after the URL selects the initial list (including a direct #organize link).
     searchWorkspace.applyWorkspaceFromLocation(false);
     if(library.isOnline()){
-      await loadAISettings();
+      await management.model.load();
       await listQuestions.restore();
     }
     renderAll();
     if(!library.isOnline()){
       toast('连不上本地服务，请确认 run.py 还在运行，然后刷新页面');
-    }else confirmWorkspaceStarted();
+    }else management.confirmWorkspaceStarted();
   })();
   bootPromise = attempt;
   try{
@@ -1958,8 +429,6 @@ async function boot(){
 export {
   boot,
   esc as escapeHTML,
-  setTagLibrary,
-  setUpdateSettings,
   setLibrary,
   showSaveFailure,
 };
@@ -1971,7 +440,9 @@ export function readerOptions(){
     refreshPapers,
     renderLibrary:renderAll,
     focusWorkspaceTitle,
-    openTagLibrary:() => openSettings('tags'),
+    openTagLibrary:() => management.settings.open('tags'),
+    editMetadata:(id, opener) => management.metadata.edit(id, true, opener),
+    previewMetadata:(id, opener) => management.metadata.preview(id, opener),
   };
 }
 
@@ -1981,8 +452,8 @@ export function aiOptions(){
   return {
     escapeHTML:esc,
     notify:toast,
-    getSettings:() => state.ai,
-    missingKey:() => { toast('先配置模型 Key'); openSettings('model'); },
+    getSettings:() => management.model.getSettings(),
+    missingKey:() => { toast('先配置模型 Key'); management.settings.open('model'); },
     isModalOpen:() => state.modalOpen,
   };
 }

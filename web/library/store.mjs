@@ -160,6 +160,13 @@ export function createLibrary({request, onSaveError}) {
     replaceTree(changeGroupTags(targetId, tags => [...tags, hit.tag], next));
   }
 
+  function setTagDefinition(id, definition) {
+    const hit = findTag(id);
+    if (!hit) return;
+    const groupId = hit.group?.id ?? UNFILED;
+    replaceTree(changeGroupTags(groupId, tags => tags.map(tag => tag.id === id ? {...tag, definition} : tag)));
+  }
+
   function removeTag(id) {
     deletedTags.add(id);
     const keep = tag => tag.id !== id;
@@ -223,7 +230,7 @@ export function createLibrary({request, onSaveError}) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    refreshPapers, refreshGroups, findGroup, findTag, addGroup, addTag, moveTag, removeTag,
+    refreshPapers, refreshGroups, findGroup, findTag, addGroup, addTag, moveTag, removeTag, setTagDefinition,
     applyPaperTags, schedulePatch, deletePaper,
     enqueue:writes.enqueue, savePendingPatch:writes.save, flushPendingWrites:writes.flushPendingWrites,
   });

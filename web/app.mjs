@@ -2,6 +2,16 @@
  * 装配独立功能模块，并启动仍在渐进迁移中的页面功能。
  */
 import {createUpdateSettings} from './features/settings/update.mjs';
+import {createDesktopBridge} from './features/settings/desktop.mjs';
+import {createWorkspaceSettings} from './features/settings/workspace.mjs';
+import {createModelSettings} from './features/settings/model.mjs';
+import {createSettingsPanel} from './features/settings/panel.mjs';
+import {createTagDialogs} from './features/tags/dialogs.mjs';
+import {renderTagSettings} from './features/tags/view.mjs';
+import {createMetadataEditor} from './features/metadata/single.mjs';
+import {createMetadataBatch} from './features/metadata/batch.mjs';
+import {createCleanPanel} from './features/clean/panel.mjs';
+import {createCleanPdfPreview} from './features/clean/pdf-preview.mjs';
 import {createReader} from './features/reader/reader.mjs';
 import {createAsk} from './features/ai/conversation.mjs';
 import {createListQuestions} from './features/ai/list-questions.mjs';
@@ -23,7 +33,6 @@ import * as legacy from './legacy.mjs';
   const library = createLibrary({request, onSaveError:legacy.showSaveFailure});
   legacy.setLibrary(library);
   const tagLibrary = createTagLibrary({request, library});
-  legacy.setTagLibrary(tagLibrary);
   const search = createSearchModel({library});
   const searchWorkspace = createSearchWorkspace({library, searchModel:search, ...legacy.searchWorkspaceOptions()});
   legacy.setSearchWorkspace(search, searchWorkspace);
@@ -65,8 +74,47 @@ import * as legacy from './legacy.mjs';
   const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings:ai.getSettings, escapeHTML:ai.escapeHTML,
     getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !ai.isModalOpen()});
   legacy.setQuestions(listQuestions, readerQuestions);
-  const updateSettings = createUpdateSettings({flushPendingWrites:library.flushPendingWrites});
-  legacy.setUpdateSettings(updateSettings);
+  const management = legacy.managementOptions();
+  const {dialog, notify, escapeHTML} = management;
+  const desktop = createDesktopBridge(window);
+  const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML});
+  const update = createUpdateSettings({root:dialog.root, desktop, flushPendingWrites:library.flushPendingWrites});
+  const model = createModelSettings({root:dialog.root, request, escapeHTML, notify,
+    onChange() { management.renderLibrary(); management.renderReaderQuestions(); },
+    onSaved:() => settings.close(),
+  });
+  const settings = createSettingsPanel({dialog, storage,
+    canOpen:() => !ai.isModalOpen(), canClose:() => !update.isInstalling(),
+    restoreFocus:management.restoreSettingsFocus,
+    beforeSwitch() { tags.clearDrag(); update.suspend(); },
+    sections:{
+      tags:section => { tags.clearDrag(); renderTagSettings(section, library.getTagTree(), escapeHTML); },
+      model:model.show, workspace:workspace.show, update:update.show,
+    },
+  });
+  const tags = createTagDialogs({...management, library, tags:tagLibrary,
+    returnToTags:settings.returnToTags, replaceTagFilter:search.tagQuery.replace,
+    rememberGroup:reader.rememberGroup,
+  });
+  const metadata = createMetadataEditor({...management, library, request});
+  const batch = createMetadataBatch({...management, request, isOnline:library.isOnline,
+    getPapers:() => search.papersIn('review'),
+    async refreshPapers() { await management.refreshPapers(); management.renderReader(); },
+    onProgress:() => { if(searchWorkspace.isOrganizing()) searchWorkspace.renderQueueHeader(); },
+  });
+  const previewPdf = createCleanPdfPreview({document, getPaper:library.getPaper, escapeHTML});
+  createCleanPanel({...management, library, request, returnToTags:settings.returnToTags, previewPdf});
+
+  let workspaceConfirmation;
+  function confirmWorkspaceStarted(){
+    if(workspaceConfirmation || !library.isOnline() || !desktop.has('workspace_ready')) return;
+    workspaceConfirmation = desktop.call('workspace_ready').then(result => {
+      if(result.error) notify(escapeHTML(result.error));
+    }, () => notify('未能确认工作区启动，旧副本已保留。')).finally(() => { workspaceConfirmation = null; });
+  }
+  desktop.onReady(() => { workspace.refresh(); update.refreshStatus(); confirmWorkspaceStarted(); });
+  desktop.onWorkspaceUpdated(workspace.refresh);
+  legacy.setManagement({model, settings, tags, metadata, batch, confirmWorkspaceStarted});
   const transfer = legacy.transferOptions();
   const requestJSON = (url, payload) => transferJSON(request, url, payload);
   const browser = createFileBrowser({...transfer, requestJSON});

@@ -5,7 +5,7 @@ import {createReaderSidebar} from './sidebar.mjs';
 import {missingPdfHTML} from './missing-pdf.mjs';
 
 export function createReader({root, library, tags, storage, request, escapeHTML:esc, notify,
-  refreshPapers, renderLibrary, focusWorkspaceTitle, openTagLibrary, onItemChange, closeAI, openAI}) {
+  refreshPapers, renderLibrary, focusWorkspaceTitle, openTagLibrary, editMetadata, previewMetadata, onItemChange, closeAI, openAI}) {
   const document = root.ownerDocument;
   const body = root.querySelector('#readerBody');
   const loading = root.querySelector('#readerLoading');
@@ -99,8 +99,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     }
     itemId = id;
     root.hidden = false;
-    root.querySelector('#readerTitle').innerHTML = '<span>' + esc(paper.title || '未命名') + '</span>' +
-      (paper.fileName ? '<span class="rname">' + esc(paper.fileName) + '</span>' : '');
+    renderTitle(paper);
     if (tagging) sidebar.show();
     sidebar.render();
     if (changed) onItemChange();
@@ -109,6 +108,11 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     body.focus({preventScroll:true});
     for (const element of blockedUnderlay) element.inert = true;
     return true;
+  }
+
+  function renderTitle(paper){
+    root.querySelector('#readerTitle').innerHTML = '<span>' + esc(paper.title || '未命名') + '</span>' +
+      (paper.fileName ? '<span class="rname">' + esc(paper.fileName) + '</span>' : '');
   }
 
   async function openAtPage(id, page) {
@@ -177,9 +181,12 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
   }
 
   root.addEventListener('click', event => {
-    const action = event.target.closest('[data-act]')?.dataset.act;
+    const button = event.target.closest('[data-act]');
+    const action = button?.dataset.act;
     if (action === 'reader-close') close();
     if (action === 'reader-attach') fileInput.click();
+    if (action === 'reader-edit-meta' && itemId !== null) editMetadata(itemId, button);
+    if (action === 'reader-refresh-meta' && itemId !== null) previewMetadata(itemId, button);
   });
   fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
@@ -221,7 +228,11 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     open, openAtPage, close, getPaper, handleKey, keepTabInside,
     isOpen:() => itemId !== null,
     itemId:() => itemId,
-    renderSidebar:sidebar.render,
+    renderSidebar() {
+      const paper = getPaper();
+      if(paper) renderTitle(paper);
+      sidebar.render();
+    },
     showSidebar:sidebar.show,
     markNotesReconciled:sidebar.markNotesReconciled,
     syncGroups:sidebar.syncGroups,

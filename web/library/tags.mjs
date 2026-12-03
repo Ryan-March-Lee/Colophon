@@ -69,5 +69,74 @@ export function createTagLibrary({request, library}) {
     library.schedulePatch(paperId, {starred:!paper.starred});
   }
 
-  return Object.freeze({createGroup, toggleStar, writePaperTag});
+  function tagRequest(id, suffix, method, payload) {
+    return request('/api/tags/' + encodeURIComponent(id) + suffix, {
+      method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
+    });
+  }
+
+  function setDefinition(id, definition) {
+    return library.enqueue(async () => {
+      const response = await tagRequest(id, '/definition', 'PATCH', {definition});
+      if (!response.ok) throw new Error('保存失败，请重试');
+      const saved = await response.json();
+      library.setTagDefinition(id, saved.definition);
+      await library.refreshGroups();
+    });
+  }
+
+  function assignTag(id, source, target) {
+    return library.enqueue(async () => {
+      const response = await request('/api/groups/assign', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({
+          tag_id:id, group_id:target === UNFILED ? null : target,
+          expected_group_id:source === UNFILED ? null : source,
+        }),
+      });
+      if ([400, 404, 409].includes(response.status)) {
+        await library.refreshGroups();
+        return false;
+      }
+      if (!response.ok) throw new Error('assign');
+      library.moveTag(id, target);
+      await library.refreshGroups();
+      return true;
+    });
+  }
+
+  function renameTag(id, name, token) {
+    return library.enqueue(async () => {
+      const response = await tagRequest(id, token ? '/rename' : '/rename/preview', token ? 'PATCH' : 'POST', {name, token});
+      const data = await response.json();
+      const {status} = response;
+      if (status === 404 && data.detail === 'tag not found') return {status};
+      if (!response.ok && status !== 409) throw new Error('rename tag');
+      return {status, result:status === 409 ? data.detail : data};
+    });
+  }
+
+  function deleteTag(id, count) {
+    return library.enqueue(async () => {
+      const response = await tagRequest(id, '?' + new URLSearchParams({expected_count:count}), 'DELETE');
+      const data = await response.json().catch(() => null);
+      if (response.status === 409 && Number.isInteger(data?.detail?.affectedItems)) return {affectedItems:data.detail.affectedItems};
+      if (response.status === 404 && data?.detail === 'Not Found') return {missingEndpoint:true};
+      const deleted = response.ok && data?.ok === true;
+      if (!deleted && !(response.status === 404 && data?.detail === 'tag not found')) throw new Error('delete tag');
+      library.removeTag(id);
+      return {deleted};
+    });
+  }
+
+  function deleteGroup(id) {
+    return library.enqueue(async () => {
+      const response = await request('/api/groups/' + encodeURIComponent(id), {method:'DELETE'});
+      if (!response.ok) throw new Error('删除失败，请重试');
+      const data = await response.json();
+      await library.refreshGroups();
+      return data;
+    });
+  }
+
+  return Object.freeze({createGroup, toggleStar, writePaperTag, setDefinition, assignTag, renameTag, deleteTag, deleteGroup});
 }

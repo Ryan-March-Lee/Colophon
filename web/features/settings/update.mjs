@@ -1,4 +1,4 @@
-export function createUpdateSettings({flushPendingWrites}) {
+export function createUpdateSettings({root, desktop, flushPendingWrites}) {
   let updateInfo = null;
   let updateTimer;
   let updateBusy = false;
@@ -17,7 +17,7 @@ export function createUpdateSettings({flushPendingWrites}) {
   }
 
   function render() {
-    const section = document.querySelector('#settings-update');
+    const section = root.querySelector('#settings-update');
     if (!section || section.hidden) return;
     if (!section.hasChildNodes()) {
       section.innerHTML = '<h4>关于与更新</h4><dl class="workspace-settings-paths">' +
@@ -50,7 +50,7 @@ export function createUpdateSettings({flushPendingWrites}) {
 
     progress.hidden = phase !== 'downloading';
     if (!progress.hidden) {
-      const percent = Math.min(100, Math.floor(info.received * 100 / info.size));
+      const percent = info.size > 0 ? Math.min(100, Math.floor(info.received * 100 / info.size)) : 0;
       progress.querySelector('progress').value = percent;
       progress.querySelector('span').textContent = percent + '% · ' + sizeLabel(info.received) + ' / ' + sizeLabel(info.size);
     }
@@ -66,12 +66,11 @@ export function createUpdateSettings({flushPendingWrites}) {
 
   async function refreshStatus() {
     clearTimeout(updateTimer);
-    const section = document.querySelector('#settings-update');
+    const section = root.querySelector('#settings-update');
     if (!section || section.hidden || updateBusy) return;
     const request = ++updateRequest;
     try {
-      const api = window.pywebview?.api;
-      const info = api?.update_status ? await api.update_status() :
+      const info = desktop.has('update_status') ? await desktop.call('update_status') :
         {state: 'disabled', version: '开发版 / 浏览器', disabled: '应用内更新仅在 Windows 安装版中提供。'};
       if (request !== updateRequest) return;
       if (info.error && !info.state) throw new Error(info.error);
@@ -101,7 +100,7 @@ export function createUpdateSettings({flushPendingWrites}) {
           throw new Error('仍有更改未保存，请重试。应用未退出。');
         }
       }
-      const result = await window.pywebview.api['update_' + action]();
+      const result = await desktop.call('update_' + action);
       if (result.error && !result.state) throw new Error(result.error);
       if (result.state) updateInfo = result;
     } catch (error) {
@@ -114,10 +113,16 @@ export function createUpdateSettings({flushPendingWrites}) {
     }
   }
 
+  root.addEventListener('click', event => {
+    const button = event.target.closest('#settings-update [data-act="software-update"]');
+    if (button) handleAction(button.dataset.updateAction);
+  });
+
   return Object.freeze({
     handleAction,
     isInstalling: () => updateInstalling,
     refreshStatus,
-    render,
+    show() { render(); refreshStatus(); },
+    suspend() { clearTimeout(updateTimer); ++updateRequest; },
   });
 }

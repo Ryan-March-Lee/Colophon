@@ -446,6 +446,10 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       }
     }
     else if(act === 'switch-queue'){ switchQueue(el.dataset.queue); }
+    else if(act === 'new-group' && el.closest('#filterzone')){ hooks.createGroup(el); }
+    else if(act === 'fetch-all'){ hooks.fetchAllMissing(); }
+    else if(act === 'fetch-meta' && el.closest('#papers')){ hooks.fetchMetadata(el.dataset.id); }
+    else if(act === 'edit-meta' && el.closest('#papers')){ hooks.editMetadata(el.dataset.id, el); }
     else if(act === 'open-filters'){ setFiltersOpen(true); }
     else if(act === 'close-filters'){ setFiltersOpen(false); }
     else if(act === 'year-toggle'){
