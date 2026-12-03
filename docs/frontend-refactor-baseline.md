@@ -99,7 +99,9 @@ Use the same Playwright setup as phase 2. Run from the repository root:
 ```powershell
 python tests/phase5_management_browser.py
 python -m unittest discover -s tests -p test_workspace_bridge.py -v
-node --test tests/library_writes.test.mjs
+node --test tests/library_writes.test.mjs tests/library_store.test.mjs
 ```
 
 The browser script uses a temporary library to check group creation, tag definitions, drag and move confirmation, merge and deletion, and live tag filters. It verifies metadata editing and refresh from the reader and details, canceled and conflicting previews, and interrupted batch fetches. It also exercises cleanup with real PDFs, nested Tab/Escape and focus restoration, single and batch writes, theme persistence, and setting and clearing a fixture model key. A simulated desktop bridge covers browser fallback, workspace selection and confirmation, bridge events, and update status polling. The Python bridge test migrates a temporary library and verifies startup confirmation and old-copy cleanup. The Node write-queue test verifies that a failed save prevents invoking the installer.
+
+The phase 5 review adds delayed and failed requests: a failed note save blocks migration and a retry saves it, installation waits for the full metadata batch, and single-item actions cannot write the same paper concurrently. It checks that the batch progress node stays in place, a tag draft and its focus survive a background refresh, and model settings reopened during a save receive the confirmed values. It also verifies that a metadata save updates the reader without a reread, a failed tag reread can be retried with GET requests only, and a successful update status read clears a stale status error. The Node tests cover the shared exit guard and keep confirmed metadata, pending notes and topic associations intact when an older read returns.

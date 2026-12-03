@@ -12,12 +12,13 @@ export function createTagDialogs({dialog:surface, library, tags, escapeHTML:esc,
   const findGroupDef = library.findGroup;
   const refreshGroups = library.refreshGroups;
   const renderAll = renderLibrary;
-  const panel = {render:renderModal, close:closeDialog};
+  const panel = {render:() => { if(!root.hasChildNodes()) renderModal(); }, close:closeDialog};
 
   function show(dialog){
     clearLibraryDrag();
     state.dialog = dialog;
-    surface.open(panel);
+    if(surface.isOpen(panel)) renderModal();
+    else surface.open(panel);
   }
 
   function renderModal(){
@@ -356,11 +357,10 @@ export function createTagDialogs({dialog:surface, library, tags, escapeHTML:esc,
           replaceTagFilter(dialog.tagId, targetId);
           dialog.focusTagId = targetId;
         }
-        await refreshPapers();
-        renderReader();
+        const synced = await refreshPapers({committed:true});
         dialog.busy = false;
         closeDialog();
-        toast((result.target ? '已合并到标签「' : '已重命名为「') + esc(result.name) + '」');
+        if(synced) toast((result.target ? '已合并到标签「' : '已重命名为「') + esc(result.name) + '」');
       }
     }catch(err){
       dialog.message = plan ? '保存失败，请重试。' : '无法检查标签名，请重试。';
@@ -388,10 +388,10 @@ export function createTagDialogs({dialog:surface, library, tags, escapeHTML:esc,
         return;
       }
       renderAll();
-      await refreshPapers();
+      const synced = await refreshPapers({committed:true});
       dialog.busy = false;
       closeDialog();
-      toast(result.deleted ? '已删除标签 <b>' + esc(dialog.name) + '</b>' : '这个标签已不存在');
+      if(synced) toast(result.deleted ? '已删除标签 <b>' + esc(dialog.name) + '</b>' : '这个标签已不存在');
     }catch(err){
       dialog.message = '删除失败，请重试。';
     }finally{
@@ -425,8 +425,9 @@ export function createTagDialogs({dialog:surface, library, tags, escapeHTML:esc,
         toast('已保存定义');
       }else if(dialog.kind === 'delete-group'){
         const data = await tags.deleteGroup(dialog.tagId);
-        await refreshPapers();
-        toast('已删除组 <b>' + esc(dialog.name) + '</b>' + (data.movedToUnfiled ? '，' + data.movedToUnfiled + ' 个标签退回未分组' : ''));
+        if(await refreshPapers({committed:true})){
+          toast('已删除组 <b>' + esc(dialog.name) + '</b>' + (data.movedToUnfiled ? '，' + data.movedToUnfiled + ' 个标签退回未分组' : ''));
+        }
       }
       dialog.busy = false;
       closeDialog();

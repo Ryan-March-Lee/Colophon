@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createWriteQueue} from '../web/library/writes.mjs';
+import {createManagementWrites} from '../web/library/management-writes.mjs';
+import {createMetadataWrites} from '../web/features/metadata/writes.mjs';
 import {createUpdateSettings} from '../web/features/settings/update.mjs';
 
 function deferred() {
@@ -131,16 +133,16 @@ test('failed save blocks update install; retry drains edits made during flush', 
   });
   const root = {querySelector:() => null, addEventListener() {}};
   const desktop = {async call(method) { assert.equal(method, 'update_install'); installs++; return {}; }};
-  const update = createUpdateSettings({root, desktop, flushPendingWrites:queue.flushPendingWrites});
+  const update = createUpdateSettings({root, desktop, exit:createManagementWrites(queue.flushPendingWrites).exit});
   queue.schedulePatch('paper', {note_md:'first'});
   const first = update.handleAction('install');
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   requests[0].resolve({ok:false});
   await first;
   assert.equal(installs, 0);
 
   const retry = update.handleAction('install');
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   queue.schedulePatch('paper', {starred:true});
   requests[1].resolve({ok:true});
   await new Promise(resolve => setImmediate(resolve));
@@ -149,4 +151,45 @@ test('failed save blocks update install; retry drains edits made during flush', 
   requests[2].resolve({ok:true});
   await retry;
   assert.equal(installs, 1);
+});
+
+test('exit waits for the whole metadata batch and locks out new writes and exits', async () => {
+  const first = deferred();
+  const second = deferred();
+  const calls = [];
+  const management = createManagementWrites(() => { calls.push('flush'); });
+  const metadata = createMetadataWrites(management.track);
+  const batch = metadata.run(['p1', 'p2'], async () => {
+    await first.promise;
+    calls.push('first item finished');
+    await second.promise;
+  });
+  assert.equal(metadata.isBusy('p2'), true);
+  await assert.rejects(metadata.run(['p2'], () => assert.fail()), /正在更新/);
+  await metadata.run(['p3'], () => calls.push('unrelated item'));
+  const exit = management.exit(() => calls.push('bridge'));
+  await assert.rejects(management.exit(() => assert.fail()), /准备退出/);
+  await assert.rejects(metadata.run(['p3'], () => assert.fail()), /准备退出/);
+  assert.equal(metadata.isBusy('p3'), false);
+  first.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['unrelated item', 'first item finished']);
+  second.resolve();
+  await Promise.all([batch, exit]);
+  assert.deepEqual(calls, ['unrelated item', 'first item finished', 'flush', 'bridge']);
+  assert.equal(metadata.isBusy('p2'), false);
+});
+
+test('a pending management failure blocks exit and releases the lock for a retry', async () => {
+  const result = deferred();
+  const management = createManagementWrites(() => {});
+  const metadata = createMetadataWrites(management.track);
+  const batch = metadata.run(['p'], () => result.promise);
+  const exit = management.exit(() => assert.fail('bridge called after a failed write'));
+  result.reject(new Error('request failed'));
+  await assert.rejects(batch, /request failed/);
+  await assert.rejects(exit, /管理操作失败/);
+  assert.equal(metadata.isBusy('p'), false);
+  assert.equal(management.isExiting(), false);
+  assert.equal(await management.exit(() => 'bridge called'), 'bridge called');
 });

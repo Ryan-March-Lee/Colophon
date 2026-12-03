@@ -190,6 +190,13 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       : '<button class="btn primary" data-act="fetch-all" title="补全整个待补全队列，不受搜索和筛选限制"' + (count ? '' : ' disabled') + '>补全全部 · ' + count + ' 篇</button>';
   }
 
+  function updateBatchProgress(batch){
+    if(state.workspace !== 'organize' || state.queue !== 'review') return;
+    if(!batch){ renderQueueHeader(); return; }
+    const indicator = $('#batchProgress');
+    if(indicator) indicator.textContent = '补全中 ' + batch.done + '/' + batch.total;
+  }
+
   function renderRescueButton(fix){
     const label = fix.action === 'include-unknown' ? '勾选「包含未知年份」' : '去掉「' + termLabel(fix.kind,fix.term) + '」';
     const text = fix.action === 'remove-tag' ? '去掉标签「' + termLabel(fix.kind,fix.term || fix.key) + '」' : label;
@@ -580,7 +587,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       renderGroups();
       renderList(papers);
     },
-    renderQueueHeader, applyWorkspaceFromLocation, focusWorkspaceTitle, handleKey, setFiltersOpen,
+    updateBatchProgress, applyWorkspaceFromLocation, focusWorkspaceTitle, handleKey, setFiltersOpen,
     isOrganizing:() => state.workspace === 'organize',
     readerAction:() => activeScope() === 'untagged' ? 'tag-paper' : 'open-pdf',
     filtersOpen:() => state.filtersOpen,

@@ -1,4 +1,4 @@
-export function createWorkspaceSettings({root, desktop, escapeHTML:esc}) {
+export function createWorkspaceSettings({root, desktop, escapeHTML:esc, exit}) {
   const $ = selector => root.querySelector(selector);
   let workspaceInfo = null;
   let workspaceTarget = null;
@@ -30,7 +30,7 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc}) {
       (target ? '<p class="setnote">应用将暂停使用书库，迁移完成后自动打开新位置。确认新书库可用后，将清理旧副本。</p>' +
         '<div class="metafoot"><button class="btn" data-act="workspace-cancel"' + disabled + '>取消</button>' +
         '<button class="btn primary" data-act="workspace-start"' + disabled + '>确认迁移</button></div>' : '') +
-      '<p class="settings-sub" role="status">' + esc(workspaceMessage || info?.notice || info?.disabled || (!info ? '正在读取工作区…' : '')) + '</p>';
+      '<p class="settings-sub" role="status" tabindex="-1">' + esc(workspaceMessage || info?.notice || info?.disabled || (!info ? '正在读取工作区…' : '')) + '</p>';
   }
 
   async function loadWorkspaceSettings(){
@@ -59,14 +59,16 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc}) {
     }
     if(action === 'choose') workspaceTarget = null;
     workspaceBusy = true;
-    if(action === 'start') workspaceMessage = '正在关闭书库并准备迁移…';
+    if(action === 'start') workspaceMessage = '正在保存更改并准备迁移…';
     renderWorkspaceSettings();
+    if(action === 'start') $('#settings-workspace [role="status"]')?.focus({preventScroll:true});
     try{
-      const result = await desktop.call('workspace_' + action);
+      const call = () => desktop.call('workspace_' + action);
+      const result = action === 'start' ? await exit(call) : await call();
       if(result.error) workspaceMessage = result.error;
       else if(action === 'choose' && result.target) workspaceTarget = result;
     }catch(err){
-      workspaceMessage = '工作区操作失败，请重试。';
+      workspaceMessage = err.message || '工作区操作失败，请重试。';
     }finally{
       workspaceBusy = false;
       renderWorkspaceSettings();

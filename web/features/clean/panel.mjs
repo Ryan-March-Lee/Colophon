@@ -14,7 +14,7 @@ function cleanBatch(data){
   return {authors:ops(data.authors), orgs:ops(data.orgs)};
 }
 
-export function createCleanPanel({dialog:surface, library, request, escapeHTML:esc, notify:toast,
+export function createCleanPanel({dialog:surface, library, request, trackWrite, escapeHTML:esc, notify:toast,
   refreshPapers, returnToTags, previewPdf}) {
   const modal = surface.root;
   const document = modal.ownerDocument;
@@ -201,20 +201,23 @@ export function createCleanPanel({dialog:surface, library, request, escapeHTML:e
     renderCleanModal();
     $('.clean-card').focus({preventScroll:true});
     try{
-      const res = await request('/api/clean/apply', {
-        method:'POST',
-        headers:{'Content-Type':'application/json'},
-        body: JSON.stringify(ops)
+      const r = await trackWrite(async () => {
+        const res = await request('/api/clean/apply', {
+          method:'POST',
+          headers:{'Content-Type':'application/json'},
+          body: JSON.stringify(ops)
+        });
+        if(!res.ok) throw new Error('apply');
+        return res.json();
       });
-      if(!res.ok) throw new Error('apply');
-      const r = await res.json();
       for(const kind of ['authors', 'orgs']){
         const appliedIds = new Set(ops[kind].map(op => op.id));
         s.data[kind] = s.data[kind].filter(it => !appliedIds.has(it.id));
       }
-      await refreshPapers();
-      toast('已改 ' + (r.authorsRenamed + r.orgsRenamed) + ' 条、删 ' +
-        (r.authorsDropped + r.orgsDropped) + ' 条，涉及 ' + r.itemsTouched + ' 篇');
+      if(await refreshPapers({committed:true})){
+        toast('已改 ' + (r.authorsRenamed + r.orgsRenamed) + ' 条、删 ' +
+          (r.authorsDropped + r.orgsDropped) + ' 条，涉及 ' + r.itemsTouched + ' 篇');
+      }
     }catch(err){
       toast('应用失败，请重试');
     }finally{

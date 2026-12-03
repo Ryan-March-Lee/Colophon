@@ -129,3 +129,24 @@ test('a slower refresh cannot replace a newer snapshot', async () => {
   await older;
   assert.equal(library.getPaper('p').note, 'new');
 });
+
+test('confirmed metadata preserves local notes and topics and survives an older read', async () => {
+  const {library, held} = await fixture();
+  library.schedulePatch('p', {note_md:'local note', starred:true});
+  const reading = library.refreshPapers();
+  library.applyPaperMetadata({...paper, title:'Saved title', needsReview:false,
+    tags:{topic:['Old topic'], org:['New lab']}});
+  held[0].resolve(items({...paper, title:'Stale title'}));
+  await reading;
+  const current = library.getPaper('p');
+  assert.equal(current.title, 'Saved title');
+  assert.equal(current.needsReview, false);
+  assert.equal(current.note, 'local note');
+  assert.equal(current.starred, true);
+  assert.deepEqual(current.tags.org, ['New lab']);
+  assert.deepEqual(current.tags.topic, paper.tags.topic);
+  const writing = library.flushPendingWrites();
+  await Promise.resolve();
+  held[1].resolve(json({}));
+  await writing;
+});

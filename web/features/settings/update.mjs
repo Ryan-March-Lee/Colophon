@@ -1,9 +1,10 @@
-export function createUpdateSettings({root, desktop, flushPendingWrites}) {
+export function createUpdateSettings({root, desktop, exit}) {
   let updateInfo = null;
   let updateTimer;
   let updateBusy = false;
   let updateInstalling = false;
   let updateMessage = '';
+  let statusError = '';
   let updateRequest = 0;
 
   function sizeLabel(bytes) {
@@ -59,7 +60,7 @@ export function createUpdateSettings({root, desktop, flushPendingWrites}) {
       available: info?.size ? '安装包大小：' + sizeLabel(info.size) : '',
       ready: '下载完成，可以继续工作，稍后再重启更新。',
       downloading: '下载时可继续使用 Colophon。'};
-    status.textContent = updateMessage || info?.error || info?.disabled || messages[phase] || '';
+    status.textContent = updateMessage || statusError || info?.error || info?.disabled || messages[phase] || '';
     notes.hidden = !info?.notes;
     notes.querySelector('div').textContent = info?.notes || '';
   }
@@ -75,9 +76,10 @@ export function createUpdateSettings({root, desktop, flushPendingWrites}) {
       if (request !== updateRequest) return;
       if (info.error && !info.state) throw new Error(info.error);
       updateInfo = info;
+      statusError = '';
     } catch (error) {
       if (request !== updateRequest) return;
-      updateMessage = '无法读取更新状态，请重新打开设置。';
+      statusError = '无法读取更新状态，请重新打开设置。';
     }
     render();
     if (['checking', 'downloading'].includes(updateInfo?.state)) {
@@ -93,16 +95,11 @@ export function createUpdateSettings({root, desktop, flushPendingWrites}) {
     updateMessage = updateInstalling ? '正在保存更改并准备重启…' : '';
     render();
     try {
-      if (updateInstalling) {
-        try {
-          await flushPendingWrites();
-        } catch (error) {
-          throw new Error('仍有更改未保存，请重试。应用未退出。');
-        }
-      }
-      const result = await desktop.call('update_' + action);
+      const call = () => desktop.call('update_' + action);
+      const result = updateInstalling ? await exit(call) : await call();
       if (result.error && !result.state) throw new Error(result.error);
       if (result.state) updateInfo = result;
+      updateMessage = '';
     } catch (error) {
       updateMessage = error.message || '更新操作失败，请重试。';
     } finally {

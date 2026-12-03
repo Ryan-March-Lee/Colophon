@@ -4,7 +4,7 @@ import {createPdfNavigation} from './navigation.mjs';
 import {createReaderSidebar} from './sidebar.mjs';
 import {missingPdfHTML} from './missing-pdf.mjs';
 
-export function createReader({root, library, tags, storage, request, escapeHTML:esc, notify,
+export function createReader({root, library, tags, storage, request, trackWrite, escapeHTML:esc, notify,
   refreshPapers, renderLibrary, focusWorkspaceTitle, openTagLibrary, editMetadata, previewMetadata, onItemChange, closeAI, openAI}) {
   const document = root.ownerDocument;
   const body = root.querySelector('#readerBody');
@@ -159,9 +159,11 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     const isCurrent = () => itemId === id && uploadRevision === revision;
     setLoading(true, '正在上传…');
     try {
-      const res = await request('/api/items/' + encodeURIComponent(id) + '/file', {method:'POST', body:form});
-      if (!res.ok) throw new Error('http ' + res.status);
-      const data = await res.json();
+      const data = await trackWrite(async () => {
+        const res = await request('/api/items/' + encodeURIComponent(id) + '/file', {method:'POST', body:form});
+        if (!res.ok) throw new Error('http ' + res.status);
+        return res.json();
+      });
       const duplicate = data.status === 'duplicate' && data.item_id && data.item_id !== id;
       const targetId = duplicate ? data.item_id : id;
       if (!duplicate || !library.getPaper(targetId)?.hasFile) await refreshPapers();
@@ -200,6 +202,8 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
       .filter(element => element.tabIndex >= 0 && !element.matches(':disabled') &&
         !element.closest('[inert]') && element.getClientRects().length &&
         document.defaultView.getComputedStyle(element).visibility === 'visible');
+    const retry = document.querySelector('#library-sync:not([hidden]):not([inert]) button:not(:disabled)');
+    if (scope === root && retry) controls.push(retry);
     const active = document.activeElement;
     const boundary = event.shiftKey ? controls.at(0) : controls.at(-1);
     if (controls.includes(active) && active !== boundary) return;

@@ -17,6 +17,12 @@ function withPaperTopics(paper, source) {
     topicIds:source.topicIds, topicGroups:source.topicGroups, needsReview:source.needsReview};
 }
 
+function withPaperMetadata(paper, source) {
+  const {title, authors, year, venue, doi, arxivId, url, abstract, needsReview, missing} = source;
+  return {...paper, title, authors, year, venue, doi, arxivId, url, abstract, needsReview, missing,
+    tags:{...paper.tags, year:source.tags.year, author:source.tags.author, org:source.tags.org}};
+}
+
 export function createLibrary({request, onSaveError}) {
   let online = false;
   let papers = Object.freeze([]);
@@ -74,7 +80,8 @@ export function createLibrary({request, onSaveError}) {
         for (const [field, property] of Object.entries(PATCH_FIELDS)) {
           if (read.shouldPreserve(paper.id, field)) merged[property] = local[property];
         }
-        return read.shouldPreserve(paper.id, 'topics') ? withPaperTopics(merged, local) : merged;
+        const topics = read.shouldPreserve(paper.id, 'topics') ? withPaperTopics(merged, local) : merged;
+        return read.shouldPreserve(paper.id, 'metadata') ? withPaperMetadata(topics, local) : topics;
       }));
       appliedItemRead = sequence;
       online = true;
@@ -188,6 +195,13 @@ export function createLibrary({request, onSaveError}) {
     return clean;
   }
 
+  function applyPaperMetadata(saved) {
+    const paper = byId.get(saved.id);
+    if (!paper) return;
+    writes.recordChange(saved.id, ['metadata']);
+    replacePaper(withPaperMetadata(paper, saved), 'papers');
+  }
+
   function schedulePatch(itemId, patch) {
     const paper = byId.get(itemId);
     if (!online || !paper) return;
@@ -231,7 +245,7 @@ export function createLibrary({request, onSaveError}) {
       return () => listeners.delete(listener);
     },
     refreshPapers, refreshGroups, findGroup, findTag, addGroup, addTag, moveTag, removeTag, setTagDefinition,
-    applyPaperTags, schedulePatch, deletePaper,
+    applyPaperTags, applyPaperMetadata, schedulePatch, deletePaper,
     enqueue:writes.enqueue, savePendingPatch:writes.save, flushPendingWrites:writes.flushPendingWrites,
   });
 }

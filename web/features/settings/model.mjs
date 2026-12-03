@@ -1,8 +1,13 @@
-export function createModelSettings({root, request, escapeHTML:esc, notify:toast, onChange, onSaved}) {
+export function createModelSettings({root, request, escapeHTML:esc, notify:toast, trackWrite, onChange, onSaved}) {
   let ai = Object.freeze({baseUrl:'', model:'', hasKey:false, keyHint:''});
   let busy = false;
   let revision = 0;
+  let view = 0;
   const $ = selector => root.querySelector(selector);
+
+  function setBusyControls(section){
+    for(const control of section?.querySelectorAll('button, input') || []) control.disabled = busy;
+  }
 
   function renderModelSettings(){
     const section = $('#settings-model');
@@ -29,7 +34,7 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
         (ai.hasKey ? '<button class="btn tiny" data-act="clear-key">清除 Key</button>' : '<span></span>') +
         '<button class="btn primary" data-act="save-settings">保存</button>' +
       '</div>';
-    if(busy) for(const button of section.querySelectorAll('button')) button.disabled = true;
+    setBusyControls(section);
   }
 
   function modelPayload(){
@@ -44,30 +49,35 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
     if(busy) return;
     const payload = clear ? {clearKey:true} : modelPayload();
     const section = button.closest('section');
+    const originalView = view;
     busy = true;
     ++revision;
-    for(const control of section.querySelectorAll('button')) control.disabled = true;
+    setBusyControls(section);
     try{
-      const res = await request('/api/settings/ai', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if(!res.ok) throw new Error('http ' + res.status);
-      ai = Object.freeze(await res.json());
+      ai = Object.freeze(await trackWrite(async () => {
+        const res = await request('/api/settings/ai', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if(!res.ok) throw new Error('http ' + res.status);
+        return res.json();
+      }));
       onChange();
-      const visible = button.isConnected && !section.hidden;
+      const visible = originalView === view && section.isConnected && !section.hidden;
       if(visible && !clear) onSaved();
-      else if(section.isConnected){
+      if($('#settings-model')){
         renderModelSettings();
-        if(clear && visible) $('#setKey')?.focus();
       }
       toast(clear ? '已清除模型 Key' : ai.hasKey ? '模型配置已保存' : '已保存，但还没有填 Key');
     }catch(err){
       toast(clear ? '操作失败，请重试' : '保存失败，请重试');
     }finally{
       busy = false;
-      for(const control of $('#settings-model')?.querySelectorAll('button') || []) control.disabled = false;
+      setBusyControls($('#settings-model'));
+      if(originalView === view && section.isConnected && !section.hidden){
+        (clear && !ai.hasKey ? $('#setKey') : button)?.focus({preventScroll:true});
+      }
     }
   }
 
@@ -90,5 +100,6 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
   });
 
   return {getSettings:() => ai, load:loadAISettings,
+    leave:() => { ++view; },
     show:section => { if(!section.hasChildNodes()) renderModelSettings(); }};
 }

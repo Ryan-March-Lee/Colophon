@@ -681,6 +681,10 @@
   }
   .toast.show{opacity:1;transform:translate(-50%,0)}
   .toast b{font-weight:650}
+  .library-sync:not([hidden]){position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:89;
+    display:flex;align-items:center;gap:8px;max-width:90vw;padding:8px 12px;border:1px solid var(--line);
+    border-radius:8px;background:var(--panel);font-size:12px}
+  .library-sync:not([hidden]) + .toast{bottom:78px}
 
   @media (max-width:840px){
     .brand{gap:6px}

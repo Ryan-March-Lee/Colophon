@@ -10,6 +10,7 @@ import {createTagDialogs} from './features/tags/dialogs.mjs';
 import {renderTagSettings} from './features/tags/view.mjs';
 import {createMetadataEditor} from './features/metadata/single.mjs';
 import {createMetadataBatch} from './features/metadata/batch.mjs';
+import {createMetadataWrites} from './features/metadata/writes.mjs';
 import {createCleanPanel} from './features/clean/panel.mjs';
 import {createCleanPdfPreview} from './features/clean/pdf-preview.mjs';
 import {createReader} from './features/reader/reader.mjs';
@@ -17,6 +18,7 @@ import {createAsk} from './features/ai/conversation.mjs';
 import {createListQuestions} from './features/ai/list-questions.mjs';
 import {createReaderQuestions} from './features/ai/reader-questions.mjs';
 import {createLibrary} from './library/store.mjs';
+import {createManagementWrites} from './library/management-writes.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
 import {createSearchWorkspace} from './features/search/workspace.mjs';
@@ -31,6 +33,7 @@ import * as legacy from './legacy.mjs';
 {
   const request = window.fetch.bind(window);
   const library = createLibrary({request, onSaveError:legacy.showSaveFailure});
+  const writes = createManagementWrites(library.flushPendingWrites);
   legacy.setLibrary(library);
   const tagLibrary = createTagLibrary({request, library});
   const search = createSearchModel({library});
@@ -51,7 +54,7 @@ import * as legacy from './legacy.mjs';
   };
   const readerRoot = document.querySelector('#reader');
   const reader = createReader({root:readerRoot, library, tags:tagLibrary,
-    request, storage, ...legacy.readerOptions(),
+    request, storage, trackWrite:writes.track, ...legacy.readerOptions(),
     onItemChange:() => readerQuestions.itemChanged(),
     closeAI:restoreFocus => readerQuestions.close(restoreFocus),
     openAI:() => readerQuestions.show(),
@@ -77,16 +80,17 @@ import * as legacy from './legacy.mjs';
   const management = legacy.managementOptions();
   const {dialog, notify, escapeHTML} = management;
   const desktop = createDesktopBridge(window);
-  const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML});
-  const update = createUpdateSettings({root:dialog.root, desktop, flushPendingWrites:library.flushPendingWrites});
-  const model = createModelSettings({root:dialog.root, request, escapeHTML, notify,
+  const metadataWrites = createMetadataWrites(writes.track);
+  const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML, exit:writes.exit});
+  const update = createUpdateSettings({root:dialog.root, desktop, exit:writes.exit});
+  const model = createModelSettings({root:dialog.root, request, escapeHTML, notify, trackWrite:writes.track,
     onChange() { management.renderLibrary(); management.renderReaderQuestions(); },
     onSaved:() => settings.close(),
   });
   const settings = createSettingsPanel({dialog, storage,
-    canOpen:() => !ai.isModalOpen(), canClose:() => !update.isInstalling(),
+    canOpen:() => !ai.isModalOpen(), canClose:() => !update.isInstalling() && !writes.isExiting(),
     restoreFocus:management.restoreSettingsFocus,
-    beforeSwitch() { tags.clearDrag(); update.suspend(); },
+    beforeSwitch() { tags.clearDrag(); update.suspend(); model.leave(); },
     sections:{
       tags:section => { tags.clearDrag(); renderTagSettings(section, library.getTagTree(), escapeHTML); },
       model:model.show, workspace:workspace.show, update:update.show,
@@ -96,14 +100,13 @@ import * as legacy from './legacy.mjs';
     returnToTags:settings.returnToTags, replaceTagFilter:search.tagQuery.replace,
     rememberGroup:reader.rememberGroup,
   });
-  const metadata = createMetadataEditor({...management, library, request});
-  const batch = createMetadataBatch({...management, request, isOnline:library.isOnline,
+  const metadata = createMetadataEditor({...management, library, request, writes:metadataWrites});
+  const batch = createMetadataBatch({...management, request, writes:metadataWrites, isOnline:library.isOnline,
     getPapers:() => search.papersIn('review'),
-    async refreshPapers() { await management.refreshPapers(); management.renderReader(); },
-    onProgress:() => { if(searchWorkspace.isOrganizing()) searchWorkspace.renderQueueHeader(); },
+    onProgress:searchWorkspace.updateBatchProgress,
   });
   const previewPdf = createCleanPdfPreview({document, getPaper:library.getPaper, escapeHTML});
-  createCleanPanel({...management, library, request, returnToTags:settings.returnToTags, previewPdf});
+  createCleanPanel({...management, library, request, trackWrite:writes.track, returnToTags:settings.returnToTags, previewPdf});
 
   let workspaceConfirmation;
   function confirmWorkspaceStarted(){

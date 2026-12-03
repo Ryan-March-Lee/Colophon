@@ -51,8 +51,11 @@ export function managementOptions(){
       },
     },
     focusMetadata:(id, opener) => {
-      if(opener?.isConnected) opener.focus({preventScroll:true});
-      else if(reader.itemId() === id) $('#readerBody').focus({preventScroll:true});
+      const replacement = opener?.dataset.act === 'edit-meta' &&
+        $('#papers [data-act="edit-meta"][data-id="' + CSS.escape(id) + '"]');
+      const target = [opener, replacement].find(el => el?.isConnected && el.getClientRects().length && !el.closest('[inert]'));
+      if(target) target.focus({preventScroll:true});
+      else if(reader.isOpen()) $('#readerBody').focus({preventScroll:true});
       else if(detail.selectedId() === id) detail.focusMetadataAction(id);
       else focusWorkspaceTitle();
     },
@@ -180,6 +183,7 @@ export function transferOptions(){
 function renderModal(){
   const modal = $('#modal');
   $('#reader').inert = state.modalOpen;
+  $('#library-sync').inert = state.modalOpen;
   modal.classList.toggle('open', state.modalOpen);
   if(!state.modalOpen){ modal.replaceChildren(); return; }
   if(state.modalMode === 'delete-paper') renderDeletePaperDialog();
@@ -329,6 +333,7 @@ document.addEventListener('click', function(e){
   else if(act === 'import'){ if(!state.modalOpen) shareImport.open(el); }
   else if(act === 'export-share'){ if(!state.modalOpen) shareExport.open(el); }
   else if(act === 'reconnect'){ boot(); }
+  else if(act === 'retry-library-sync'){ retryLibrarySync(el); }
 });
 
 function keepModalTabInside(event, scope){
@@ -387,14 +392,44 @@ document.addEventListener('keydown', function(e){
 /* ============================================================
    与后端同步
    ============================================================ */
-async function refreshPapers(){
-  if(!library.isOnline()) return;
+let syncRevision = 0;
+let needsCommittedRefresh = false;
+
+async function refreshPapers({committed = false} = {}){
+  if(!library.isOnline()) return false;
+  if(committed) needsCommittedRefresh = true;
+  const sequence = ++syncRevision;
+  let synced = false;
   try{
     await library.refreshPapers();
-    await library.refreshGroups();
-    renderAll();
+    synced = await library.refreshGroups();
   }catch(err){
-    toast('读取书库失败，界面可能不是最新');
+    // A failed read must not undo a confirmed write or prevent retrying the read.
+  }
+  renderAll();
+  if(reader.isOpen()) reader.renderSidebar();
+  if(sequence === syncRevision){
+    const notice = $('#library-sync');
+    if(synced){
+      needsCommittedRefresh = false;
+      notice.hidden = true;
+    }else if(needsCommittedRefresh) notice.hidden = false;
+    else toast('读取书库失败，界面可能不是最新');
+  }
+  return synced;
+}
+
+async function retryLibrarySync(button){
+  button.disabled = true;
+  try{
+    if(await refreshPapers()){
+      if(reader.isOpen()) $('#readerBody').focus({preventScroll:true});
+      else focusWorkspaceTitle();
+      toast('书库已刷新');
+    }
+  }finally{
+    button.disabled = false;
+    if(!button.closest('[hidden], [inert]')) button.focus({preventScroll:true});
   }
 }
 

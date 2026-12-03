@@ -15,7 +15,36 @@ def settings(page, name):
     section(page, name)
 
 
+def confirmed_read_failure(page):
+    settings(page, 'tags')
+    action(page, 'tag-rename').first.click()
+    page.locator('#tagRenameInput').fill('Reread fixture')
+    page.locator('#tagRenameInput').press('Enter')
+    expect(page.get_by_role('button', name='确认改名')).to_be_visible()
+    with page.expect_response(lambda response: response.url.endswith('/api/tags') and response.status == 503):
+        page.route('**/api/tags', lambda route: route.fulfill(status=503), times=1)
+        page.get_by_role('button', name='确认改名').click()
+    warning = page.locator('#library-sync')
+    expect(warning).to_be_visible()
+    assert page.request.get('/api/tags').json()['unfiled'][0]['name'] == 'Reread fixture'
+    action(page, 'close-settings').click()
+    requests = []
+    page.on('request', lambda request: requests.append(request.method) if '/api/' in request.url else None)
+    action(page, 'retry-library-sync').click()
+    expect(warning).to_be_hidden()
+    assert requests == ['GET', 'GET'], requests
+    settings(page, 'tags')
+    expect(action(page, 'tag-def').first).to_have_text('Reread fixture')
+    action(page, 'tag-rename').first.click()
+    page.locator('#tagRenameInput').fill('Reader fixture')
+    page.locator('#tagRenameInput').press('Enter')
+    page.get_by_role('button', name='确认改名').click()
+    expect(action(page, 'tag-def').first).to_have_text('Reader fixture')
+    action(page, 'close-settings').click()
+
+
 def tag_checks(page, ids):
+    confirmed_read_failure(page)
     tag_id = next(paper for paper in items(page) if paper['id'] == ids['Alpha'])['topicIds'][0]
     source = f'[data-id="{tag_id}"]'
     action(page, 'tag-toggle', '#filterzone').click()
@@ -126,6 +155,25 @@ def metadata_checks(page, ids):
     expect(edit).to_be_focused()
     expect(page.locator('#readerTitle')).to_contain_text('Reader Alpha edited')
 
+    fields_url = f'**/api/items/{item_id}/fields'
+    held_save = []
+    page.route(fields_url, lambda route: held_save.append(route), times=1)
+    reads = []
+    page.route('**/api/items', lambda route: (reads.append(route), route.fulfill(status=503)))
+    edit.click()
+    page.locator('#mfTitle').fill('Reader Alpha saved without reread')
+    with page.expect_request(fields_url):
+        action(page, 'save-meta').click()
+    expect(page.locator('#mfTitle')).to_be_disabled()
+    expect(page.locator('#mfAbstract')).to_be_disabled()
+    page.keyboard.press('Escape')
+    expect(page.locator('.meta-card')).to_be_visible()
+    held_save[0].fulfill(response=held_save[0].fetch())
+    expect(edit).to_be_focused()
+    expect(page.locator('#readerTitle')).to_contain_text('Reader Alpha saved without reread')
+    assert not reads
+    page.unroute('**/api/items')
+
     url = f'**/api/items/{item_id}/metadata/refresh/preview'
     deferred = []
     page.route(url, lambda route: deferred.append(route), times=1)
@@ -136,7 +184,7 @@ def metadata_checks(page, ids):
     page.keyboard.press('Escape')
     expect(refresh).to_be_focused()
     preview = {'candidate': {'title': 'Reader Alpha refreshed'}, 'token': '0' * 64, 'found': True,
-               'changes': [{'field': 'title', 'before': 'Reader Alpha edited', 'after': 'Reader Alpha refreshed'}]}
+               'changes': [{'field': 'title', 'before': 'Reader Alpha saved without reread', 'after': 'Reader Alpha refreshed'}]}
     deferred.pop().fulfill(json=preview)
     expect(page.locator('#metadataRefreshTitle')).to_have_count(0)
     action(page, 'reader-close').click()
@@ -182,8 +230,27 @@ def batch_checks(page, ids):
         action(page, 'fetch-all').click()
     expect(page.locator('#batchProgress')).to_contain_text('补全中 0/')
     expect(action(page, 'fetch-all')).to_have_count(0)
+    page.locator('#search').fill('')
+    active_id = requests[0].request.post_data_json['itemId']
+    duplicate_calls = []
+    single_url = f'**/api/items/{active_id}/metadata'
+    page.route(single_url, lambda route: (duplicate_calls.append(route), route.fulfill(json={'ok': False})))
+    page.locator(f'#papers [data-act="fetch-meta"][data-id="{active_id}"]').click()
+    expect(page.locator('#toast')).to_contain_text('正在更新元数据')
+    assert not duplicate_calls
+    page.unroute(single_url)
+    settings(page, 'tags')
+    action(page, 'new-group').click()
+    draft = page.locator('#libNewGroupName')
+    draft.fill('Draft surviving a library refresh')
+    page.evaluate('window.draftInput = document.activeElement')
     requests[0].fulfill(json={'total': 1, 'completed': 1})
     expect(page.locator('#toast')).to_contain_text('批量抓取中断，已处理 1/')
+    expect(draft).to_have_value('Draft surviving a library refresh')
+    expect(draft).to_be_focused()
+    assert page.evaluate('window.draftInput === document.activeElement')
+    page.keyboard.press('Escape')
+    action(page, 'close-settings').click()
     expect(action(page, 'fetch-all')).to_be_enabled()
     assert len(requests) == 2
     assert all(request.request.post_data_json['limit'] == 1 for request in requests)
@@ -257,6 +324,18 @@ def settings_checks(page):
     action(page, 'clear-key').click()
     expect(page.locator('#setKey')).to_be_focused()
     assert not page.request.get('/api/settings/ai').json()['hasKey']
+    held_model = []
+    page.route('**/api/settings/ai', lambda route: held_model.append(route), times=1)
+    page.locator('#setModel').fill('reopened-model')
+    with page.expect_request('**/api/settings/ai'):
+        action(page, 'save-settings').click()
+    expect(page.locator('#setModel')).to_be_disabled()
+    page.keyboard.press('Escape')
+    settings(page, 'model')
+    expect(action(page, 'save-settings')).to_be_disabled()
+    held_model[0].fulfill(response=held_model[0].fetch())
+    expect(page.locator('#setModel')).to_have_value('reopened-model')
+    expect(action(page, 'save-settings')).to_be_enabled()
     section(page, 'workspace')
     expect(page.locator('#settings-workspace')).to_contain_text('Windows 桌面版')
     section(page, 'update')
@@ -295,6 +374,78 @@ def settings_checks(page):
     print('Settings: theme persistence, model save/clear, browser fallback, bridge events, migration confirm and update polling passed')
 
 
+def desktop_exit_checks(page, ids):
+    page.goto('/')
+    ready(page)
+    page.evaluate('''() => {
+      window.calls = {start:0, status:0, install:0};
+      window.pywebview = {api:{
+        workspace_info:async () => ({path:'fixture/library'}),
+        workspace_choose:async () => ({target:'fixture/new', bytes:1024, files:1, free:2048}),
+        workspace_start:async () => { window.calls.start++; return {}; },
+        update_status:async () => {
+          if(++window.calls.status === 1) throw new Error('fixture status request failed');
+          return {version:'0.1.0', state:'ready'};
+        },
+        update_install:async () => { window.calls.install++; return {error:'Fixture install did not exit'}; },
+      }};
+    }''')
+    open_pdf(page, ids, 'Alpha')
+    note = page.locator('#readerNote')
+    notes_url = f'**/api/items/{ids["Alpha"]}'
+    fail_note = lambda route: route.fulfill(status=503) if route.request.method == 'PATCH' else route.continue_()
+    page.route(notes_url, fail_note)
+    note.fill('Pending exit check note')
+    action(page, 'reader-close').click()
+    settings(page, 'workspace')
+    action(page, 'workspace-choose').click()
+    action(page, 'workspace-start').click()
+    expect(page.locator('#settings-workspace [role="status"]')).to_contain_text('仍有更改未保存')
+    assert page.evaluate('window.calls.start') == 0
+    expect(page.locator('#settings-workspace')).to_contain_text('fixture/new')
+    page.unroute(notes_url, fail_note)
+    action(page, 'workspace-start').click()
+    page.wait_for_function('window.calls.start === 1')
+    assert next(p for p in items(page) if p['id'] == ids['Alpha'])['note'] == 'Pending exit check note'
+
+    section(page, 'update')
+    expect(page.locator('#update-status')).to_contain_text('无法读取更新状态')
+    page.keyboard.press('Escape')
+    settings(page, 'update')
+    expect(page.locator('#update-status')).to_contain_text('下载完成')
+    page.keyboard.press('Escape')
+
+    action(page, 'toggle-workspace').click()
+    page.locator('#queue-review').click()
+    pending = []
+    queue_url = '**/api/import/queue/fetch'
+    page.route(queue_url, lambda route: pending.append(route))
+    with page.expect_request(queue_url) as first:
+        action(page, 'fetch-all').click()
+    total = int(page.locator('#batchProgress').inner_text().split('/')[-1])
+    assert total >= 2
+    progress_node = page.locator('#batchProgress').element_handle()
+    with page.expect_request(queue_url):
+        pending[0].fulfill(json={'total': 1, 'completed': 0})
+    expect(page.locator('#batchProgress')).to_have_text(f'补全中 1/{total}')
+    assert progress_node.evaluate('el => el === document.querySelector("#batchProgress")')
+    assert first.value.post_data_json['itemId'] != pending[1].request.post_data_json['itemId']
+    settings(page, 'update')
+    action(page, 'software-update').click()
+    expect(page.locator('#update-status')).to_contain_text('正在保存更改')
+    page.keyboard.press('Escape')
+    expect(page.locator('#settings-update')).to_be_visible()
+    assert page.evaluate('window.calls.install') == 0
+    for index in range(1, total - 1):
+        with page.expect_request(queue_url):
+            pending[index].fulfill(json={'total': 1, 'completed': 0})
+        assert page.evaluate('window.calls.install') == 0
+    pending[-1].fulfill(json={'total': 1, 'completed': 0})
+    expect(page.locator('#update-status')).to_contain_text('Fixture install did not exit')
+    assert page.evaluate('window.calls.install') == 1
+    print('Desktop exits: failed note blocks migration, retry drains it, update waits for batch and recovers status')
+
+
 def run(page, files):
     page.set_default_timeout(7000)
     errors = []
@@ -315,6 +466,7 @@ def run(page, files):
     batch_checks(page, ids)
     clean_checks(page, ids)
     settings_checks(page)
+    desktop_exit_checks(page, ids)
     assert not errors, errors
     for name in ('tags/dialogs', 'tags/view', 'metadata/single', 'metadata/batch', 'clean/panel',
                  'clean/pdf-preview', 'settings/panel', 'settings/model', 'settings/workspace',

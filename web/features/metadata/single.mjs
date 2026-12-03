@@ -1,7 +1,7 @@
 const fieldLabel = field => ({title:'标题', authors:'作者', year:'年份', venue:'期刊 / 会议', orgs:'单位',
   abstract:'摘要', doi:'DOI', arxiv_id:'arXiv', url:'文献链接'}[field] || field);
 
-export function createMetadataEditor({dialog:surface, library, request, escapeHTML:esc, notify:toast,
+export function createMetadataEditor({dialog:surface, library, request, writes, escapeHTML:esc, notify:toast,
   refreshPapers, renderLibrary, renderReader, focusMetadata}) {
   const modal = surface.root;
   const $ = selector => modal.querySelector(selector);
@@ -12,6 +12,7 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
 
   function openMetaEdit(id, fromDetail = false, opener = null){
     if(!library.getPaper(id)) return;
+    if(writes.isBusy(id)){ toast('这篇文献正在更新元数据，请稍后重试'); return; }
     edit = {id, fromDetail, opener, saving:false};
     surface.open(editorPanel);
   }
@@ -35,7 +36,7 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
     const row = (label, id, value, placeholder, type) => '<div class="mfrow"><label for="' + id + '">' + label + '</label>' +
       field(id, value, placeholder, type) + '</div>';
 
-    modal.innerHTML = '<div class="modal-card meta-card" data-item-id="' + esc(p.id) + '" role="dialog" aria-modal="true" aria-labelledby="metaEditTitle">' +
+    modal.innerHTML = '<div class="modal-card meta-card" data-item-id="' + esc(p.id) + '" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="metaEditTitle">' +
       '<div class="mhead">' +
         '<div><h3 id="metaEditTitle">' + (edit.fromDetail ? '修改元数据' : '补全元数据') + '</h3><p>' + esc(p.title || '未命名') + '</p></div>' +
         '<button class="btn icon" data-act="close-meta" title="关闭" aria-label="关闭">' +
@@ -67,6 +68,7 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
     const draft = edit;
     const p = library.getPaper(draft.id);
     if(!p || draft.saving) return;
+    if(writes.isBusy(p.id)){ toast('这篇文献正在更新元数据，请稍后重试'); return; }
     if(!library.isOnline()){ toast('未连接本地服务，改动不会保存'); return; }
 
     const val = id => {
@@ -95,31 +97,35 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
     }
     if(year !== $('#mfYear').defaultValue) payload.year = year ? Number(year) : null;
 
-    const save = $('[data-act="save-meta"]');
+    const controls = [...modal.querySelectorAll('input, textarea, button')];
     draft.saving = true;
-    save.disabled = true;
+    for(const control of controls) control.disabled = true;
+    $('.meta-card').focus({preventScroll:true});
     try{
-      const res = await request('/api/items/' + encodeURIComponent(p.id) + '/fields', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+      await writes.run([p.id], async () => {
+        const res = await request('/api/items/' + encodeURIComponent(p.id) + '/fields', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if(res.status === 409){
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || '文献标识已经在另一条上');
+        }
+        if(!res.ok) throw new Error('保存失败，请重试');
+        library.applyPaperMetadata(await res.json());
       });
-      if(res.status === 409){
-        const err = await res.json().catch(function(){ return {}; });
-        toast(esc(err.detail || '文献标识已经在另一条上'));
-        return;
-      }
-      if(!res.ok) throw new Error('http ' + res.status);
-      toast('元数据已保存');
-      await refreshPapers();
+      renderLibrary();
       renderReader();
+      toast('元数据已保存');
       draft.saving = false;
       if(edit === draft && surface.isOpen(editorPanel)) closeMetaEdit();
     }catch(err){
-      toast('保存失败，请重试');
+      toast(esc(err.message || '保存失败，请重试'));
     }finally{
       draft.saving = false;
-      save.disabled = false;
+      for(const control of controls) control.disabled = false;
+      if(edit === draft && surface.isOpen(editorPanel)) $('[data-act="save-meta"]')?.focus({preventScroll:true});
     }
   }
 
@@ -165,6 +171,7 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
 
   async function openMetadataRefresh(itemId, opener = null){
     if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
+    if(writes.isBusy(itemId)){ toast('这篇文献正在更新元数据，请稍后重试'); return; }
     const paper = library.getPaper(itemId);
     if(!paper) return;
     const dialog = preview = {itemId, opener, title:paper.title, loading:true};
@@ -184,33 +191,36 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
   async function confirmMetadataRefresh(){
     const dialog = preview;
     if(!dialog?.plan?.changes.length || dialog.saving) return;
+    if(writes.isBusy(dialog.itemId)){ dialog.message = '这篇文献正在更新元数据，请稍后重试。'; renderMetadataRefresh(); return; }
     dialog.saving = true;
     dialog.message = '';
     renderMetadataRefresh();
     try{
       const {candidate, token} = dialog.plan;
-      const res = await request('/api/items/' + encodeURIComponent(dialog.itemId) + '/metadata/refresh', {
-        method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({candidate, token})
+      const updated = await writes.run([dialog.itemId], async () => {
+        const res = await request('/api/items/' + encodeURIComponent(dialog.itemId) + '/metadata/refresh', {
+          method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({candidate, token})
+        });
+        if(res.status === 409){
+          const {detail} = await res.json();
+          dialog.plan = {...dialog.plan, ...detail};
+          dialog.message = '书库中的元数据有变化，请核对更新后的差异。';
+          return;
+        }
+        if(res.status === 404){
+          dialog.plan = null;
+          dialog.message = '这篇文献已不存在。';
+          await refreshPapers();
+          return;
+        }
+        if(!res.ok) throw new Error('apply metadata');
+        return (await res.json()).updated;
       });
-      if(res.status === 409){
-        const {detail} = await res.json();
-        dialog.plan = {...dialog.plan, ...detail};
-        dialog.message = '书库中的元数据有变化，请核对更新后的差异。';
-        return;
-      }
-      if(res.status === 404){
-        dialog.plan = null;
-        dialog.message = '这篇文献已不存在。';
-        await refreshPapers();
-        return;
-      }
-      if(!res.ok) throw new Error('apply metadata');
-      const {updated} = await res.json();
-      await refreshPapers();
-      renderReader();
+      if(updated === undefined) return;
+      const synced = await refreshPapers({committed:true});
       dialog.saving = false;
       closeMetadataRefresh();
-      toast(updated ? '已更新 ' + updated + ' 项元数据' : '没有需要更新的元数据');
+      if(synced) toast(updated ? '已更新 ' + updated + ' 项元数据' : '没有需要更新的元数据');
     }catch(err){
       dialog.message = '更新失败，请重试。';
     }finally{
@@ -222,24 +232,28 @@ export function createMetadataEditor({dialog:surface, library, request, escapeHT
   async function fetchMeta(itemId){
     if(busyItem) return;
     if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
+    if(writes.isBusy(itemId)){ toast('这篇文献正在更新元数据，请稍后重试'); return; }
     busyItem = itemId;
     renderLibrary();
     renderReader();
     try{
-      const res = await request('/api/items/' + encodeURIComponent(itemId) + '/metadata', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}'
+      const data = await writes.run([itemId], async () => {
+        const res = await request('/api/items/' + encodeURIComponent(itemId) + '/metadata', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        if(!res.ok) throw new Error('http ' + res.status);
+        const result = await res.json();
+        if(result.ok && result.item) library.applyPaperMetadata(result.item);
+        return result;
       });
-      if(!res.ok) throw new Error('http ' + res.status);
-      const data = await res.json();
       const report = data.report || {};
       if(!data.ok){
         toast(esc(report.message || '没有抓到元数据'));
       }else{
         toast((report.source ? '<b>' + esc(report.source) + '</b> · ' : '') + esc(report.message || '已补全'));
       }
-      await refreshPapers();
     }catch(err){
       toast('抓取失败：检查网络或模型设置后再试');
     }finally{
