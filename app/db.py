@@ -17,7 +17,9 @@ def ensure_library() -> None:
 
 def connect() -> sqlite3.Connection:
     ensure_library()
-    conn = sqlite3.connect(DB_PATH, timeout=10)
+    # FastAPI 会把同步依赖和同步端点分派到线程池，二者不一定落在同一线程；
+    # 请求内独占一条连接、访问又是顺序的，所以放开线程检查是安全的。
+    conn = sqlite3.connect(DB_PATH, timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")

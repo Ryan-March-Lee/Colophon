@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from .metadata import DOI_RE, pdf_text, read_pdf_info
+from .meta_common import DOI_RE
+from .meta_pdf import pdf_text, read_pdf_info
 
 ARXIV_ID = r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?"
 ARXIV_LABEL = re.compile(rf"\b(?:arxiv\s*:\s*|arxiv\.org/(?:abs|pdf)/)({ARXIV_ID})\b", re.I)

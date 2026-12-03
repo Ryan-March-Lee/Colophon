@@ -20,7 +20,7 @@ datas = [
     (str(ROOT / "build" / "colophon-build.json"), "."),
 ]
 
-# pymupdf 在 app/metadata.py 里是函数内导入，PyInstaller 扫不到，
+# pymupdf 在 app/meta_pdf.py 里是函数内导入，PyInstaller 扫不到，
 # 需要显式收集原生库；pypdf 同理但更简单。
 binaries = []
 hiddenimports = [

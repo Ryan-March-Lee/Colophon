@@ -123,6 +123,13 @@ node --test tests/*.test.mjs
 
 ```
 app/        FastAPI + SQLite + 元数据抓取（app/metadata.py）+ 范围问答与标签建议（app/ai.py）
+app/metadata.py  补全编排：合并本地 / 在线 / 模型结果，判定补全状态
+app/meta_common.py  识别用的常量、正则与字段校验
+app/meta_pdf.py     PDF 内嵌信息、文本层、摘要提取与首页渲染
+app/meta_local.py   PDF 文本层首页的启发式解析
+app/meta_sources.py 在线源：arXiv / Crossref / OpenAlex
+app/main.py  应用入口：创建 FastAPI、挂载静态资源、注册 app/api 下的路由
+app/api/     按资源拆分的 HTTP 层：items / tags / metadata / conversations / imports / share / clean
 web/index.html       页面骨架、首屏主题和资源加载
 web/app.mjs          启动、功能装配与跨模块调用
 web/ui/             共享弹窗、键盘与焦点协调
