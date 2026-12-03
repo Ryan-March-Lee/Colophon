@@ -302,5 +302,7 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     }else if(input.id === 'shareYearFrom' || input.id === 'shareYearTo') changeYearRange(input);
   });
 
-  return {open};
+  $('header [data-act="export-share"]', modal.ownerDocument).addEventListener('click', event => {
+    if(!dialog.isOpen()) open(event.currentTarget);
+  });
 }

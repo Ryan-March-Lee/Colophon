@@ -1,0 +1,29 @@
+  .libgroup{margin-bottom:14px}
+  .lib-drop-ready{outline:1px dashed var(--line);outline-offset:4px;border-radius:6px}
+  .lib-drop-active{outline:2px solid var(--accent);background:var(--accent-soft)}
+  .libhead{
+    display:flex;align-items:center;justify-content:space-between;
+    font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:6px;
+  }
+  .libhead span:last-child{letter-spacing:0}
+  .libvals{display:flex;flex-wrap:wrap;gap:4px}
+  .libvals .tag{height:21px;font-size:11px}
+  .libvals .tagmove{display:inline-grid;place-items:center;min-width:16px;height:100%;cursor:grab;opacity:.75}
+  .libvals .tagmove:is(:hover,:focus-visible){opacity:1}
+  .libvals .tagmove:active{cursor:grabbing}
+  .libvals .tagrename{display:inline-grid;place-items:center;min-width:18px;height:100%;opacity:.75}
+  .libvals .tagrename:is(:hover,:focus-visible){opacity:1}
+  .libvals .lib-dragging{opacity:.45}
+  .libvals .tagx[data-act="del-tag"]{min-width:16px;height:100%;opacity:.75}
+  .libvals .tagx[data-act="del-tag"]:is(:hover,:focus-visible){color:var(--warn);opacity:1}
+  #libDeleteTitle,#libMoveTitle,#libMoveImpact,#libPickTitle{overflow-wrap:anywhere}
+  #libMoveImpact{line-height:1.65}
+  .lib-move-error{margin:0 0 8px;color:var(--warn);font-size:12px}
+  .tag-rename-card{width:min(460px,100%);overflow-wrap:anywhere}
+  .tag-rename-card .groupbar input{flex:1;min-width:0}
+  .tag-rename-card .metafoot{justify-content:flex-end}
+  #tagRenameImpact{line-height:1.65}
+  .libacts{display:flex;gap:9px;margin-top:5px}
+  .libhead .hint{letter-spacing:0;text-transform:none;font-weight:400;color:var(--muted-2)}
+.libgroup { padding-top:12px; border-top:1px solid var(--line); }
+.libhead { font-size:13px; letter-spacing:0; }

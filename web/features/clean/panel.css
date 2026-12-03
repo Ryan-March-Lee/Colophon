@@ -1,0 +1,29 @@
+  .clean-card{width:min(860px,100%);display:flex;flex-direction:column;overflow:hidden}
+  .clean-list{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+  .clean-card .metafoot{flex-wrap:wrap}
+  .clean-card .metafoot .btn{margin-left:auto;white-space:nowrap}
+  .clean-dialog{width:min(420px,calc(100% - 48px));color:var(--ink);overflow-wrap:anywhere}
+  .clean-dialog::backdrop{background:rgba(16,20,17,.38)}
+  .clean-dialog .metafoot{justify-content:flex-end}
+  .clean-pdf-picker{width:min(560px,calc(100% - 48px))}
+  .clean-pdf-preview{width:min(920px,calc(100% - 32px));height:min(900px,calc(100% - 32px));max-height:none;padding:0;overflow:hidden}
+  .clean-pdf-preview[open]{display:flex;flex-direction:column}
+  .clean-pdf-preview .mhead{flex:none;align-items:center;margin:0;padding:10px 14px;border-bottom:1px solid var(--line)}
+  .clean-pdf-preview .mhead h3{min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .clean-pdf-preview .mhead form{flex:none}
+  .clean-pdf-pages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:12px;background:var(--bg)}
+  .clean-pdf-status{margin:18px 0;text-align:center;color:var(--muted);font-size:12px}
+  .clean-pdf-page{display:grid;place-items:center;width:100%;margin:0 auto 12px;background:#fff;color:#202421;box-shadow:0 1px 5px rgba(0,0,0,.16)}
+  .clean-pdf-page canvas{display:block;width:100%;height:auto}
+  .csec{margin-top:12px}
+  .crow{display:flex;align-items:center;gap:8px;padding:8px;border-bottom:1px solid var(--line)}
+  .cname{flex:1;min-width:0}
+  .cvalue{display:grid;grid-template-columns:4em minmax(0,1fr);gap:6px;font-size:12px;overflow-wrap:anywhere}
+  .clabel,.cdelete,.cempty{color:var(--muted)}
+  .cnew{font-weight:600;color:var(--ok)}
+  .cwhy{font-size:11px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+  .cact{display:flex;gap:6px;flex:none;white-space:nowrap}
+  @media (max-width:560px){
+    .crow{flex-direction:column;align-items:stretch}
+    .cact{justify-content:flex-end}
+  }

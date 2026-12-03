@@ -289,30 +289,19 @@ def run(page, files):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     modules = {}
-    page.on('response', lambda res: modules.update({res.url.split('/')[-1]: (res.status, res.headers.get('content-type', ''))}) if '/features/transfer/' in res.url else None)
+    page.on('response', lambda res: modules.update({res.url.split('/')[-1]: (res.status, res.headers.get('content-type', ''))})
+            if '/features/transfer/' in res.url and res.url.endswith('.mjs') else None)
     requests = []
     page.on('request', lambda req: requests.append(req) if any(s in req.url for s in ('/api/fs/list', '/api/import/paths', '/api/share/')) else None)
 
     desktop_dir = files.parent / 'desktop'
     desktop_dir.mkdir()
 
-    def roots(route):
-        params = parse_qs(urlsplit(route.request.url).query)
-        if 'path' in params:
-            route.continue_()
-        else:
-            response = route.fetch()
-            listing = response.json()
-            listing['roots'] = [
-                {'path': str(desktop_dir), 'kind': 'desktop', 'name': '桌面'},
-                {'path': str(files), 'kind': 'folder', 'name': 'Phase 2 fixtures'},
-            ]
-            route.fulfill(response=response, json=listing)
-
-    page.route('**/api/fs/list?*', roots)
+    route_fixture_roots(page, desktop_dir, files)
     page.goto('/')
     expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
-    assert set(modules) == {'file-browser.mjs', 'pdf-import.mjs', 'share-import.mjs', 'share-export.mjs', 'icons.mjs', 'request.mjs'}
+    assert set(modules) == {'dialog.mjs', 'file-browser.mjs', 'pdf-import.mjs', 'share-import.mjs',
+                            'share-export.mjs', 'icons.mjs', 'request.mjs'}
     assert all(status == 200 and 'javascript' in mime for status, mime in modules.values())
     opener = page.locator('header [data-act="import"]')
     empty_opener = page.locator('#papers [data-act="import"]')
@@ -405,11 +394,30 @@ def run(page, files):
     assert not errors, errors
 
 
-def main(run_checks=run, *, phase=2, description=__doc__):
+def route_fixture_roots(page, desktop, files, label='Phase 2 fixtures'):
+    def roots(route):
+        params = parse_qs(urlsplit(route.request.url).query)
+        if 'path' in params:
+            route.continue_()
+            return
+        response = route.fetch()
+        listing = response.json()
+        listing['roots'] = [
+            {'path': str(desktop), 'kind': 'desktop', 'name': '桌面'},
+            {'path': str(files), 'kind': 'folder', 'name': label},
+        ]
+        route.fulfill(response=response, json=listing)
+
+    page.route('**/api/fs/list?*', roots)
+    return roots
+
+
+def main(run_checks=run, *, phase=2, description=__doc__, args=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--browser-path', help='Path to a Chromium-based browser executable (defaults to Playwright Chromium).')
     parser.add_argument('--temp-dir', type=Path, help='Parent directory for the temporary library and fixtures.')
-    args = parser.parse_args()
+    if args is None:
+        args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix=f'colophon-phase{phase}-', dir=args.temp_dir) as temp:
         temp = Path(temp).resolve()

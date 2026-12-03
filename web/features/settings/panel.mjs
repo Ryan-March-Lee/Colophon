@@ -7,18 +7,18 @@ const SETTINGS_SECTIONS = [
 ];
 export const settingsIcon = inner => '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
 
-export function createSettingsPanel({dialog, storage, sections, canClose, canOpen, restoreFocus, beforeSwitch}) {
+export function createSettingsPanel({dialog, storage, sections, canClose, canOpen, captureFocusReturn, beforeSwitch}) {
   const root = dialog.root;
   const document = root.ownerDocument;
   const $ = (selector, element = root) => element.querySelector(selector);
   const $$ = (selector, element = root) => [...element.querySelectorAll(selector)];
   let current = 'appearance';
-  let settingsOpener = null;
+  let returnFocus;
   const panel = {render:renderSettingsModal, close:closeSettings};
 
   function openSettings(section = 'appearance', opener = document.activeElement){
     if(!canOpen()) return;
-    settingsOpener = opener;
+    returnFocus = captureFocusReturn(opener);
     selectSettingsSection(section);
     $('.settings-nav [aria-current="true"]')?.focus();
   }
@@ -27,8 +27,8 @@ export function createSettingsPanel({dialog, storage, sections, canClose, canOpe
     if(!dialog.isOpen(panel) || !canClose()) return;
     beforeSwitch();
     dialog.close(panel);
-    restoreFocus(settingsOpener);
-    settingsOpener = null;
+    returnFocus?.();
+    returnFocus = undefined;
   }
 
   function selectSettingsSection(section){

@@ -171,7 +171,7 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
     if(act === 'close-detail') closeDetail();
     else if(act === 'select') selectPaper(button.dataset.id);
     else if(act === 'copy-cite' && paper) copyCitation(paper);
-    else if(act === 'delete-paper' && paper) hooks.confirmDelete(paper);
+    else if(act === 'delete-paper' && paper) hooks.confirmDelete(paper, button);
     else if((act === 'open-pdf' || act === 'tag-paper') && paper) hooks.openReader(paper.id, button, act === 'tag-paper');
     else if(panel.contains(button) && act === 'edit-meta' && paper){
       openMenu()?.removeAttribute('open');

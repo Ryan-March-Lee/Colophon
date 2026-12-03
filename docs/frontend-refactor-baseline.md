@@ -40,7 +40,7 @@ On the initial run before the compatibility fix, Python ran 93 tests with one fa
 
 ## Resource delivery checks
 
-The page loads `/static/styles/base.css`, `/static/workspace.css`, `/static/vendor/pdfjs/pdf.min.js`, `/static/retrieval.mjs`, `/static/legacy.mjs`, `/static/app.mjs`, `/static/library/writes.mjs`, `/static/library/tags.mjs`, `/static/features/reader/tag-picker.mjs`, `/static/features/search/tag-query.mjs`, `/static/features/settings/update.mjs`, and `/static/vendor/pdfjs/pdf.worker.min.js`. Check successful responses and content types for CSS and ES-module entries in the browser and packaged WebView2. The development interpreter resolves `.mjs` as `application/javascript`; the browser check also verifies the PDF.js worker request.
+The page loads `/static/styles/base.css`, `/static/workspace.css`, the feature stylesheets, `/static/vendor/pdfjs/pdf.min.js`, and `/static/app.mjs`. The module graph imports `/static/retrieval.mjs` directly. Opening a PDF requests `/static/vendor/pdfjs/pdf.worker.min.js`. The phase 6 check below verifies successful responses and correct CSS and JavaScript content types in both the browser and WebView2.
 
 ## Windows installer upgrade check
 
@@ -105,3 +105,19 @@ node --test tests/library_writes.test.mjs tests/library_store.test.mjs
 The browser script uses a temporary library to check group creation, tag definitions, drag and move confirmation, merge and deletion, and live tag filters. It verifies metadata editing and refresh from the reader and details, canceled and conflicting previews, and interrupted batch fetches. It also exercises cleanup with real PDFs, nested Tab/Escape and focus restoration, single and batch writes, theme persistence, and setting and clearing a fixture model key. A simulated desktop bridge covers browser fallback, workspace selection and confirmation, bridge events, and update status polling. The Python bridge test migrates a temporary library and verifies startup confirmation and old-copy cleanup. The Node write-queue test verifies that a failed save prevents invoking the installer.
 
 The phase 5 review adds delayed and failed requests: a failed note save blocks migration and a retry saves it, installation waits for the full metadata batch, and single-item actions cannot write the same paper concurrently. It checks that the batch progress node stays in place, a tag draft and its focus survive a background refresh, and model settings reopened during a save receive the confirmed values. It also verifies that a metadata save updates the reader without a reread, a failed tag reread can be retried with GET requests only, and a successful update status read clears a stale status error. The Node tests cover the shared exit guard and keep confirmed metadata, pending notes and topic associations intact when an older read returns.
+
+## Phase 6 delivery checks
+
+```powershell
+python tests/phase6_delivery_browser.py
+```
+
+The source-browser check uses a disposable library. It verifies Chinese IME composition and commit, Escape during composition, reconnect and settings focus, both directions of Tab in a share picker, and native arrow-key selection. Deletion covers cancel, an injected failure, and success on retry in the same dialog, with exactly one request per confirmation. The script navigates the fixture directory through the UI and verifies that a committed PDF or share import survives a failed reread; retry sends GET requests only. It also checks MIME types, PDF citations and share export. Phases 2–5 cover the longer workflows and nested dialog focus. `node --test tests/library_sync.test.mjs` checks that a superseded retry cannot announce success or restore focus after a newer read fails.
+
+For the installed check, build with the Windows packaging commands in the README and install to a fresh test location. Pass the installed executable and its build version to the test runner:
+
+```powershell
+python tests/phase6_delivery_browser.py --installed-exe 'C:\path\to\Colophon.exe' --version 0.1.4
+```
+
+The runner creates its own temporary root (optionally under `--temp-dir` on a local disk), isolates `LOCALAPPDATA`, and launches browser mode and WebView2 against the same library. It occupies the preferred port to exercise fallback and checks the actual listener's PID and build version before running any write. It verifies that the occupied port receives no requests. The WebView2 check also verifies the workspace path through the real bridge before mutating data, reads the browser-mode note, follows a citation to page 3 and reruns import recovery and share export. The runner stops both instances and checks SQLite integrity before removing its temporary files. It does not accept a URL for an externally started instance.

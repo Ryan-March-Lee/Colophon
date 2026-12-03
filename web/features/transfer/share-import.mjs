@@ -119,5 +119,8 @@ export function createShareImport({dialog, browser, pdfImport, requestJSON, esca
     else if(act === 'share-commit') submitPreview(true);
   });
 
-  return {open};
+  root.ownerDocument.addEventListener('click', event => {
+    const trigger = event.target.closest('[data-act="import"]');
+    if(trigger && !dialog.isOpen()) open(trigger);
+  });
 }

@@ -126,5 +126,5 @@ export function createListQuestions({document, request, ask, storage, getSetting
     if (open) send(panel.querySelector('#chatInput').value.trim());
   });
 
-  return {syncScope, render, restore, close, isOpen:() => open};
+  return {syncScope, render, restore, close, focus:focusComposer, isOpen:() => open};
 }

@@ -116,14 +116,21 @@ D:\Anaconda\envs\colophon\python.exe run.py
 
 ```powershell
 python -m unittest discover -s tests -q     # 后端：分组、清洗、元数据、检索数据契约
-node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_writes.test.mjs tests/tag_library.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## 结构
 
 ```
 app/        FastAPI + SQLite + 元数据抓取（app/metadata.py）+ 范围问答与标签建议（app/ai.py）
-web/        页面入口与渐进迁移的 ES 模块；检索、阅读器打标、书库写入、设置；含 PDF.js 与图标
+web/index.html       页面骨架、首屏主题和资源加载
+web/app.mjs          启动、功能装配与跨模块调用
+web/ui/             共享弹窗、键盘与焦点协调
+web/library/        书库快照、刷新与写入队列
+web/retrieval.mjs    页面与 Node 测试共用的纯检索模块
+web/features/       检索、详情、导入导出、阅读器、问答和管理功能及其样式
+web/styles/         共享主题、基础控件与弹窗样式；workspace.css 负责工作区布局
+web/vendor/pdfjs/   本地 PDF.js 与 Worker
 docs/       v1 规格、检索模型（冻结稿）、三条流程、组件清单
 library/    运行时书库（自动创建，已 gitignore）
 run.py      唯一入口：默认桌面窗口，--browser 走浏览器

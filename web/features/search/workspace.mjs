@@ -243,6 +243,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const organizing = state.workspace === 'organize';
     const scroll = el.scrollTop;
     const expanded = new Set($$('.paper-meta-more[open]',el).map(x => x.closest('.paper').dataset.id));
+    const reconnectFocused = document.activeElement.matches('#papers [data-act="reconnect"]');
     if(!ps.length){
       if(!library.isOnline()) el.innerHTML = '<div class="empty"><div class="em">○</div><p>连不上本地服务</p><div style="font-size:11px;color:var(--muted-2);line-height:1.7;margin-bottom:12px">确认 run.py 还在运行，然后点下面重试。</div><button class="btn" data-act="reconnect">重试连接</button></div>';
       else if(organizing){
@@ -267,8 +268,14 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
         el.innerHTML = '<div class="empty"><div class="em">○</div><p>没有符合这些条件的文献</p>' + suggestions + '<button class="btn tiny" data-act="reset-all">清除搜索与筛选</button></div>';
       }
       el.scrollTop = 0;
+      if(reconnectFocused){
+        const retry = $('[data-act="reconnect"]',el);
+        if(retry) retry.focus({preventScroll:true});
+        else focusWorkspaceTitle();
+      }
       return;
     }
+    if(reconnectFocused) focusWorkspaceTitle();
     const topics = new Map();
     library.getTagTree().groups.forEach(g => (g.tags || []).forEach(t => topics.set(t.id,{group:g.id,color:tagColor(g)})));
     library.getTagTree().unfiled.forEach(t => topics.set(t.id,{group:Retrieval.UNFILED,color:'var(--warn)'}));
@@ -453,6 +460,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       }
     }
     else if(act === 'switch-queue'){ switchQueue(el.dataset.queue); }
+    else if(act === 'reconnect' && el.closest('#papers')){ hooks.reconnect(); }
     else if(act === 'new-group' && el.closest('#filterzone')){ hooks.createGroup(el); }
     else if(act === 'fetch-all'){ hooks.fetchAllMissing(); }
     else if(act === 'fetch-meta' && el.closest('#papers')){ hooks.fetchMetadata(el.dataset.id); }
@@ -588,6 +596,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       renderList(papers);
     },
     updateBatchProgress, applyWorkspaceFromLocation, focusWorkspaceTitle, handleKey, setFiltersOpen,
+    focusSearch:() => $('#search').focus(),
     isOrganizing:() => state.workspace === 'organize',
     readerAction:() => activeScope() === 'untagged' ? 'tag-paper' : 'open-pdf',
     filtersOpen:() => state.filtersOpen,

@@ -1,6 +1,7 @@
 import {createPdfDocument} from '../reader/pdf-document.mjs';
 
-export function createCleanPdfPreview({document, getPaper, escapeHTML:esc}) {
+export function createCleanPdfPreview({root, getPaper, escapeHTML:esc}) {
+  const {ownerDocument:document} = root;
   const $ = (selector, element = document) => element.querySelector(selector);
   const {defaultView:window} = document;
 
@@ -18,7 +19,7 @@ export function createCleanPdfPreview({document, getPaper, escapeHTML:esc}) {
       '<form method="dialog"><button class="btn" autofocus>关闭</button></form></div>' +
       '<div class="clean-pdf-pages" tabindex="0" role="region" aria-label="PDF 页面">' +
         '<p class="clean-pdf-status" role="status">正在载入 PDF…</p></div>';
-    document.body.append(dialog);
+    root.append(dialog);
     const pages = $('.clean-pdf-pages', dialog);
     const status = $('.clean-pdf-status', pages);
     const visible = new Map();

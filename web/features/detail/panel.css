@@ -1,0 +1,5 @@
+  .delete-paper-card{width:min(460px,100%);overflow-wrap:anywhere}
+  .delete-paper-error{margin:12px 0 0;font-size:12px;color:var(--warn)}
+  .delete-paper-card .metafoot{justify-content:flex-end}
+  .btn.primary.delete-paper-confirm{background:var(--warn);border-color:var(--warn)}
+  .dhead .dmeta-head .slabel{margin:0}

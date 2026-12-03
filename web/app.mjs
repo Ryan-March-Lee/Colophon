@@ -1,11 +1,8 @@
-/*
- * 装配独立功能模块，并启动仍在渐进迁移中的页面功能。
- */
 import {createUpdateSettings} from './features/settings/update.mjs';
 import {createDesktopBridge} from './features/settings/desktop.mjs';
 import {createWorkspaceSettings} from './features/settings/workspace.mjs';
 import {createModelSettings} from './features/settings/model.mjs';
-import {createSettingsPanel} from './features/settings/panel.mjs';
+import {createSettingsPanel, settingsIcon} from './features/settings/panel.mjs';
 import {createTagDialogs} from './features/tags/dialogs.mjs';
 import {renderTagSettings} from './features/tags/view.mjs';
 import {createMetadataEditor} from './features/metadata/single.mjs';
@@ -18,124 +15,232 @@ import {createAsk} from './features/ai/conversation.mjs';
 import {createListQuestions} from './features/ai/list-questions.mjs';
 import {createReaderQuestions} from './features/ai/reader-questions.mjs';
 import {createLibrary} from './library/store.mjs';
+import {createLibrarySync} from './library/sync.mjs';
 import {createManagementWrites} from './library/management-writes.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
 import {createSearchWorkspace} from './features/search/workspace.mjs';
 import {createDetailPanel} from './features/detail/panel.mjs';
+import {createDeletePaperDialog} from './features/detail/delete-paper.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
 import {createShareExport} from './features/transfer/share-export.mjs';
+import {createTransferDialog} from './features/transfer/dialog.mjs';
 import {transferJSON} from './features/transfer/request.mjs';
-import * as legacy from './legacy.mjs';
+import {createModal} from './ui/modal.mjs';
+import {bindKeyboard} from './ui/keyboard.mjs';
+import {createToast, escapeHTML} from './ui/dom.mjs';
 
-{
-  const request = window.fetch.bind(window);
-  const library = createLibrary({request, onSaveError:legacy.showSaveFailure});
-  const writes = createManagementWrites(library.flushPendingWrites);
-  legacy.setLibrary(library);
-  const tagLibrary = createTagLibrary({request, library});
-  const search = createSearchModel({library});
-  const searchWorkspace = createSearchWorkspace({library, searchModel:search, ...legacy.searchWorkspaceOptions()});
-  legacy.setSearchWorkspace(search, searchWorkspace);
-  const detail = createDetailPanel({library, ...legacy.detailPanelOptions()});
-  legacy.setDetailPanel(detail);
-  const storage = {
-    getItem(key) {
-      try { return window.localStorage.getItem(key); } catch (error) { return null; }
-    },
-    setItem(key, value) {
-      try { window.localStorage.setItem(key, value); } catch (error) { /* Storage is optional. */ }
-    },
-    removeItem(key) {
-      try { window.localStorage.removeItem(key); } catch (error) { /* Storage is optional. */ }
-    },
-  };
-  const readerRoot = document.querySelector('#reader');
-  const reader = createReader({root:readerRoot, library, tags:tagLibrary,
-    request, storage, trackWrite:writes.track, ...legacy.readerOptions(),
-    onItemChange:() => readerQuestions.itemChanged(),
-    closeAI:restoreFocus => readerQuestions.close(restoreFocus),
-    openAI:() => readerQuestions.show(),
-  });
-  legacy.setReader(reader);
-  const ai = legacy.aiOptions();
-  const ask = createAsk({request, getSettings:ai.getSettings, missingKey:ai.missingKey});
-  const listQuestions = createListQuestions({...ai, document, request, ask, storage,
-    getPaper:library.getPaper, getResults:search.matched, canFocus:() => !ai.isModalOpen() && !reader.isOpen(),
-    beforeOpen:() => { if (detail.isOpen()) detail.close(); },
-    onCitation(id, page) {
-      detail.select(id);
-      if (page > 0) reader.openAtPage(id, page);
-    },
-  });
-  // Optimistic notes can change scope before the reader closes and the list is redrawn.
-  library.subscribe(change => {
-    if (change === 'patch') listQuestions.syncScope(search.matched());
-  });
-  const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings:ai.getSettings, escapeHTML:ai.escapeHTML,
-    getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !ai.isModalOpen()});
-  legacy.setQuestions(listQuestions, readerQuestions);
-  const management = legacy.managementOptions();
-  const {dialog, notify, escapeHTML} = management;
-  const desktop = createDesktopBridge(window);
-  const metadataWrites = createMetadataWrites(writes.track);
-  const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML, exit:writes.exit});
-  const update = createUpdateSettings({root:dialog.root, desktop, exit:writes.exit});
-  const model = createModelSettings({root:dialog.root, request, escapeHTML, notify, trackWrite:writes.track,
-    onChange() { management.renderLibrary(); management.renderReaderQuestions(); },
-    onSaved:() => settings.close(),
-  });
-  const settings = createSettingsPanel({dialog, storage,
-    canOpen:() => !ai.isModalOpen(), canClose:() => !update.isInstalling() && !writes.isExiting(),
-    restoreFocus:management.restoreSettingsFocus,
-    beforeSwitch() { tags.clearDrag(); update.suspend(); model.leave(); },
-    sections:{
-      tags:section => { tags.clearDrag(); renderTagSettings(section, library.getTagTree(), escapeHTML); },
-      model:model.show, workspace:workspace.show, update:update.show,
-    },
-  });
-  const tags = createTagDialogs({...management, library, tags:tagLibrary,
-    returnToTags:settings.returnToTags, replaceTagFilter:search.tagQuery.replace,
-    rememberGroup:reader.rememberGroup,
-  });
-  const metadata = createMetadataEditor({...management, library, request, writes:metadataWrites});
-  const batch = createMetadataBatch({...management, request, writes:metadataWrites, isOnline:library.isOnline,
-    getPapers:() => search.papersIn('review'),
-    onProgress:searchWorkspace.updateBatchProgress,
-  });
-  const previewPdf = createCleanPdfPreview({document, getPaper:library.getPaper, escapeHTML});
-  createCleanPanel({...management, library, request, trackWrite:writes.track, returnToTags:settings.returnToTags, previewPdf});
+const $ = selector => document.querySelector(selector);
+if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
 
-  let workspaceConfirmation;
-  function confirmWorkspaceStarted(){
-    if(workspaceConfirmation || !library.isOnline() || !desktop.has('workspace_ready')) return;
-    workspaceConfirmation = desktop.call('workspace_ready').then(result => {
-      if(result.error) notify(escapeHTML(result.error));
-    }, () => notify('未能确认工作区启动，旧副本已保留。')).finally(() => { workspaceConfirmation = null; });
-  }
-  desktop.onReady(() => { workspace.refresh(); update.refreshStatus(); confirmWorkspaceStarted(); });
-  desktop.onWorkspaceUpdated(workspace.refresh);
-  legacy.setManagement({model, settings, tags, metadata, batch, confirmWorkspaceStarted});
-  const transfer = legacy.transferOptions();
-  const requestJSON = (url, payload) => transferJSON(request, url, payload);
-  const browser = createFileBrowser({...transfer, requestJSON});
-  const pdfImport = createPdfImport({...transfer, browser, requestJSON});
-  const shareImport = createShareImport({...transfer, browser, pdfImport, requestJSON});
-  legacy.setShareImport(shareImport);
-  const shareExport = createShareExport({
-    ...transfer, request, savePendingPatch:library.savePendingPatch,
-    getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
-  });
-  legacy.setShareExport(shareExport);
-  document.documentElement.dataset.appStartup = 'starting';
-  legacy.boot()
-    .then(() => {
-      document.documentElement.dataset.appStartup = 'ready';
-    })
-    .catch((error) => {
-      document.documentElement.dataset.appStartup = 'error';
-      console.error('Colophon startup failed.', error);
-    });
+const request = window.fetch.bind(window);
+const notify = createToast($('#toast'));
+const readerRoot = $('#reader');
+const overlay = window.matchMedia('(max-width:960px)');
+const syncNotice = $('#library-sync');
+const dialog = createModal($('#modal'), {workspace:[$('.topbar'), $('#app')], reader:readerRoot, notice:syncNotice});
+const library = createLibrary({request, onSaveError:() => notify('保存失败，改动只在本页')});
+const writes = createManagementWrites(library.flushPendingWrites);
+const tagLibrary = createTagLibrary({request, library});
+const search = createSearchModel({library});
+const focusWorkspaceTitle = () => searchWorkspace.focusWorkspaceTitle();
+const renderReader = () => { if (reader.isOpen()) reader.renderSidebar(); };
+const {refresh:refreshPapers} = createLibrarySync({library, notice:syncNotice, notify,
+  onRefresh() { updateResults(); renderReader(); },
+  restoreFocus() {
+    if (dialog.isOpen()) return;
+    if (reader.isOpen()) reader.focusBody();
+    else focusWorkspaceTitle();
+  },
+});
+
+const searchWorkspace = createSearchWorkspace({library, searchModel:search, escapeHTML, notify, hooks:{
+  selectedId:() => detail.selectedId(),
+  getBatchProgress:() => batch.progress(),
+  getMetadataBusy:() => metadata.busyItem(),
+  createGroup:opener => tags.createGroup(opener),
+  fetchAllMissing:() => batch.run(),
+  fetchMetadata:id => metadata.fetch(id),
+  editMetadata:(id, opener) => metadata.edit(id, false, opener),
+  reconnect:boot,
+  onListRendered:() => detail.measure(true),
+  isModalOpen:dialog.isOpen,
+  onFiltersToggle:syncWorkspaceFocus,
+  onFilterChange() { detail.scrollToTop(); updateResults(); },
+  beforeWorkspaceChange() { reader.close(); detail.reset(); listQuestions.close(false); },
+  beforeQueueChange:() => detail.reset(),
+  onScopeChange:updateResults,
+}});
+const detail = createDetailPanel({library, overlay, escapeHTML, icon:settingsIcon, hooks:{
+  onVisibilityChange:syncWorkspaceFocus, readerAction:searchWorkspace.readerAction, focusWorkspaceTitle, notify,
+  openReader:(id, opener, tagging) => reader.open(id, opener, tagging),
+  confirmDelete:(paper, opener) => deletion.open(paper, opener),
+  editMetadata:id => metadata.edit(id, true),
+  refreshMetadata:id => metadata.preview(id),
+}});
+const storage = {
+  getItem(key) {
+    try { return window.localStorage.getItem(key); } catch (error) { return null; }
+  },
+  setItem(key, value) {
+    try { window.localStorage.setItem(key, value); } catch (error) { /* Storage is optional. */ }
+  },
+  removeItem(key) {
+    try { window.localStorage.removeItem(key); } catch (error) { /* Storage is optional. */ }
+  },
+};
+const reader = createReader({root:readerRoot, library, tags:tagLibrary, request, storage, trackWrite:writes.track,
+  escapeHTML, notify, refreshPapers, renderLibrary:updateResults, focusWorkspaceTitle,
+  openTagLibrary:() => settings.open('tags'),
+  editMetadata:(id, opener) => metadata.edit(id, true, opener),
+  previewMetadata:(id, opener) => metadata.preview(id, opener),
+  onItemChange:() => readerQuestions.itemChanged(),
+  onVisibilityChange:dialog.syncUnderlay,
+  closeAI:restoreFocus => readerQuestions.close(restoreFocus),
+  openAI:() => readerQuestions.show(),
+});
+const deletion = createDeletePaperDialog({dialog, library, escapeHTML, notify, trackWrite:writes.track, focusWorkspaceTitle,
+  onDeleted(id) {
+    if (reader.itemId() === id) reader.close();
+    storage.removeItem('colophon:pos:' + id);
+    updateResults();
+  },
+});
+const getSettings = () => model.getSettings();
+const ask = createAsk({request, getSettings, missingKey() { notify('先配置模型 Key'); settings.open('model'); }});
+const listQuestions = createListQuestions({document, request, ask, storage, getSettings, escapeHTML, notify,
+  getPaper:library.getPaper, getResults:search.matched, canFocus:() => !dialog.isOpen() && !reader.isOpen(),
+  beforeOpen:() => { if (detail.isOpen()) detail.close(); },
+  onCitation(id, page) {
+    detail.select(id);
+    if (page > 0) reader.openAtPage(id, page);
+  },
+});
+const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings, escapeHTML,
+  getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !dialog.isOpen()});
+library.subscribe(change => {
+  if (change === 'groups') reader.syncGroups();
+  // A note can invalidate an AI response before the reader closes and the list redraws.
+  if (change === 'patch') listQuestions.syncScope(search.matched());
+});
+
+const desktop = createDesktopBridge(window);
+const metadataWrites = createMetadataWrites(writes.track);
+const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML, exit:writes.exit});
+const update = createUpdateSettings({root:dialog.root, desktop, exit:writes.exit});
+const model = createModelSettings({root:dialog.root, request, escapeHTML, notify, trackWrite:writes.track,
+  onChange() { updateResults(); if (readerQuestions.isOpen()) readerQuestions.render(); },
+  onSaved:() => settings.close(),
+});
+const settings = createSettingsPanel({dialog, storage,
+  canOpen:() => !dialog.isOpen(), canClose:() => !update.isInstalling() && !writes.isExiting(),
+  captureFocusReturn(opener) {
+    const fromListQuestions = opener?.closest('#multiAiPanel');
+    return () => {
+      if (readerQuestions.isOpen()) readerQuestions.focus();
+      else if (opener?.isConnected) opener.focus({preventScroll:true});
+      else if (fromListQuestions && listQuestions.isOpen()) listQuestions.focus();
+      else $('.topacts [data-act="open-settings"]')?.focus({preventScroll:true});
+    };
+  },
+  beforeSwitch() { tags.clearDrag(); update.suspend(); model.leave(); },
+  sections:{
+    tags:section => { tags.clearDrag(); renderTagSettings(section, library.getTagTree(), escapeHTML); },
+    model:model.show, workspace:workspace.show, update:update.show,
+  },
+});
+const management = {dialog, library, escapeHTML, notify, refreshPapers, renderLibrary:updateResults, renderReader};
+const tags = createTagDialogs({...management, tags:tagLibrary, focusWorkspaceTitle,
+  returnToTags:settings.returnToTags, replaceTagFilter:search.tagQuery.replace, rememberGroup:reader.rememberGroup,
+});
+const metadata = createMetadataEditor({...management, request, writes:metadataWrites,
+  focusMetadata(id, opener) {
+    const replacement = opener?.dataset.act === 'edit-meta' &&
+      $('#papers [data-act="edit-meta"][data-id="' + CSS.escape(id) + '"]');
+    const target = [opener, replacement].find(element => element?.isConnected && element.getClientRects().length && !element.closest('[inert]'));
+    if (target) target.focus({preventScroll:true});
+    else if (reader.isOpen()) reader.focusBody();
+    else if (detail.selectedId() === id) detail.focusMetadataAction(id);
+    else focusWorkspaceTitle();
+  },
+});
+const batch = createMetadataBatch({request, writes:metadataWrites, refreshPapers, notify, isOnline:library.isOnline,
+  getPapers:() => search.papersIn('review'), onProgress:searchWorkspace.updateBatchProgress,
+});
+const previewPdf = createCleanPdfPreview({root:dialog.root, getPaper:library.getPaper, escapeHTML});
+createCleanPanel({...management, request, trackWrite:writes.track, returnToTags:settings.returnToTags, previewPdf});
+
+const transfer = {...createTransferDialog(dialog, refreshPapers), escapeHTML, isOnline:library.isOnline,
+  notify:message => notify(escapeHTML(message)),
+};
+const requestJSON = (url, payload) => transferJSON(request, url, payload);
+const browser = createFileBrowser({...transfer, requestJSON});
+const pdfImport = createPdfImport({...transfer, browser, requestJSON});
+createShareImport({...transfer, browser, pdfImport, requestJSON});
+createShareExport({...transfer, request, savePendingPatch:library.savePendingPatch,
+  getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
+});
+
+function syncWorkspaceFocus() {
+  $('.desk').inert = overlay.matches && (detail.isOpen() || searchWorkspace.filtersOpen());
+  $('#detail').inert = overlay.matches && searchWorkspace.filtersOpen();
 }
+
+function updateResults() {
+  const papers = search.matched();
+  const restoreDetailFocus = detail.reconcile(papers);
+  reader.markNotesReconciled();
+  listQuestions.syncScope(papers);
+  searchWorkspace.render(papers);
+  listQuestions.render();
+  detail.render();
+  if (restoreDetailFocus && !dialog.isOpen()) focusWorkspaceTitle();
+  dialog.render();
+}
+
+overlay.addEventListener('change', event => {
+  if (!event.matches && searchWorkspace.filtersOpen()) searchWorkspace.setFiltersOpen(false, false);
+  syncWorkspaceFocus();
+});
+bindKeyboard({document, modal:dialog, reader, readerQuestions, search:searchWorkspace, listQuestions, detail});
+
+let workspaceConfirmation;
+function confirmWorkspaceStarted() {
+  if (workspaceConfirmation || !library.isOnline() || !desktop.has('workspace_ready')) return;
+  workspaceConfirmation = desktop.call('workspace_ready').then(result => {
+    if (result.error) notify(escapeHTML(result.error));
+  }, () => notify('未能确认工作区启动，旧副本已保留。')).finally(() => { workspaceConfirmation = null; });
+}
+desktop.onReady(() => { workspace.refresh(); update.refreshStatus(); confirmWorkspaceStarted(); });
+desktop.onWorkspaceUpdated(workspace.refresh);
+
+let bootPromise;
+function boot() {
+  if (!bootPromise) bootPromise = start().finally(() => { bootPromise = null; });
+  return bootPromise;
+}
+
+async function start() {
+  document.documentElement.dataset.appStartup = 'starting';
+  try {
+    try { await library.refreshPapers(); } catch (error) { /* Keep the empty library and retry button. */ }
+    if (library.isOnline()) await library.refreshGroups();
+    // Restore the conversation after the URL selects the initial list, including a direct #organize link.
+    searchWorkspace.applyWorkspaceFromLocation(false);
+    if (library.isOnline()) {
+      await model.load();
+      await listQuestions.restore();
+    }
+    updateResults();
+    if (library.isOnline()) confirmWorkspaceStarted();
+    else notify('连不上本地服务，请确认 run.py 还在运行，然后刷新页面');
+    document.documentElement.dataset.appStartup = 'ready';
+  } catch (error) {
+    document.documentElement.dataset.appStartup = 'error';
+    console.error('Colophon startup failed.', error);
+  }
+}
+
+boot();
