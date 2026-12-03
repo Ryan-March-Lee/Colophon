@@ -230,7 +230,7 @@ export function createReaderTagPicker({
           renderLibrary();
           select('[data-act="rt-star"]')?.focus({preventScroll:true});
           break;
-        case 'rt-open-lib': openLibrary(); break;
+        case 'rt-open-lib': openLibrary(button); break;
       }
     });
     root.addEventListener('submit', event => {

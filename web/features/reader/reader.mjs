@@ -27,7 +27,7 @@ export function createReader({root, library, tags, storage, request, trackWrite,
     onHide:() => closeAI(false),
     renderLibrary:() => { renderLibrary(); sidebar.render(); },
     showError:message => notify(esc(message)),
-    openLibrary:() => { close(); openTagLibrary(); },
+    openLibrary:openTagLibrary,
   });
 
   function setLoading(on, text) {

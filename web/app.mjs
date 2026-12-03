@@ -93,7 +93,7 @@ const storage = {
 };
 const reader = createReader({root:readerRoot, library, tags:tagLibrary, request, storage, trackWrite:writes.track,
   escapeHTML, notify, refreshPapers, renderLibrary:updateResults, focusWorkspaceTitle,
-  openTagLibrary:() => settings.open('tags'),
+  openTagLibrary:opener => settings.open('tags', opener),
   editMetadata:(id, opener) => metadata.edit(id, true, opener),
   previewMetadata:(id, opener) => metadata.preview(id, opener),
   onItemChange:() => readerQuestions.itemChanged(),
@@ -140,7 +140,8 @@ const settings = createSettingsPanel({dialog, storage,
     const fromListQuestions = opener?.closest('#multiAiPanel');
     return () => {
       if (readerQuestions.isOpen()) readerQuestions.focus();
-      else if (opener?.isConnected) opener.focus({preventScroll:true});
+      else if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({preventScroll:true});
+      else if (reader.isOpen()) reader.focusBody();
       else if (fromListQuestions && listQuestions.isOpen()) listQuestions.focus();
       else $('.topacts [data-act="open-settings"]')?.focus({preventScroll:true});
     };
