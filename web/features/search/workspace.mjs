@@ -8,7 +8,6 @@ const ORGANIZE_HASH = '#organize';
 export function createSearchWorkspace({library, searchModel, escapeHTML:esc, notify:toast, hooks}) {
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const findGroupDef = library.findGroup;
   const findTagById = library.findTag;
   const state = {
     workspace:'search', queue:'review', filtersOpen:false,
@@ -93,11 +92,16 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       '>仅星标 <span class="fcount" aria-hidden="true">' + (star ? star.count : 0) + '</span></label>';
   }
 
-  function renderTagGroup(groupId,isUnfiled){
-    const def = findGroupDef(groupId);
-    if(!def || !(def.tags || []).length) return '';
+  function orderedTagGroups(){
+    const {groups, unfiled} = library.getTagTree();
+    const regular = groups.filter(group => group.tags.length);
+    return unfiled.length ? [...regular, {id:Retrieval.UNFILED, name:'未分组', tags:unfiled}] : regular;
+  }
+
+  function renderTagGroup(def){
+    const {id:groupId, tags} = def;
+    const isUnfiled = groupId === Retrieval.UNFILED;
     const result = groupEval(groupId);
-    const tags = def.tags.slice();
     const expanded = state.expandedGroups.has(groupId);
     const visible = expanded ? tags : tags.slice(0,4);
     const color = tagColor(def);
@@ -119,7 +123,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       '<div class="qg-controls"><div class="qg-options">' + options + '</div>' + more + '</div></section>';
   }
 
-  function renderGroups(){
+  function renderGroups(tagGroups = orderedTagGroups()){
     const el = $('#filterzone');
     const active = document.activeElement;
     const inputId = active && (active.dataset.metadataSearch || /^year(From|To|Single|IncludeUnknown)$/.test(active.id)) ? active.id : null;
@@ -129,7 +133,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const scope = activeScope();
     const metadata = '<details class="advanced-filters" id="advancedFilters" data-workspace="' + scope + '"' + (state.metadataOpen[scope] ? ' open' : '') + '><summary>元数据筛选</summary>' +
       '<div class="year-controls" data-group="@year" role="group" aria-label="年份筛选">' + renderYearOptions() + '</div>' + renderMetadataFilters() + '</details>';
-    el.innerHTML = state.workspace === 'organize' ? metadata : renderSearchGroups(metadata);
+    el.innerHTML = state.workspace === 'organize' ? metadata : renderSearchGroups(metadata, tagGroups);
     if(inputId){
       const input = document.getElementById(inputId);
       if(input){
@@ -139,22 +143,20 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     }
   }
 
-  function renderSearchGroups(metadata){
+  function renderSearchGroups(metadata, tagGroups){
     const tags = searchModel.tagQuery.get();
-    const {groups, unfiled} = library.getTagTree();
-    const regular = groups.filter(g => g.tags.length);
+    const regular = tagGroups.filter(group => group.id !== Retrieval.UNFILED);
+    const unfiled = tagGroups.find(group => group.id === Retrieval.UNFILED);
     const limit = 6;
     const visibleRegular = state.groupsExpanded ? regular : regular.slice(0,limit);
     const hiddenN = Math.max(0,regular.length-visibleRegular.length);
-    const hasUnfiled = unfiled.length > 0;
-    const tagGroups = visibleRegular.map(g => renderTagGroup(g.id,false)).join('') + (hasUnfiled ? renderTagGroup(Retrieval.UNFILED,true) : '');
-    const noGroups = !regular.length && !hasUnfiled;
+    const visible = unfiled ? [...visibleRegular, unfiled] : visibleRegular;
     return metadata + '<div class="tag-search-bar"><h3>标签筛选</h3>' +
       '<div class="tag-join" role="group" aria-label="标签组合逻辑">' +
         '<button id="tagJoinAnd" data-act="tag-join" data-op="and" aria-pressed="' + (tags.op === 'and') + '">AND</button><button id="tagJoinOr" data-act="tag-join" data-op="or" aria-pressed="' + (tags.op === 'or') + '">OR</button></div>' +
         renderStarFilter() +
         (tags.exclude.length ? '<span class="tag-excluded">排除 ' + tags.exclude.length + '</span>' : '') + '</div>' +
-      (noGroups ? '<div class="group-empty"><span>暂无标签分组</span><button class="btn tiny" data-act="new-group">＋ 新建分组</button></div>' : '<div class="group-grid">' + tagGroups + '</div>') +
+       (visible.length ? '<div class="group-grid">' + visible.map(renderTagGroup).join('') + '</div>' : '<div class="group-empty"><span>暂无标签分组</span><button class="btn tiny" data-act="new-group">＋ 新建分组</button></div>') +
       (regular.length > limit ? '<div class="group-overflow"><button id="groupsExpand" data-act="groups-expand" aria-expanded="' + state.groupsExpanded + '">' + (hiddenN ? '更多组 ' + hiddenN : '收起分组') + '</button></div>' : '');
   }
 
@@ -238,7 +240,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       (more ? '<details class="paper-meta-more"><summary>' + (orgs.length && authors.length > 1 ? '单位与其他作者' : orgs.length ? '查看单位' : '其他作者') + '</summary><div class="meta-more-body">' + more + '</div></details>' : '');
   }
 
-  function renderList(ps){
+  function renderList(ps, tagGroups){
     const el = $('#papers');
     const organizing = state.workspace === 'organize';
     const scroll = el.scrollTop;
@@ -277,14 +279,23 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     }
     if(reconnectFocused) focusWorkspaceTitle();
     const topics = new Map();
-    library.getTagTree().groups.forEach(g => (g.tags || []).forEach(t => topics.set(t.id,{group:g.id,color:tagColor(g)})));
-    library.getTagTree().unfiled.forEach(t => topics.set(t.id,{group:Retrieval.UNFILED,color:'var(--warn)'}));
+    for(const group of tagGroups){
+      const color = tagColor(group);
+      for(const tag of group.tags) topics.set(tag.id,{group:group.id,color,rank:topics.size});
+    }
     const selected = hooks.selectedId();
     const metaBusy = hooks.getMetadataBusy();
     el.innerHTML = ps.map(function(p){
-      const tags = (p.tags.topic || []).map(function(name,i){
-        const id = (p.topicIds || [])[i];
-        const hit = topics.get(id);
+      const paperTags = (p.tags.topic || []).map(function(name,i){
+        const id = p.topicIds?.[i];
+        return {name,id,hit:topics.get(id)};
+      });
+      paperTags.sort(function(a,b){
+        const rank = (a.hit?.rank ?? topics.size) - (b.hit?.rank ?? topics.size);
+        if(rank || a.name === b.name) return rank;
+        return a.name < b.name ? -1 : 1;
+      });
+      const tags = paperTags.map(function({name,id,hit}){
         if(organizing || !hit) return '<span class="tag" style="--c:' + esc(hit?.color || 'var(--c-topic)') + '">' + esc(name) + '</span>';
         return '<button class="tag" style="--c:' + esc(hit.color) + '" data-act="tag-toggle" data-group="' + esc(hit.group) + '" data-id="' + esc(id) +
           '" aria-pressed="' + Boolean(tagSelection(id)) + '" data-selection="' + tagSelection(id) + '">' + esc(name) + '</button>';
@@ -590,10 +601,11 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
 
   return Object.freeze({
     render(papers) {
+      const tagGroups = orderedTagGroups();
       if (state.workspace === 'organize') renderQueueHeader();
       else renderSearchHeader(papers);
-      renderGroups();
-      renderList(papers);
+      renderGroups(tagGroups);
+      renderList(papers, tagGroups);
     },
     updateBatchProgress, applyWorkspaceFromLocation, focusWorkspaceTitle, handleKey, setFiltersOpen,
     focusSearch:() => $('#search').focus(),

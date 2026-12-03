@@ -331,6 +331,61 @@ def check_management(page, ids):
     print('Management: legacy color fallback in search, reader, and settings; clean scan and source PDF passed')
 
 
+def check_list_tag_order(page):
+    def tag(name):
+        return {'id': name.lower().replace(' ', '-'), 'name': name, 'count': 2}
+
+    first = [tag(name) for name in ('Echo', 'Delta', 'Charlie', 'Bravo', 'Alpha')]
+    groups = [{'id': 'group-1', 'name': 'First group', 'color': '#123456', 'tags': first}]
+    groups.extend({'id': f'group-{i}', 'name': f'Group {i}', 'tags': [tag(f'Tag {i}')]}
+                  for i in range(2, 8))
+    unfiled = [tag('Zulu'), tag('Foxtrot')]
+    ordered = first + groups[-1]['tags'] + unfiled
+    group_ids = {t['id']: group['id'] for group in groups for t in group['tags']}
+    sample = next(item for item in items(page) if item['topicIds'])
+    papers = [dict(sample, id=f'order-{i}', title=f'Tag order fixture {i}',
+                   tags={**sample['tags'], 'topic': [t['name'] for t in entry]},
+                   topicIds=[t['id'] for t in entry], topicGroups=[group_ids.get(t['id']) for t in entry])
+              for i, entry in enumerate((ordered, ordered[::-1]))]
+
+    test_page = page.context.browser.new_page(base_url=page.url)
+    try:
+        test_page.route('**/api/items', lambda route: route.fulfill(json={'items': papers}))
+        test_page.route('**/api/tags', lambda route: route.fulfill(json={'groups': groups, 'unfiled': unfiled}))
+        test_page.goto('/')
+        expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        rows = [test_page.locator(f'#papers .paper[data-id="order-{i}"] .ptags .tag') for i in range(2)]
+        expected = [t['name'] for t in ordered]
+        group_more = test_page.locator('#filterzone [data-act="group-expand"][data-group="group-1"]')
+        groups_more = test_page.locator('#groupsExpand')
+        expect(test_page.locator('#tag-toggle-alpha')).to_have_count(0)
+        expect(test_page.locator('#tag-toggle-tag-7')).to_have_count(0)
+        for row in rows:
+            expect(row).to_have_text(expected)
+
+        groups_more.click()
+        group_more.click()
+        sidebar_order = test_page.locator('#filterzone .tag-option').evaluate_all(
+            '(buttons, ids) => buttons.map(button => button.dataset.id).filter(id => ids.includes(id))',
+            [t['id'] for t in ordered],
+        )
+        assert sidebar_order == [t['id'] for t in ordered]
+        group_more.click()
+        groups_more.click()
+
+        alpha = test_page.locator('#papers .paper[data-id="order-1"] .ptags [data-id="alpha"]')
+        expect(alpha).to_have_attribute('data-group', 'group-1')
+        expect(alpha).to_have_attribute('style', '--c:#123456')
+        expect(alpha).to_have_text('Alpha')
+        alpha.click()
+        expect(alpha).to_have_attribute('aria-pressed', 'true')
+        for row in rows:
+            expect(row).to_have_text(expected)
+    finally:
+        test_page.close()
+    print('Search: list tag order matches expanded filters and survives collapse and selection')
+
+
 def check_ai(page, ids):
     review_id, untagged_id = ids['Review fixture'], ids['Untagged fixture']
     page.add_init_script(f"localStorage.setItem('colophon:conv', {json.dumps(json.dumps({'id': 'restored', 'ids': review_id}))})")
@@ -412,6 +467,7 @@ def run(page, files):
     check_note_scope(page, ids)
     check_pdf_attachments(page, files, ids)
     check_management(page, ids)
+    check_list_tag_order(page)
     check_ai(page, ids)
     for path in ('library/store.mjs', 'library/tag-color.mjs', 'features/search/model.mjs',
                  'features/search/workspace.mjs', 'features/detail/panel.mjs'):
