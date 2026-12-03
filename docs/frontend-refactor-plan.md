@@ -178,6 +178,8 @@ node --test tests/*.test.mjs
 
 **阶段 4 执行记录（2026-12-03）**　[`features/reader/`](../web/features/reader/) 分别管理 PDF.js 加载、画布与文本层、导航和侧栏，笔记与星标沿用书库写入队列。[`features/ai/`](../web/features/ai/) 共享请求与消息渲染；多文献会话按结果范围失效，单篇回答按文献 ID 归属。`openAtPage()` 等待当前 PDF 加载完成，关闭或切换文献后作废，不再轮询。API、SQLite 结构及 `localStorage` 键保持不变。Python 108 项、Node 34 项（含 630 项检索对拍断言）及阶段 2、3、4 的 Edge 回归通过。见[阶段 4 浏览器复跑命令](frontend-refactor-baseline.md#phase-4-reader-and-ai-checks)。
 
+**阶段 4 审查收尾**　笔记编辑会立即更新问答范围，列表和详情仍在退出阅读器时重新渲染；范围变回原值也不会恢复旧请求。异常的成功响应显示可重试错误，并保留已有会话。多文献草稿随当前范围保留，单篇问答按文献恢复消息滚动位置。阅读器打开时后台不可交互，Tab 焦点留在当前对话框，退出时逐层归还。Python 108 项、Node 36 项及阶段 2、3、4 的 Edge 回归通过，未运行 WebView2 安装包验收。
+
 ## 阶段 5：迁移管理功能
 
 ### 5.1 迁移标签库展示与编辑

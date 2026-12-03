@@ -3,6 +3,7 @@ import {chatHTML, launcherHTML, panelHeading, syncPanel} from './view.mjs';
 
 const STORAGE_KEY = 'colophon:conv';
 const scopeKey = ids => ids.slice().sort().join(',');
+const createListSession = () => ({...createConversation(), draft:''});
 
 export function createListQuestions({document, request, ask, storage, getSettings, getPaper, getResults,
   escapeHTML:esc, notify, beforeOpen, onCitation, canFocus}) {
@@ -12,7 +13,7 @@ export function createListQuestions({document, request, ask, storage, getSetting
   let open = false;
   let itemIds = [];
   let key;
-  let session = createConversation();
+  let session = createListSession();
 
   function render({bottom = false, focus = false} = {}) {
     const total = itemIds.length;
@@ -26,6 +27,8 @@ export function createListQuestions({document, request, ask, storage, getSetting
     const previousScroll = panel.querySelector('#msgs')?.scrollTop || 0;
     panel.innerHTML = panelHeading('多文献问答', '当前列表 · ' + total + ' 篇文献', 'multi-ai-close', '关闭多文献问答', esc) +
       chatHTML({session, total, settings:getSettings(), getPaper, esc});
+    const composer = panel.querySelector('#chatInput');
+    if (composer) composer.value = session.draft;
     const messages = panel.querySelector('#msgs');
     messages.scrollTop = bottom ? messages.scrollHeight : previousScroll;
     if (open && (focus || previousFocus) && canFocus()) focusComposer();
@@ -46,7 +49,7 @@ export function createListQuestions({document, request, ask, storage, getSetting
         notify('范围变了，已开始新对话');
       }
       // Session identity is the scope version, even if the user later returns to the same IDs.
-      session = createConversation();
+      session = createListSession();
     }
     key = next;
   }
@@ -63,7 +66,10 @@ export function createListQuestions({document, request, ask, storage, getSetting
     const requestKey = key;
     return ask({text, itemIds:itemIds.slice(), session:owner, includeCitations:true,
       isCurrent:() => owner === session && requestKey === scopeKey(getResults().map(paper => paper.id)),
-      onChange:complete => render({bottom:true, focus:complete}),
+      onChange(complete) {
+        if (!complete) owner.draft = '';
+        render({bottom:true, focus:complete});
+      },
       onSuccess:() => storage.setItem(STORAGE_KEY, JSON.stringify({id:owner.conversationId, ids:requestKey})),
     });
   }
@@ -101,7 +107,7 @@ export function createListQuestions({document, request, ask, storage, getSetting
       case 'quick': send(button.dataset.q); break;
       case 'clear-chat':
         if (session.busy) break;
-        session = createConversation();
+        session = createListSession();
         storage.removeItem(STORAGE_KEY);
         render();
         break;
@@ -110,6 +116,9 @@ export function createListQuestions({document, request, ask, storage, getSetting
         onCitation(button.dataset.id, Number(button.dataset.page));
         break;
     }
+  });
+  panel.addEventListener('input', event => {
+    if (open && event.target.id === 'chatInput') session.draft = event.target.value;
   });
   panel.addEventListener('submit', event => {
     if (event.target.id !== 'chatForm') return;

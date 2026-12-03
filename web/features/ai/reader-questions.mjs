@@ -10,7 +10,7 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
   let open = false;
 
   function sessionFor(id) {
-    if (!sessions.has(id)) sessions.set(id, createConversation());
+    if (!sessions.has(id)) sessions.set(id, {...createConversation(), scrollTop:0, scrollToBottom:false});
     return sessions.get(id);
   }
 
@@ -21,7 +21,7 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
     (target || panel).focus({preventScroll:true});
   }
 
-  function render({bottom = false, focusInput = false} = {}) {
+  function render({focusInput = false} = {}) {
     const paper = getPaper();
     if (!paper) open = false;
     launcher.innerHTML = paper ? launcherHTML('reader-ai-open', panel.id, open, '1 篇') : '';
@@ -32,11 +32,13 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
 
     const draft = panel.querySelector('#readerAiInput')?.value || '';
     const hadFocus = panel.contains(document.activeElement);
-    const previousScroll = panel.querySelector('#readerAiMsgs')?.scrollTop || 0;
+    const session = sessionFor(paper.id);
+    session.scrollTop = panel.querySelector('#readerAiMsgs')?.scrollTop ?? session.scrollTop;
     panel.innerHTML = panelHeading('单篇问答', paper.title || '未命名', 'reader-ai-close', '关闭单篇问答', esc) +
-      chatHTML({readerMode:true, session:sessionFor(paper.id), total:1, settings:getSettings(), getPaper, esc});
+      chatHTML({readerMode:true, session, total:1, settings:getSettings(), getPaper, esc});
     const messages = panel.querySelector('#readerAiMsgs');
-    messages.scrollTop = bottom ? messages.scrollHeight : previousScroll;
+    messages.scrollTop = session.scrollToBottom ? messages.scrollHeight : session.scrollTop;
+    session.scrollToBottom = false;
     const input = panel.querySelector('#readerAiInput');
     if (input) input.value = draft;
     if (focusInput || hadFocus) focus();
@@ -46,11 +48,14 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
     if (!getPaper()) return;
     showSidebar();
     open = true;
-    render({bottom:true, focusInput:true});
+    render({focusInput:true});
   }
 
   function close(restoreFocus = true) {
     if (!open) return;
+    const paper = getPaper();
+    const messages = panel.querySelector('#readerAiMsgs');
+    if (paper && messages) sessionFor(paper.id).scrollTop = messages.scrollTop;
     open = false;
     if (panel.contains(document.activeElement)) document.activeElement.blur();
     render();
@@ -65,13 +70,15 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
   function send(text) {
     const paper = getPaper();
     if (!paper || !open) return;
-    return ask({text, itemIds:[paper.id], session:sessionFor(paper.id), includeCitations:false,
+    const session = sessionFor(paper.id);
+    return ask({text, itemIds:[paper.id], session, includeCitations:false,
       // The response belongs to this paper even when its panel is closed.
       onChange(complete) {
+        session.scrollToBottom = true;
         if (!open || getPaper()?.id !== paper.id) return;
         const input = panel.querySelector('#readerAiInput');
         if (!complete && input) input.value = '';
-        render({bottom:true, focusInput:complete});
+        render({focusInput:complete});
       },
     });
   }

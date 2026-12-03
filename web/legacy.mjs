@@ -957,6 +957,7 @@ export function transferOptions(){
 
 function renderModal(){
   const modal = $('#modal');
+  $('#reader').inert = state.modalOpen;
   clearLibraryDrag();
   if(!state.modalOpen){ modal.classList.remove('open'); modal.innerHTML = ''; return; }
   if(state.modalMode === 'delete-paper'){ renderDeletePaperDialog(); return; }
@@ -1859,6 +1860,10 @@ document.addEventListener('keydown', function(e){
     state.modalOpen = false;
     renderModal();
     readerQuestions.focus();
+    return;
+  }
+  if(!state.modalOpen && reader.isOpen() && e.key === 'Tab'){
+    reader.keepTabInside(e);
     return;
   }
   if(!state.modalOpen && readerQuestions.handleKey(e)) return;

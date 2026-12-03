@@ -179,21 +179,51 @@ def check_note_scope(page, ids):
     page.locator('#search').fill('Tagged fixture 02')
     expect(page.locator('#papers .paper')).to_have_count(2)
     launch = page.locator('[data-act="multi-ai-open"]')
-    launch.click()
     chat = page.locator('#chatInput')
-    chat.fill('Before the note edit')
-    chat.press('Enter')
-    expect(chat).to_be_disabled()
-    assert set(held[0].request.post_data_json['itemIds']) == {item_id, other_id}
-    page.keyboard.press('Escape')
     row = page.locator(f'#papers .paper[data-id="{item_id}"]')
-    row.locator('[data-act="select"]').press('Enter')
-    page.locator('#detail [data-act="open-pdf"]').click()
     note = page.locator('#readerNote')
-    expect(note).to_be_visible()
+    close_reader = page.locator('#reader [data-act="reader-close"]')
+
+    def start_question_and_open_reader(question):
+        launch.click()
+        chat.fill(question)
+        chat.press('Enter')
+        expect(chat).to_be_disabled()
+        assert set(held[0].request.post_data_json['itemIds']) == {item_id, other_id}
+        page.keyboard.press('Escape')
+        row.locator('[data-act="select"]').press('Enter')
+        page.locator('#detail [data-act="open-pdf"]').click()
+        expect(note).to_be_visible()
+
+    def finish_stale_request(answer):
+        with page.expect_response('**/api/ai/ask') as old:
+            held.pop(0).fulfill(json={'answer': answer, 'conversationId': 'stale-transient-note'})
+        old.value.finished()
+        page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+
+    # Revert the note before closing the reader, with the old response arriving on either side of the revert.
+    for before_revert in (True, False):
+        start_question_and_open_reader('Before a temporary note edit')
+        note.fill('Temporarily no longer a match')
+        answer = 'Stale answer from before temporary note edit'
+        if before_revert:
+            finish_stale_request(answer)
+        note.fill('Tagged fixture 02')
+        close_reader.click()
+        expect(row).to_be_visible()
+        launch.click()
+        expect(chat).to_be_enabled()
+        if not before_revert:
+            finish_stale_request(answer)
+        expect(page.locator('#msgs .typing')).to_have_count(0)
+        expect(page.locator('#msgs')).not_to_contain_text(answer)
+        assert page.evaluate('localStorage.getItem("colophon:conv")') is None
+        page.keyboard.press('Escape')
+
+    start_question_and_open_reader('Before the permanent note edit')
     with page.expect_response(lambda res: res.request.method == 'PATCH' and res.url.endswith(paper_url)) as saved:
         note.fill('No longer a match')
-        page.locator('#reader [data-act="reader-close"]').click()
+        close_reader.click()
         expect(row).to_have_count(0)
         expect(page.locator('#detail')).to_be_hidden()
         expect(page.locator('#resultsTitle')).to_be_focused()
@@ -215,7 +245,7 @@ def check_note_scope(page, ids):
     expect(page.locator('#multiAiPanel')).not_to_contain_text('Stale before note edit')
     page.keyboard.press('Escape')
     page.unroute('**/api/ai/ask')
-    print('Note-only edit: results and focus updated, saved to SQLite, and stale AI answer ignored')
+    print('Note-only edit: transient and permanent scope changes, stale answers, SQLite save and focus passed')
 
 
 def check_pdf_attachments(page, files, ids):

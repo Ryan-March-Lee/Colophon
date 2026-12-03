@@ -25,6 +25,8 @@ def fake_model():
                 release.wait(timeout=12)
             citation = re.search(r'^\[(\d+)\] Reader Alpha[^\n]* · 第 3 页$', prompt, re.M)
             answer = 'Fixture citation answer [' + citation[1] + ']' if citation else 'Fixture single answer'
+            if 'delayed model answer' in prompt:
+                answer += '\n' + '\n'.join(f'Answer line {n}' for n in range(100))
             status, data = (200, {'choices': [{'message': {'content': answer}}]})
             if 'fixture model failure' in prompt:
                 status, data = (503, {'error': {'message': 'Intentional fixture error'}})
@@ -171,6 +173,44 @@ def ask(page, input_selector, question):
     return sent.value.post_data_json
 
 
+def check_reader_focus(page, ids):
+    open_pdf(page, ids, 'Alpha')
+    expect(page.locator('#readerPage')).to_have_text('1 / 4')
+    app = page.locator('#app')
+    reader = page.locator('#reader')
+    close_reader = action(page, 'reader-close', '#reader')
+    launch_ai = action(page, 'reader-ai-open')
+    expect(app).to_have_attribute('inert', '')
+    expect(page.locator('.topbar')).to_have_attribute('inert', '')
+    close_reader.focus()
+    page.keyboard.press('Shift+Tab')
+    expect(launch_ai).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(close_reader).to_be_focused()
+    launch_ai.click()
+    configure = action(page, 'open-settings', '#readerAiPanel')
+    close_ai = action(page, 'reader-ai-close')
+    expect(configure).to_be_focused()
+    page.keyboard.press('Tab')
+    expect(close_ai).to_be_focused()
+    page.keyboard.press('Shift+Tab')
+    expect(configure).to_be_focused()
+    configure.press('Enter')
+    expect(reader).to_have_attribute('inert', '')
+    expect(page.locator('.settings-nav [data-section="model"]')).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(reader).not_to_have_attribute('inert', '')
+    expect(configure).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(launch_ai).to_be_focused()
+    page.keyboard.press('Escape')
+    expect(reader).to_be_hidden()
+    expect(app).not_to_have_attribute('inert', '')
+    expect(page.locator('.topbar')).not_to_have_attribute('inert', '')
+    expect(action(page, 'open-pdf', '#detail')).to_be_focused()
+    print('Keyboard: both tab directions and settings, question panel, and reader focus restoration passed')
+
+
 def check_single(page, ids, release):
     panel = page.locator('#readerAiPanel')
     input_selector = '#readerAiInput'
@@ -184,6 +224,7 @@ def check_single(page, ids, release):
     page.keyboard.press('Escape')
     expect(page.locator('#reader')).to_be_hidden()
     open_pdf(page, ids, 'Beta')
+    expect(page.locator('#readerPage')).to_have_text('1 / 2')
     action(page, 'reader-ai-open').click()
     with page.expect_response('**/api/ai/ask') as response:
         release.set()
@@ -196,6 +237,21 @@ def check_single(page, ids, release):
     action(page, 'reader-ai-open').click()
     expect(panel).to_contain_text('Fixture single answer')
     expect(panel.locator('[data-act="cite"]')).to_have_count(0)
+    messages = page.locator('#readerAiMsgs')
+    assert messages.evaluate('el => el.scrollTop > 40 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1')
+    messages.evaluate('el => el.scrollTop = 20')
+    page.keyboard.press('Escape')
+    action(page, 'reader-ai-open').click()
+    assert messages.evaluate('el => el.scrollTop') == 20
+    action(page, 'reader-close', '#reader').click()
+    open_pdf(page, ids, 'Beta')
+    expect(page.locator('#readerPage')).to_have_text('1 / 2')
+    action(page, 'reader-ai-open').click()
+    expect(panel).not_to_contain_text('Fixture single answer')
+    action(page, 'reader-close', '#reader').click()
+    open_pdf(page, ids, 'Alpha')
+    action(page, 'reader-ai-open').click()
+    assert messages.evaluate('el => el.scrollTop') == 20
     payload = ask(page, input_selector, 'fixture model failure')
     assert payload['conversationId'] == conversation
     expect(panel).to_contain_text('Intentional fixture error')
@@ -203,7 +259,27 @@ def check_single(page, ids, release):
     action(page, 'reader-ai-clear').click()
     expect(panel).not_to_contain_text('Fixture single answer')
     action(page, 'reader-close', '#reader').click()
-    print('Single-paper AI: captured scope, delayed response isolation, no citations, retry UI and focus passed')
+    print('Single-paper AI: captured scope, delayed response isolation, scroll recovery, retry UI and focus passed')
+
+
+def check_list_draft(page):
+    search = page.locator('#search')
+    launch = action(page, 'multi-ai-open')
+    chat = page.locator('#chatInput')
+    search.fill('')
+    launch.click()
+    chat.fill('Question still in progress')
+    page.keyboard.press('Escape')
+    launch.click()
+    expect(chat).to_have_value('Question still in progress')
+    search.fill('Reader')
+    expect(chat).to_have_value('Question still in progress')
+    search.fill('Reader Alpha')
+    expect(chat).to_have_value('')
+    search.fill('')
+    expect(chat).to_have_value('')
+    page.keyboard.press('Escape')
+    print('List AI draft: same-scope close and redraw preserve the draft; changing scope discards it')
 
 
 def check_citations(page, ids):
@@ -216,6 +292,7 @@ def check_citations(page, ids):
     payload = ask(page, '#chatInput', 'Citation marker gamma')
     assert set(payload['itemIds']) == set(ids.values()) and payload['includeCitations']
     expect(citation).to_have_attribute('data-page', '3')
+    expect(page.locator('#chatInput')).to_have_value('')
     citation.click()
     expect(status).to_have_text('3 / 4')
     expect(action(page, 'open-pdf', '#detail')).to_have_attribute('data-id', ids['Alpha'])
@@ -225,6 +302,13 @@ def check_citations(page, ids):
     action(page, 'multi-ai-open').click()
     expect(panel).to_contain_text('Fixture citation answer')
     expect(citation).to_have_attribute('data-page', '3')
+    saved = page.evaluate('JSON.parse(localStorage.getItem("colophon:conv"))')
+    page.route('**/api/ai/ask', lambda route: route.fulfill(content_type='text/html', body='Not JSON'), times=1)
+    payload = ask(page, '#chatInput', 'Malformed response')
+    assert payload['conversationId'] == saved['id']
+    expect(panel.locator('.aierr')).to_contain_text('问答服务返回了无效的回答')
+    expect(page.locator('#chatInput')).to_be_focused()
+    assert page.evaluate('JSON.parse(localStorage.getItem("colophon:conv"))') == saved
 
     # Invoke the list citation while the same PDF is already open, without closing the reader.
     # The reader covers the list, so invoke this event through the DOM.
@@ -284,6 +368,9 @@ def run(page, files):
     page.on('response', lambda res: resources.update({res.url.split('/static/')[-1]:
         (res.status, res.headers.get('content-type', ''))}) if '/static/' in res.url else None)
     ids = seed(page, files)
+    page.goto('/')
+    ready(page)
+    check_reader_focus(page, ids)
     with fake_model() as (base_url, release):
         result = page.request.put('/api/settings/ai', data={'baseUrl': base_url, 'model': 'fixture', 'apiKey': 'fixture-key'})
         assert result.ok, result.text()
@@ -291,6 +378,7 @@ def run(page, files):
         ready(page)
         check_pdf(page, ids)
         check_single(page, ids, release)
+        check_list_draft(page)
         check_citations(page, ids)
     for path in ('reader', 'pdf-document', 'pdf-pages', 'navigation', 'sidebar', 'tag-picker', 'missing-pdf'):
         assert resources[f'features/reader/{path}.mjs'][0] == 200

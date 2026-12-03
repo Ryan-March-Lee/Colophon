@@ -10,11 +10,13 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
   const body = root.querySelector('#readerBody');
   const loading = root.querySelector('#readerLoading');
   const fileInput = root.querySelector('#attachInput');
+  const underlay = [...document.querySelectorAll('.topbar, #app')];
   const pdfJs = () => document.defaultView.pdfjsLib;
   const pdf = createPdfDocument({getPdfJs:pdfJs});
   const pages = createPdfPages({body, pdfJs});
   const navigation = createPdfNavigation({root, pages, storage});
   let itemId = null, opener = null, openerPanel = null;
+  let blockedUnderlay = [];
   let uploadRevision = 0;
   let loadingPdf = null;
   let jumpRevision = 0;
@@ -86,6 +88,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     if (itemId === null) {
       opener = anchor instanceof document.defaultView.HTMLElement ? anchor : null;
       openerPanel = opener?.closest('#detail, #papers');
+      blockedUnderlay = underlay.filter(element => !element.inert);
     }
     closeAI(false);
     const changed = itemId !== id;
@@ -104,6 +107,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     if (!paper.hasFile) showMissing(paper);
     else if (!loadingPdf) loadPdf(paper);
     body.focus({preventScroll:true});
+    for (const element of blockedUnderlay) element.inert = true;
     return true;
   }
 
@@ -117,16 +121,18 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
 
   function close() {
     if (itemId === null) return;
+    closeAI(false);
     itemId = null;
     uploadRevision++;
     jumpRevision++;
-    closeAI(false);
     onItemChange();
     root.hidden = true;
     body.classList.remove('blank');
     setLoading(false);
     releasePdf();
     sidebar.clear();
+    for (const element of blockedUnderlay) element.inert = false;
+    blockedUnderlay = [];
     // Notes participate in search. Reconcile results before restoring the reader opener.
     if (sidebar.hasNoteChanges()) renderLibrary();
     const {act, id} = opener?.dataset || {};
@@ -181,6 +187,20 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
     if (itemId !== null && file) attachPdf(itemId, file);
   });
 
+  function keepTabInside(event) {
+    const scope = root.querySelector('#readerAiPanel.open') || root;
+    const controls = [...scope.querySelectorAll('button, input, select, textarea, a[href], [tabindex]')]
+      .filter(element => element.tabIndex >= 0 && !element.matches(':disabled') &&
+        !element.closest('[inert]') && element.getClientRects().length &&
+        document.defaultView.getComputedStyle(element).visibility === 'visible');
+    const active = document.activeElement;
+    const boundary = event.shiftKey ? controls.at(0) : controls.at(-1);
+    if (controls.includes(active) && active !== boundary) return;
+    event.preventDefault();
+    const target = event.shiftKey ? controls.at(-1) : controls.at(0);
+    (target || scope).focus({preventScroll:true});
+  }
+
   function handleKey(event) {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
@@ -198,7 +218,7 @@ export function createReader({root, library, tags, storage, request, escapeHTML:
   }
 
   return {
-    open, openAtPage, close, getPaper, handleKey,
+    open, openAtPage, close, getPaper, handleKey, keepTabInside,
     isOpen:() => itemId !== null,
     itemId:() => itemId,
     renderSidebar:sidebar.render,

@@ -58,6 +58,10 @@ import * as legacy from './legacy.mjs';
       if (page > 0) reader.openAtPage(id, page);
     },
   });
+  // Optimistic notes can change scope before the reader closes and the list is redrawn.
+  library.subscribe(change => {
+    if (change === 'patch') listQuestions.syncScope(search.matched());
+  });
   const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings:ai.getSettings, escapeHTML:ai.escapeHTML,
     getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !ai.isModalOpen()});
   legacy.setQuestions(listQuestions, readerQuestions);

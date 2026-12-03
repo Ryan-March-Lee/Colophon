@@ -23,25 +23,39 @@ export function createAsk({request, getSettings, missingKey}) {
     onChange, onSuccess = () => {}}) {
     if (session.busy || !itemIds.length || !text) return;
     if (!getSettings().hasKey) { missingKey(); return; }
-    session.chat.push({role:'user', text}, {role:'ai', pending:true});
+    const pending = {role:'ai', pending:true};
+    session.chat.push({role:'user', text}, pending);
     session.busy = true;
-    onChange(false);
+    let reply, conversationId;
     try {
+      onChange(false);
       const res = await request('/api/ai/ask', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({question:text, itemIds, conversationId:session.conversationId, includeCitations}),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败（${res.status}）`);
-      if (!isCurrent()) return;
-      session.conversationId = data.conversationId || null;
-      session.chat.splice(-1, 1, answerMessage(data, itemIds.length, includeCitations));
-      onSuccess();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : `请求失败（${res.status}）`);
+      if (typeof data?.answer !== 'string' || !data.answer.trim() ||
+          typeof data.conversationId !== 'string' || !data.conversationId.trim()) {
+        throw new Error('问答服务返回了无效的回答，请重试。');
+      }
+      reply = answerMessage(data, itemIds.length, includeCitations);
+      conversationId = data.conversationId;
     } catch (error) {
-      if (isCurrent()) session.chat.splice(-1, 1, {role:'ai', error:true, text:String(error?.message || error)});
-    } finally {
-      session.busy = false;
-      if (isCurrent()) onChange(true);
+      reply = {role:'ai', error:true, text:String(error?.message || error)};
     }
+    session.busy = false;
+    const index = session.chat.indexOf(pending);
+    if (index < 0) return;
+    if (!isCurrent()) {
+      session.chat.splice(index - 1, 2);
+      return;
+    }
+    session.chat[index] = reply;
+    if (conversationId) {
+      session.conversationId = conversationId;
+      onSuccess();
+    }
+    onChange(true);
   };
 }
