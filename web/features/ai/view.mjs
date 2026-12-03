@@ -22,6 +22,20 @@ function citationInfo(cite) {
   return {id:cite?.itemId || cite || '', page:Number.isSafeInteger(page) && page > 0 ? page : 0};
 }
 
+function coverageLabel(message) {
+  const coverage = message.coverage;
+  if (!coverage) return '范围 ' + (message.n || 0) + ' 篇';
+  const counts = [
+    ['pdf', '篇 PDF'], ['text', '篇全文文本'],
+    ['partial', '篇部分页'], ['abstract', '篇仅摘要'],
+  ].filter(([key]) => coverage[key] > 0).map(([key, label]) => coverage[key] + ' ' + label);
+  if (coverage.mode === 'batched') counts.push('分 ' + coverage.batchCount + ' 批阅读');
+  if (coverage.mode === 'retrieved') counts.push('按关键词定位');
+  if (coverage.unavailable > 0) counts.push(coverage.unavailable + ' 篇未纳入');
+  if (coverage.pdfFallback) counts.push('接口拒收 PDF，已改发文本');
+  return '已发送 ' + coverage.readCount + '/' + message.n + ' 篇 · ' + counts.join(' · ');
+}
+
 function messageHTML(message, getPaper, esc) {
   if (message.role === 'user') return '<div class="msg user"><div class="bubble">' + esc(message.text) + '</div></div>';
   if (message.pending) return '<div class="msg ai"><div class="typing"><i></i><i></i><i></i></div></div>';
@@ -42,7 +56,7 @@ function messageHTML(message, getPaper, esc) {
       (page ? '打开第 ' + page + ' 页' : '打开这条文献') + '"><b>' + (index + 1) + '</b><span class="ct">' + esc(title) +
       '</span>' + (page ? '<span class="cp">p.' + page + '</span>' : '') + '</button>';
   }).join('');
-  return '<div class="msg ai"><div class="aimeta">AI · 范围 ' + esc(message.n || 0) + ' 篇' +
+  return '<div class="msg ai"><div class="aimeta">AI · ' + esc(coverageLabel(message)) +
     (cites.length ? ' · ' + cites.length + ' 条引用' : '') + (message.model ? ' · ' + esc(message.model) : '') +
     '</div><div class="aitext">' + answer.replace(/\n/g, '<br>') + '</div>' +
     (links ? '<div class="cites">' + links + '</div>' : '') + '</div>';
@@ -61,7 +75,7 @@ export function chatHTML({readerMode = false, session:{chat, busy}, total, setti
   const prompts = readerMode ? ['这篇文献解决了什么问题？', '总结方法与主要结论', '它的局限性是什么？'] :
     ['这几篇的方法有什么差异？', '按时间梳理这个方向', '总结共同结论', '哪些结论互相矛盾？'];
   const scope = readerMode ? '<b>只读当前文献</b>' : '<b>只读当前列表的 ' + total + ' 篇</b>' +
-    '<span>回答不会引用列表外文献，每个结论都带出处</span>';
+    '<span>优先读取全文，引用可定位原文</span>';
   const clear = chat.length && !busy ? '<button class="linkbtn" data-act="' + clearAction + '">清空</button>' : '';
   const scopeBar = '<div class="scopebar"><span class="lockic">' +
     '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
@@ -80,5 +94,5 @@ export function chatHTML({readerMode = false, session:{chat, busy}, total, setti
   return '<div class="dbody chat"><div class="chat-top">' + scopeBar + '</div><div class="msgs" id="' + messagesId + '">' +
     messages + '</div><div class="composer-wrap">' + quick + composer + '<p class="footnote">' +
     (settings.hasKey ? '模型：' + esc(settings.model || '—') + ' · ' : '') +
-    '只把问题与这段范围的摘录发给模型服务；库文件和笔记不会整体上传。</p></div></div>';
+    '当前范围的论文内容会发送到你配置的模型服务；书库笔记不发送。</p></div></div>';
 }

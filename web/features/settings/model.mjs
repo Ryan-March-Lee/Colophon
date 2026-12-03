@@ -6,7 +6,7 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
   const $ = selector => root.querySelector(selector);
 
   function setBusyControls(section){
-    for(const control of section?.querySelectorAll('button, input') || []) control.disabled = busy;
+    for(const control of section?.querySelectorAll('button, input, select') || []) control.disabled = busy;
   }
 
   function renderModelSettings(){
@@ -19,16 +19,23 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
     const row = (label, id, value, placeholder, type) => '<div class="mfrow"><label for="' + id + '">' + label + '</label>' +
       field(id, value, placeholder, type) + '</div>';
 
-    section.innerHTML = '<h4>模型配置</h4><p class="settings-sub">OpenAI 兼容接口；Key 只保存在本地书库</p>' +
+    const pdfOptions = [['auto', '自动'], ['pdf', '优先发送 PDF'], ['text', '仅发送文本']];
+    section.innerHTML = '<h4>模型配置</h4><p class="settings-sub">OpenAI 兼容接口或 Gemini API；Key 保存在本地书库</p>' +
       '<div class="metaform">' +
         row('接口地址', 'setBaseUrl', ai.baseUrl || 'https://api.openai.com/v1', 'https://api.openai.com/v1') +
         row('模型', 'setModel', ai.model || 'gpt-4o-mini', 'gpt-4o-mini') +
         row('API Key', 'setKey', '', ai.hasKey ? ('已保存' + (ai.keyHint ? ' ' + ai.keyHint : '') + '，留空不改') : 'sk-...', 'password') +
+        '<div class="mfrow"><label for="setContextTokens">上下文 (token)</label><input class="textinput" id="setContextTokens"' +
+          ' type="number" min="2048" max="10000000" step="1" placeholder="自动" value="' + esc(ai.contextTokens ?? '') + '"></div>' +
+        '<div class="mfrow"><label for="setPdfMode">论文输入</label><select class="textinput" id="setPdfMode">' +
+          pdfOptions.map(([value, label]) => '<option value="' + value + '"' +
+            (value === (ai.pdfMode || 'auto') ? ' selected' : '') + '>' + label + '</option>').join('') + '</select></div>' +
       '</div>' +
       '<p class="setnote">' +
         'Key 只写在本机的 <code>library/library.db</code>，不会出现在页面或日志里。' +
-        '提问时只把问题与命中文献的摘录发给这个接口；「抓取元数据」在规则补不全时，会发 PDF 前两页文本，扫描件则发首页图片。整库文件不会上传。' +
-        '换成本地模型（Ollama、LM Studio 等）时，把接口地址指向它的 /v1 即可；识图需要模型支持 image_url，纯文本模型只能读有文本层的 PDF。' +
+        '问答会向该接口发送当前范围的论文内容，可能包含整个 PDF；私人笔记不发送。' +
+        '自动模式在已知支持的官方接口上优先发送 PDF，其他接口默认发送文本。自定义接口可填写模型实际支持的上下文长度。' +
+        '「抓取元数据」在规则补不全时，会发 PDF 前两页文本，扫描件则发首页图片。' +
       '</p>' +
       '<div class="metafoot">' +
         (ai.hasKey ? '<button class="btn tiny" data-act="clear-key">清除 Key</button>' : '<span></span>') +
@@ -39,7 +46,8 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
 
   function modelPayload(){
     const val = id => $('#' + id).value.trim();
-    const payload = { baseUrl: val('setBaseUrl'), model: val('setModel') };
+    const payload = { baseUrl: val('setBaseUrl'), model: val('setModel'),
+      contextTokens: Number(val('setContextTokens')), pdfMode: val('setPdfMode') };
     const key = val('setKey');
     if(key) payload.apiKey = key;
     return payload;
@@ -47,6 +55,7 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
 
   async function writeSettings(button, clear){
     if(busy) return;
+    if(!clear && !$('#setContextTokens').reportValidity()) return;
     const payload = clear ? {clearKey:true} : modelPayload();
     const section = button.closest('section');
     const originalView = view;

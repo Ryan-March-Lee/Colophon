@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -97,11 +97,13 @@ class AISettingsIn(BaseModel):
     model: str | None = None
     apiKey: str | None = None
     clearKey: bool = False
+    contextTokens: Literal[0] | Annotated[int, Field(ge=2048, le=10_000_000)] | None = None
+    pdfMode: Literal["auto", "pdf", "text"] | None = None
 
 
 class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
-    itemIds: list[str] = Field(default_factory=list, max_length=500)
+    itemIds: list[str] = Field(default_factory=list)
     conversationId: str | None = None
     includeCitations: bool = True
 

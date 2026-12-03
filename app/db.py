@@ -46,6 +46,8 @@ def _drop_legacy_columns(conn: sqlite3.Connection) -> None:
     messages = {row["name"] for row in conn.execute("PRAGMA table_info(message)")}
     if "cites_json" not in messages:
         conn.execute("ALTER TABLE message ADD COLUMN cites_json TEXT NOT NULL DEFAULT '[]'")
+    if "coverage_json" not in messages:
+        conn.execute("ALTER TABLE message ADD COLUMN coverage_json TEXT")
     conn.execute("UPDATE saved_view SET sort = 'year' WHERE sort = 'cites'")
 
 

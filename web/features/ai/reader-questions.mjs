@@ -1,7 +1,7 @@
 import {createConversation} from './conversation.mjs';
 import {chatHTML, launcherHTML, panelHeading, syncPanel} from './view.mjs';
 
-export function createReaderQuestions({root, ask, getPaper, getSettings, escapeHTML:esc, showSidebar, canFocus}) {
+export function createReaderQuestions({root, ask, getPaper, getSettings, escapeHTML:esc, showSidebar, canFocus, onCitation}) {
   const document = root.ownerDocument;
   const launcher = root.querySelector('#readerAiLauncher');
   const panel = root.querySelector('#readerAiPanel');
@@ -71,7 +71,7 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
     const paper = getPaper();
     if (!paper || !open) return;
     const session = sessionFor(paper.id);
-    return ask({text, itemIds:[paper.id], session, includeCitations:false,
+    return ask({text, itemIds:[paper.id], session, includeCitations:true,
       // The response belongs to this paper even when its panel is closed.
       onChange(complete) {
         session.scrollToBottom = true;
@@ -91,6 +91,11 @@ export function createReaderQuestions({root, ask, getPaper, getSettings, escapeH
     switch (button?.dataset.act) {
       case 'reader-ai-close': close(); break;
       case 'reader-ai-quick': send(button.dataset.q); break;
+      case 'cite': {
+        const page = Number(button.dataset.page);
+        if (page > 0) onCitation(button.dataset.id, page);
+        break;
+      }
       case 'reader-ai-clear': {
         const paper = getPaper();
         if (!paper || sessionFor(paper.id).busy) break;

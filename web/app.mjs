@@ -119,7 +119,8 @@ const listQuestions = createListQuestions({document, request, ask, storage, getS
   },
 });
 const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings, escapeHTML,
-  getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !dialog.isOpen()});
+  getPaper:reader.getPaper, showSidebar:reader.showSidebar, canFocus:() => !dialog.isOpen(),
+  onCitation:reader.openAtPage});
 library.subscribe(change => {
   if (change === 'groups') reader.syncGroups();
   // A note can invalidate an AI response before the reader closes and the list redraws.

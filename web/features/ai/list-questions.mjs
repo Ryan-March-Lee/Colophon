@@ -88,7 +88,8 @@ export function createListQuestions({document, request, ask, storage, getSetting
       if (!messages.length) return;
       owner.conversationId = saved.id;
       owner.chat = messages.map(message => message.role === 'assistant' ? {
-        role:'ai', text:message.content, cites:message.citations || [], n:data.scope?.count || 0, model:message.model || '',
+        role:'ai', text:message.content, cites:message.citations || [],
+        n:message.coverage?.scopeCount ?? data.scope?.count ?? 0, coverage:message.coverage, model:message.model || '',
       } : {role:'user', text:message.content});
     } catch (error) { /* Unavailable history does not prevent starting a conversation. */ }
   }

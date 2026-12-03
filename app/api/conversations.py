@@ -24,6 +24,8 @@ def put_ai_settings(payload: AISettingsIn, conn: Db) -> dict:
         model=payload.model,
         api_key=payload.apiKey,
         clear_key=payload.clearKey,
+        context_tokens=payload.contextTokens,
+        pdf_mode=payload.pdfMode,
     )
     return ai_src.public_settings(conn)
 
@@ -55,7 +57,7 @@ def get_conversation(conversation_id: str, conn: Db) -> dict:
     if conv is None:
         raise HTTPException(status_code=404, detail="conversation not found")
     rows = conn.execute(
-        "SELECT role, content, cites_json, model, created_at FROM message "
+        "SELECT role, content, cites_json, model, created_at, coverage_json FROM message "
         "WHERE conversation_id = ? ORDER BY rowid",
         (conversation_id,),
     ).fetchall()
@@ -70,6 +72,7 @@ def get_conversation(conversation_id: str, conn: Db) -> dict:
                 "content": row["content"],
                 "citations": json.loads(row["cites_json"] or "[]"),
                 "model": row["model"],
+                "coverage": json.loads(row["coverage_json"] or "null"),
                 "createdAt": row["created_at"],
             }
             for row in rows

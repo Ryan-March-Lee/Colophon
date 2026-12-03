@@ -15,7 +15,7 @@ export function answerMessage(data, count, includeCitations) {
     });
     if (used.length) cites = used.map(index => cites[index]);
   }
-  return {role:'ai', text, cites, n:data.scopeCount || count, model:data.model || ''};
+  return {role:'ai', text, cites, n:data.scopeCount || count, coverage:data.coverage, model:data.model || ''};
 }
 
 export function createAsk({request, getSettings, missingKey}) {

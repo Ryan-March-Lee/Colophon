@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS message (
   role             TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
   content          TEXT NOT NULL,
   cites_json       TEXT NOT NULL DEFAULT '[]',
+  coverage_json    TEXT,
   model            TEXT,
   created_at       TEXT NOT NULL
 );

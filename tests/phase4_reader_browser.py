@@ -26,7 +26,7 @@ def fake_model():
             citation = re.search(r'^\[(\d+)\] Reader Alpha[^\n]* · 第 3 页$', prompt, re.M)
             answer = 'Fixture citation answer [' + citation[1] + ']' if citation else 'Fixture single answer'
             if 'delayed model answer' in prompt:
-                answer += '\n' + '\n'.join(f'Answer line {n}' for n in range(100))
+                answer = 'Fixture single answer\n' + '\n'.join(f'Answer line {n}' for n in range(100))
             status, data = (200, {'choices': [{'message': {'content': answer}}]})
             if 'fixture model failure' in prompt:
                 status, data = (503, {'error': {'message': 'Intentional fixture error'}})
@@ -233,7 +233,7 @@ def check_single(page, ids, release):
     page.locator('#readerBody').press('a')
     expect(page.locator(input_selector)).to_be_focused()
     payload = ask(page, input_selector, 'delayed model answer')
-    assert payload['itemIds'] == [ids['Alpha']] and not payload['includeCitations']
+    assert payload['itemIds'] == [ids['Alpha']] and payload['includeCitations']
     page.keyboard.press('Escape')
     expect(action(page, 'reader-ai-open')).to_be_focused()
     page.keyboard.press('Escape')
@@ -251,6 +251,7 @@ def check_single(page, ids, release):
     open_pdf(page, ids, 'Alpha')
     action(page, 'reader-ai-open').click()
     expect(panel).to_contain_text('Fixture single answer')
+    expect(panel).to_contain_text('已发送 1/1 篇')
     expect(panel.locator('[data-act="cite"]')).to_have_count(0)
     messages = page.locator('#readerAiMsgs')
     assert messages.evaluate('el => el.scrollTop > 40 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1')
@@ -273,6 +274,11 @@ def check_single(page, ids, release):
     expect(page.locator(input_selector)).to_be_focused()
     action(page, 'reader-ai-clear').click()
     expect(panel).not_to_contain_text('Fixture single answer')
+    ask(page, input_selector, 'Citation marker gamma')
+    citation = panel.locator('.aitext [data-act="cite"]')
+    expect(citation).to_have_attribute('data-page', '3')
+    citation.click()
+    expect(page.locator('#readerPage')).to_have_text('3 / 4')
     action(page, 'reader-close', '#reader').click()
     print('Single-paper AI: captured scope, delayed response isolation, scroll recovery, retry UI and focus passed')
 
@@ -316,6 +322,7 @@ def check_citations(page, ids):
     ready(page)
     action(page, 'multi-ai-open').click()
     expect(panel).to_contain_text('Fixture citation answer')
+    expect(panel).to_contain_text('已发送 3/3 篇')
     expect(citation).to_have_attribute('data-page', '3')
     saved = page.evaluate('JSON.parse(localStorage.getItem("colophon:conv"))')
     page.route('**/api/ai/ask', lambda route: route.fulfill(content_type='text/html', body='Not JSON'), times=1)
