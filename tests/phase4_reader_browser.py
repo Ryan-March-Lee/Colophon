@@ -140,11 +140,15 @@ def check_pdf(page, ids):
     tag_library = action(page, 'rt-open-lib', '#reader')
     reader = page.locator('#reader')
     scroll_top = body.evaluate('el => el.scrollTop')
+    pdf_page = body.locator('.rpage-wrap[data-page="3"]').element_handle()
     for dismiss in (action(page, 'close-settings').click, lambda: page.keyboard.press('Escape')):
         tag_library.click()
         expect(page.locator('#settings-tags')).to_be_visible()
         expect(reader).to_be_visible()
         expect(reader).to_have_attribute('inert', '')
+        expect(status).to_have_text('3 / 4')
+        expect(page.locator('#readerZoom')).to_have_text('115%')
+        assert body.evaluate('el => el.scrollTop') == scroll_top
         dismiss()
         expect(page.locator('#modal')).to_be_hidden()
         expect(reader).not_to_have_attribute('inert', '')
@@ -152,6 +156,7 @@ def check_pdf(page, ids):
         expect(status).to_have_text('3 / 4')
         expect(page.locator('#readerZoom')).to_have_text('115%')
         assert body.evaluate('el => el.scrollTop') == scroll_top
+        assert pdf_page.evaluate('el => el.isConnected')
     action(page, 'reader-fit').click()
     expect(page.locator('#readerZoom')).to_have_text('适应宽度')
     action(page, 'reader-rotate').click()
