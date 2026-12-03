@@ -145,6 +145,13 @@
   <button class="btn tiny" data-act="retry-library-sync">重试刷新</button>
 </div>
 <div class="toast" id="toast"></div>
+<aside class="update-notice" id="update-notice" aria-label="软件更新" hidden>
+  <strong role="status"></strong>
+  <div class="update-notice-actions">
+    <button type="button" class="btn tiny" data-act="defer-update">稍后</button>
+    <button type="button" class="btn tiny primary" data-act="open-settings" data-section="update" aria-haspopup="dialog">查看更新</button>
+  </div>
+</aside>
 
 <script src="/static/vendor/pdfjs/pdf.min.js"></script>
 <script type="module" src="/static/app.mjs"></script>

@@ -130,7 +130,9 @@ library.subscribe(change => {
 const desktop = createDesktopBridge(window);
 const metadataWrites = createMetadataWrites(writes.track);
 const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML, exit:writes.exit});
-const update = createUpdateSettings({root:dialog.root, desktop, exit:writes.exit});
+const update = createUpdateSettings({root:dialog.root, desktop, exit:writes.exit, notice:$('#update-notice'),
+  onDefer() { if (reader.isOpen()) reader.focusBody(); else focusWorkspaceTitle(); },
+});
 const model = createModelSettings({root:dialog.root, request, escapeHTML, notify, trackWrite:writes.track,
   onChange() { updateResults(); if (readerQuestions.isOpen()) readerQuestions.render(); },
   onSaved:() => settings.close(),
@@ -147,7 +149,7 @@ const settings = createSettingsPanel({dialog, storage,
       else $('.topacts [data-act="open-settings"]')?.focus({preventScroll:true});
     };
   },
-  beforeSwitch() { tags.clearDrag(); update.suspend(); model.leave(); },
+  beforeSwitch() { tags.clearDrag(); model.leave(); },
   sections:{
     tags:section => { tags.clearDrag(); renderTagSettings(section, library.getTagTree(), escapeHTML); },
     model:model.show, workspace:workspace.show, update:update.show,
@@ -215,7 +217,10 @@ function confirmWorkspaceStarted() {
     if (result.error) notify(escapeHTML(result.error));
   }, () => notify('未能确认工作区启动，旧副本已保留。')).finally(() => { workspaceConfirmation = null; });
 }
-desktop.onReady(() => { workspace.refresh(); update.refreshStatus(); confirmWorkspaceStarted(); });
+desktop.onReady(() => {
+  workspace.refresh(); update.refreshStatus(); update.startBackgroundChecks(); confirmWorkspaceStarted();
+});
+update.startBackgroundChecks();
 desktop.onWorkspaceUpdated(workspace.refresh);
 
 let bootPromise;

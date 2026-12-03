@@ -153,6 +153,75 @@ test('failed save blocks update install; retry drains edits made during flush', 
   assert.equal(installs, 1);
 });
 
+test('background checks notify without downloading and respect deferral per version', async t => {
+  t.mock.timers.enable({apis:['setTimeout', 'Date']});
+  const root = {querySelector:() => null, addEventListener() {}};
+  const title = {textContent:''};
+  let defer;
+  const notice = {hidden:true, querySelector:selector => selector === '[role="status"]' ? title :
+    {addEventListener:(_event, listener) => { defer = listener; }}};
+  const hour = 3600000;
+  let latest = '1.1.0';
+  let state = 'idle';
+  let checks = 0;
+  const desktop = {
+    has:() => true,
+    async call(method) {
+      if (method === 'update_check') {
+        checks++;
+        state = 'checking';
+        setTimeout(() => { state = 'available'; }, 100);
+      } else assert.equal(method, 'update_status');
+      return {state, latest:state === 'available' ? latest : null};
+    },
+  };
+  const update = createUpdateSettings({root, notice, desktop});
+  const advance = async ms => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+
+  update.startBackgroundChecks();
+  update.startBackgroundChecks();
+  await advance(2999);
+  assert.equal(checks, 0);
+  await advance(1);
+  assert.equal(checks, 1);
+  assert.equal(notice.hidden, true);
+  await advance(500);
+  assert.equal(notice.hidden, false);
+  assert.match(title.textContent, /1\.1\.0/);
+
+  defer();
+  assert.equal(notice.hidden, true);
+  await advance(hour - 500);
+  await advance(500);
+  assert.equal(checks, 2);
+  assert.equal(notice.hidden, true);
+
+  latest = '1.2.0';
+  await advance(hour - 500);
+  await advance(500);
+  assert.equal(checks, 3);
+  assert.equal(notice.hidden, false);
+  assert.match(title.textContent, /1\.2\.0/);
+});
+
+test('disabled desktop builds never request a release check', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const root = {querySelector:() => null, addEventListener() {}};
+  const calls = [];
+  const desktop = {has:() => true, async call(method) { calls.push(method); return {state:'disabled'}; }};
+  const update = createUpdateSettings({root, desktop});
+
+  update.startBackgroundChecks();
+  t.mock.timers.tick(3000);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(3600000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['update_status']);
+});
+
 test('exit waits for the whole metadata batch and locks out new writes and exits', async () => {
   const first = deferred();
   const second = deferred();

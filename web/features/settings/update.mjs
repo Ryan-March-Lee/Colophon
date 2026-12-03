@@ -1,6 +1,13 @@
-export function createUpdateSettings({root, desktop, exit}) {
+const INITIAL_CHECK_DELAY = 3000;
+const CHECK_INTERVAL = 60 * 60 * 1000;
+const CHECKABLE_STATES = ['idle', 'current', 'available', 'check-error'];
+
+export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
   let updateInfo = null;
   let updateTimer;
+  let backgroundStarted = false;
+  let lastCheckAt = -Infinity;
+  let deferredVersion;
   let updateBusy = false;
   let updateInstalling = false;
   let updateMessage = '';
@@ -18,6 +25,15 @@ export function createUpdateSettings({root, desktop, exit}) {
   }
 
   function render() {
+    if (notice) {
+      const version = updateInfo?.state === 'available' && updateInfo.latest;
+      notice.hidden = !version || version === deferredVersion;
+      if (!notice.hidden) {
+        const title = notice.querySelector('[role="status"]');
+        const text = 'Colophon ' + version + ' 可更新';
+        if (title.textContent !== text) title.textContent = text;
+      }
+    }
     const section = root.querySelector('#settings-update');
     if (!section || section.hidden) return;
     if (!section.hasChildNodes()) {
@@ -67,8 +83,7 @@ export function createUpdateSettings({root, desktop, exit}) {
 
   async function refreshStatus() {
     clearTimeout(updateTimer);
-    const section = root.querySelector('#settings-update');
-    if (!section || section.hidden || updateBusy) return;
+    if (updateBusy) return;
     const request = ++updateRequest;
     try {
       const info = desktop.has('update_status') ? await desktop.call('update_status') :
@@ -87,10 +102,29 @@ export function createUpdateSettings({root, desktop, exit}) {
     }
   }
 
+  async function checkInBackground() {
+    if (updateInfo?.state === 'disabled') return;
+    const remaining = CHECK_INTERVAL - (Date.now() - lastCheckAt);
+    if (remaining > 0) {
+      setTimeout(checkInBackground, remaining);
+      return;
+    }
+    await refreshStatus();
+    if (!statusError && CHECKABLE_STATES.includes(updateInfo?.state)) await handleAction('check');
+    if (updateInfo?.state !== 'disabled') setTimeout(checkInBackground, CHECK_INTERVAL);
+  }
+
+  function startBackgroundChecks() {
+    if (backgroundStarted || !desktop.has('update_status')) return;
+    backgroundStarted = true;
+    setTimeout(checkInBackground, INITIAL_CHECK_DELAY);
+  }
+
   async function handleAction(action) {
     if (updateBusy) return;
     ++updateRequest;
     updateBusy = true;
+    if (action === 'check') lastCheckAt = Date.now();
     updateInstalling = action === 'install';
     updateMessage = updateInstalling ? '正在保存更改并准备重启…' : '';
     render();
@@ -114,12 +148,17 @@ export function createUpdateSettings({root, desktop, exit}) {
     const button = event.target.closest('#settings-update [data-act="software-update"]');
     if (button) handleAction(button.dataset.updateAction);
   });
+  notice?.querySelector('[data-act="defer-update"]').addEventListener('click', () => {
+    deferredVersion = updateInfo?.latest;
+    render();
+    onDefer?.();
+  });
 
   return Object.freeze({
     handleAction,
     isInstalling: () => updateInstalling,
     refreshStatus,
+    startBackgroundChecks,
     show() { render(); refreshStatus(); },
-    suspend() { clearTimeout(updateTimer); ++updateRequest; },
   });
 }
