@@ -35,7 +35,7 @@ jobs:
         run: |
           python -m unittest discover -s tests -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test tests/group_logic.test.mjs tests/retrieval.test.mjs tests/library_writes.test.mjs tests/tag_library.test.mjs
+          node --test tests/*.test.mjs
 
       - name: Build installer
         shell: pwsh
