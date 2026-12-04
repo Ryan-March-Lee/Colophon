@@ -9,6 +9,8 @@
 从 [GitHub Releases](https://github.com/Ryan-March-Lee/Colophon/releases) 下载 `Colophon-Setup-<版本>-windows-x64.exe`，双击安装即可。只安装到当前用户，不需要管理员权限。需要 WebView2 Runtime（Windows 11 通常已预装）。
 
 - 安装器没有 Windows 代码签名，首次运行可能出现「未知发布者」提示，属正常现象。
+- 安装时可以自定义安装位置；安装完成后可选择在桌面创建快捷方式，开始菜单里也有入口。
+- 卸载：在 Windows「已安装的应用」中卸载，或运行安装目录里的 `unins000.exe`；开始菜单里也提供卸载入口。
 - 安装版会在启动后检查新版本，有更新时窗口右下角提示；下载后可以继续工作，点「重启并更新」才安装，并按 `backups/` 备份数据库。
 - 卸载和升级都保留书库与配置。书库默认在 `%LOCALAPPDATA%\Colophon`，可在「通用设置 → 工作区」查看或迁移。
 
