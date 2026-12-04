@@ -38,8 +38,8 @@ Source: "..\dist\Colophon\*"; DestDir: "{app}"; Flags: ignoreversion recursesubd
 Root: HKCU; Subkey: "Software\Colophon"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Icons]
-Name: "{autoprograms}\Colophon"; Filename: "{app}\Colophon.exe"
-Name: "{autoprograms}\{cm:UninstallProgram,Colophon}"; Filename: "{uninstallexe}"
+Name: "{group}\Colophon"; Filename: "{app}\Colophon.exe"
+Name: "{group}\{cm:UninstallProgram,Colophon}"; Filename: "{uninstallexe}"
 
 [UninstallDelete]
 Type: files; Name: "{userdesktop}\Colophon.lnk"
