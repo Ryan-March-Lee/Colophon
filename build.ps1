@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 # Windows installer build. GitHub Actions installs the same dependencies separately.
 param(
-    [string]$Version = "0.0.0",
+    [string]$Version = "1.0.0",
     [string]$Python = "",
     [switch]$SkipDependencies
 )

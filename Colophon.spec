@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """Collect the desktop application files for the Windows installer.
 
-    .\build.ps1 -Version 0.1.0
+    .\build.ps1 -Version 1.0.0
 
 The collected directory is an intermediate build, not a release asset.
 """

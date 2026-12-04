@@ -2,7 +2,7 @@
 
 标签优先的本地文献阅读工作台。单人、离线优先、自带模型 Key。
 
-当前是**可运行骨架**：书库、分面筛选、标签 / 星标 / 笔记写回 SQLite，内置 PDF 阅读器，AI 问答已接真实模型。v1 不做 PDF 高亮与批注。
+首个正式版 **1.0.0**：书库、分面筛选、标签 / 星标 / 笔记写回 SQLite，内置 PDF 阅读器，AI 问答已接真实模型。v1 不做 PDF 高亮与批注。
 
 ## 运行
 
@@ -51,10 +51,10 @@ D:\Anaconda\envs\colophon\python.exe run.py
 安装 Inno Setup 6，并准备好项目的 Python 环境：
 
 ```powershell
-.\build.ps1 -Version 0.1.0
+.\build.ps1 -Version 1.0.0
 ```
 
-产物在 `dist\Colophon-Setup-0.1.0-windows-x64.exe`，`dist\Colophon\` 是中间产物。本地构建未设置更新公钥时不会检查线上更新。
+产物在 `dist\Colophon-Setup-1.0.0-windows-x64.exe`，`dist\Colophon\` 是中间产物。本地构建未设置更新公钥时不会检查线上更新。
 
 ### 首次配置发布
 
