@@ -35,6 +35,7 @@ function picker(options = {}){
     showError:() => {},
     toggleStar:options.toggleStar || (() => {}),
     openLibrary:options.openLibrary || (() => {}),
+    onTagSaved:options.onTagSaved,
   });
   return {tree, api, listeners, focused, storage};
 }
@@ -159,11 +160,13 @@ test('快捷添加和本文移除都由阅读器模块序列化到标签服务',
     {disabled:false, dataset:{act:'rt-del-tag', name:'topic'}},
   ];
   const writes = [];
+  const savedEvents = [];
   const {api, listeners} = picker({
     paper,
     isOnline:true,
     querySelectorAll:() => buttons,
     persistTag:async (itemId, name, options) => writes.push({itemId, name, options}),
+    onTagSaved:(...event) => savedEvents.push(event),
   });
   api.selectReaderGroup('saved');
   const click = button => listeners.get('click')({
@@ -178,6 +181,7 @@ test('快捷添加和本文移除都由阅读器模块序列化到标签服务',
     {itemId:'paper', name:'topic', options:{groupId:'saved', remove:true}},
   ]);
   assert.equal(api.pendingTags('paper').size, 0);
+  assert.deepEqual(savedEvents, [['paper', true, false], ['paper', true, true]]);
 });
 
 test('取消草稿与切换到冲突提示中的已有分组由面板模块处理', async () => {

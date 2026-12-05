@@ -1,4 +1,4 @@
-export function createPdfImport({browser, requestJSON, notify, refreshLibrary}){
+export function createPdfImport({browser, requestJSON, notify, refreshLibrary, onImported}){
   function open(anchor){
     const submission = {busy:false, message:''};
     return browser.open(anchor, {
@@ -40,8 +40,17 @@ export function createPdfImport({browser, requestJSON, notify, refreshLibrary}){
     }
 
     browser.close();
-    notify(summary);
     if(data.imported || data.attached) await refreshLibrary();
+    const shown = data.imported && onImported?.(data);
+    if(!shown){
+      notify(summary);
+    }else if(data.errors.length || data.attached || data.duplicates){
+      const extra = [];
+      if(data.attached) extra.push(data.attached + ' 篇已补上 PDF');
+      if(data.duplicates) extra.push(data.duplicates + ' 篇重复跳过');
+      if(data.errors.length) extra.push(data.errors.length + ' 项导入失败' + (data.errors[0]?.reason ? '：' + data.errors[0].reason : ''));
+      notify(extra.join(' · '));
+    }
   }
 
   return {open};

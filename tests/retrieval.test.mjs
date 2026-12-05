@@ -10,6 +10,8 @@
  */
 import * as R from "../web/retrieval.mjs";
 import {createTagQuery} from "../web/features/search/tag-query.mjs";
+import {createSearchModel} from "../web/features/search/model.mjs";
+import {fieldLabel} from "../web/features/metadata/fields.mjs";
 import assert from "node:assert/strict";
 
 const TAG = R.TAG;
@@ -430,6 +432,20 @@ const lib = [
   const missingAndUntagged = [item("F", { needsReview: true })];
   eq("待补全优先于未打标", R.evaluate(missingAndUntagged, { mode: "review" }).count, 1);
   eq("待补全不重复计入未打标", R.evaluate(missingAndUntagged, { mode: "untagged" }).count, 0);
+}
+
+/* 待处理总数与三态互斥规则一致，且不受当前检索条件影响。 */
+{
+  const model = createSearchModel({library:{
+    getPapers:() => lib,
+    getTagTree:() => ({groups:[], unfiled:[]}),
+    subscribe() {},
+  }});
+  eq("待处理计数：待补全优先且互斥", model.pendingCounts(), {review:1, untagged:1, total:2});
+  model.setQuery("no match");
+  eq("待处理计数不受搜索影响", model.pendingCounts(), {review:1, untagged:1, total:2});
+  eq("字段标签：整理队列与元数据共用", ["authors", "year", "orgs", "abstract", "doi", "arxiv_id", "url"].map(fieldLabel),
+    ["作者", "年份", "单位", "摘要", "DOI", "arXiv", "文献链接"]);
 }
 
 /* 12. 文本搜索覆盖 note_md / 作者 / 标签名 */

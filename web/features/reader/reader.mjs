@@ -6,7 +6,7 @@ import {missingPdfHTML} from './missing-pdf.mjs';
 
 export function createReader({root, library, tags, storage, request, trackWrite, escapeHTML:esc, notify,
   refreshPapers, renderLibrary, focusWorkspaceTitle, openTagLibrary, editMetadata, previewMetadata,
-  onItemChange, onVisibilityChange, closeAI, openAI}) {
+  onItemChange, onVisibilityChange, closeAI, openAI, getNextUntagged, openOrganize}) {
   const document = root.ownerDocument;
   const body = root.querySelector('#readerBody');
   const loading = root.querySelector('#readerLoading');
@@ -28,7 +28,16 @@ export function createReader({root, library, tags, storage, request, trackWrite,
     renderLibrary:() => { renderLibrary(); sidebar.render(); },
     showError:message => notify(esc(message)),
     openLibrary:openTagLibrary,
+    getNextUntagged, onNextUntagged:openNextUntagged,
   });
+
+  function openNextUntagged() {
+    const next = getNextUntagged();
+    const anchor = opener;
+    close();
+    if(next) open(next.id, anchor);
+    else { focusWorkspaceTitle(); openOrganize(); }
+  }
 
   function setLoading(on, text) {
     if (text) loading.textContent = text;
@@ -185,6 +194,7 @@ export function createReader({root, library, tags, storage, request, trackWrite,
     if (action === 'reader-close') close();
     if (action === 'reader-attach') fileInput.click();
     if (action === 'reader-edit-meta' && itemId !== null) editMetadata(itemId, button);
+    if (action === 'reader-complete-meta' && itemId !== null) editMetadata(itemId, button);
     if (action === 'reader-refresh-meta' && itemId !== null) previewMetadata(itemId, button);
   });
   fileInput.addEventListener('change', () => {

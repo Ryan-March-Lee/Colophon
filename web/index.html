@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/static/features/transfer/dialog.css">
 <link rel="stylesheet" href="/static/features/metadata/dialog.css">
 <link rel="stylesheet" href="/static/features/settings/panel.css">
+<link rel="stylesheet" href="/static/features/transfer/import-notice.css">
 <link rel="stylesheet" href="/static/workspace.css">
 </head>
 <body>
@@ -54,7 +55,10 @@
   </div>
 
   <div class="topacts">
-    <button class="btn organize-btn" data-act="toggle-workspace">文献整理</button>
+    <button class="btn organize-btn" data-act="toggle-workspace">
+      <span class="organize-label">文献整理</span>
+      <span class="organize-count" id="organizeCount" hidden></span>
+    </button>
     <button class="btn import-btn" data-act="import" aria-haspopup="dialog"><span aria-hidden="true">＋</span>导入</button>
     <button class="btn export-btn" data-act="export-share" aria-haspopup="dialog">导出</button>
     <button class="btn" data-act="open-settings" title="通用设置" aria-haspopup="dialog">
@@ -93,6 +97,7 @@
           </div>
         </div>
        </div>
+       <section class="import-notice" id="importNotice" aria-live="polite" hidden></section>
        <div class="papers" id="papers" aria-labelledby="resultsTitle"></div>
        <div id="multiAiLauncher" class="multi-ai-launcher-slot" aria-live="polite"></div>
        <section id="multiAiPanel" class="multi-ai-panel" aria-label="多文献 AI 问答" aria-hidden="true"></section>

@@ -4,7 +4,7 @@ import {tagColor} from '../../library/tag-color.mjs';
 export function createReaderTagPicker({
   getTagTree, findGroupDef, escapeHTML, storage, root,
   getPaper, isOnline, createGroup, persistTag, renderSide, renderLibrary, showError,
-  toggleStar, openLibrary,
+  toggleStar, openLibrary, onTagSaved,
 }) {
   let groupSel = null;
   let editor = null;
@@ -178,8 +178,12 @@ export function createReaderTagPicker({
     // A quick add shows the chip while its write is queued.
     pending.set(name, quick);
     renderSide();
+    const paperBefore = getPaper();
+    const wasUntagged = paperBefore?.id === paperId && !paperBefore.needsReview &&
+      !(paperBefore.topicIds?.length || paperBefore.tags?.topic?.length);
     try {
       await persistTag(paperId, name, {groupId, remove});
+      onTagSaved?.(paperId, wasUntagged, remove);
     } finally {
       pending.delete(name);
       if (!pending.size) pendingByPaper.delete(paperId);

@@ -29,6 +29,25 @@ def seed(page, files):
     return {item['title']: item['id'] for item in items(page)}
 
 
+def check_topbar_layout(page):
+    original = page.viewport_size
+    try:
+        for width in (1280, 1040, 960, 841, 840, 720, 620, 481, 480, 320):
+            page.set_viewport_size({'width': width, 'height': 720})
+            page.wait_for_timeout(50)
+            search = page.locator('.search').bounding_box()
+            actions = page.locator('.topacts').bounding_box()
+            assert search and actions
+            assert actions['x'] + actions['width'] <= width + 1, (width, actions)
+            if width > 480:
+                assert search['x'] + search['width'] <= actions['x'] + 1, (width, search, actions)
+            else:
+                assert search['y'] >= actions['y'] + actions['height'], (width, search, actions)
+    finally:
+        page.set_viewport_size(original)
+    print('Topbar: search and actions do not overlap from 320px to 1280px')
+
+
 def navigate(page):
     search = page.locator('#search')
     tag = page.locator('#filterzone [data-act="tag-toggle"]')
@@ -53,8 +72,13 @@ def navigate(page):
     scroll = papers.evaluate('(el) => { el.scrollTop = 320; return el.scrollTop; }')
     assert scroll > 0
 
+    expect(page.locator('#organizeCount')).to_have_text('2')
+    expect(page.locator('[data-act="toggle-workspace"]')).to_have_attribute('aria-label', '文献整理，2 篇待处理，其中 1 篇待补全、1 篇未打标')
     page.locator('[data-act="toggle-workspace"]').click()
     expect(page.locator('#organizeTitle')).to_be_focused()
+    expect(page.locator('#organizeCount')).to_be_hidden()
+    expect(page.locator('.organize-label')).to_have_text('返回检索')
+    expect(page.locator('#papers')).to_contain_text('缺：年份 · 单位')
     expect(page.locator('#queue-review')).to_have_attribute('aria-selected', 'true')
     search.fill('Review fixture')
     page.locator('#yearIncludeUnknown').uncheck()
@@ -452,6 +476,51 @@ def check_ai(page, ids):
     print('AI: direct #organize restore, stale scope responses, queue switch, and Back/Forward passed')
 
 
+def check_organize_empty_states(page):
+    sample = items(page)[0]
+    state = {'papers': [
+        dict(sample, id='empty-review', title='Empty review', needsReview=True, year=None, orgs=[], topicIds=[],
+             tags={**sample['tags'], 'topic': []}),
+        dict(sample, id='empty-untagged', title='Empty untagged', topicIds=[], tags={**sample['tags'], 'topic': []}),
+    ]}
+    test_page = page.context.browser.new_page(base_url=page.url)
+    try:
+        test_page.route('**/api/items', lambda route: route.fulfill(json={'items': state['papers']}))
+        test_page.route('**/api/tags', lambda route: route.fulfill(json={'groups': [], 'unfiled': []}))
+        test_page.goto('/')
+        expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        expect(test_page.locator('#papers')).to_contain_text('书库还有 2 篇待整理')
+        expect(test_page.locator('#papers [data-act="toggle-workspace"]')).to_be_visible()
+        expect(test_page.locator('#papers [data-act="import"]')).to_be_visible()
+        test_page.locator('.topacts [data-act="toggle-workspace"]').click()
+        test_page.locator('#queue-review').click()
+        state['papers'] = state['papers'][1:]
+        test_page.reload()
+        expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        test_page.locator('#queue-review').click()
+        expect(test_page.locator('#papers')).to_contain_text('查看未打标 · 1 篇')
+        state['papers'] = []
+        test_page.reload()
+        expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        expect(test_page.locator('#papers')).to_contain_text('书库还是空的')
+        expect(test_page.locator('#papers [data-act="import"]')).to_be_visible()
+        state['papers'] = [dict(sample, id='empty-done', title='Empty done', topicIds=['done-tag'],
+                                tags={**sample['tags'], 'topic': ['Done tag']})]
+        test_page.reload()
+        expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        expect(test_page.locator('#papers')).to_contain_text('全部文献已补全并打标')
+        expect(test_page.locator('#papers [data-act="toggle-workspace"]')).to_have_text('返回检索')
+        test_page.goto('/')
+        state['papers'] = [dict(sample, id=f'many-{index}', title=f'Many {index}', topicIds=[],
+                                tags={**sample['tags'], 'topic': []}) for index in range(105)]
+        test_page.reload()
+        expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        expect(test_page.locator('#organizeCount')).to_have_text('99+')
+    finally:
+        test_page.close()
+    print('Organize guidance: empty search recovery, alternate queue, completion and 99+ badge passed')
+
+
 def run(page, files):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -461,8 +530,10 @@ def run(page, files):
     ids = seed(page, files)
     page.goto('/')
     expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+    check_topbar_layout(page)
     navigate(page)
     check_detail(page, ids)
+    check_organize_empty_states(page)
     check_reader(page, ids)
     check_note_scope(page, ids)
     check_pdf_attachments(page, files, ids)

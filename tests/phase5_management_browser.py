@@ -1,8 +1,10 @@
 """Exercise management panels against a temporary library and a simulated desktop bridge."""
 
+import json
+
 from playwright.sync_api import expect
 
-from phase2_transfer_browser import items, main
+from phase2_transfer_browser import fixtures, items, main
 from phase4_reader_browser import action, open_pdf, ready, seed
 
 
@@ -141,6 +143,8 @@ def metadata_checks(page, ids):
     page.reload()
     ready(page)
     open_pdf(page, ids, 'Alpha')
+    expect(page.locator('.reader-state-guidance')).to_contain_text('已添加')
+    expect(page.locator('.reader-state-guidance')).to_contain_text('个标签')
     edit = action(page, 'reader-edit-meta')
     page.set_viewport_size({'width': 320, 'height': 680})
     assert page.locator('#reader .rtop').evaluate('el => el.scrollWidth <= el.clientWidth')
@@ -199,6 +203,78 @@ def metadata_checks(page, ids):
     expect(page.locator('#detail .dmeta-menu summary')).to_be_focused()
     assert next(paper for paper in items(page) if paper['id'] == item_id)['title'] == 'Reader Alpha refreshed'
     print('Metadata: reader edit retry, canceled delayed preview, detail conflict and real SQLite update passed')
+
+
+def guidance_checks(page, ids, files):
+    assert page.request.patch(f'/api/items/{ids["Missing"]}/fields', data={'year': None, 'venue': ''}).ok
+    page.goto('/#organize')
+    page.reload()
+    ready(page)
+    page.locator('#queue-review').click()
+    page.locator(f'#papers [data-act="select"][data-id="{ids["Missing"]}"]').click()
+    missing = next(paper for paper in items(page) if paper['id'] == ids['Missing'])['missing']
+    labels = {'title':'标题', 'authors':'作者', 'year':'年份', 'venue':'期刊 / 会议', 'orgs':'单位', 'abstract':'摘要'}
+    expected = '缺：' + ' · '.join(labels[field] for field in missing)
+    expect(page.locator('#detail .detail-state')).to_have_text('待补全')
+    expect(page.locator('#detail .dmeta-missing')).to_have_text(expected)
+    expect(page.locator('#detail .detail-review-actions [data-act="fetch-meta"]')).to_be_visible()
+    page.locator('#detail [data-act="open-pdf"]').click()
+    expect(page.locator('.reader-review-guidance')).to_contain_text('待补全：缺 ' + ' · '.join(labels[field] for field in missing))
+    page.locator('[data-act="reader-complete-meta"]').click()
+    expect(page.locator('#metaEditTitle')).to_be_visible()
+    page.keyboard.press('Escape')
+    page.locator('#reader [data-act="reader-close"]').click()
+
+    package = json.loads((fixtures / 'sample-share.colophon.json').read_text(encoding='utf-8'))
+    sample = package['items'][0]
+    package['items'] = [dict(sample, id=f'guide-{index}', title=f'Guide untagged {index}',
+                             doi=f'10.1234/guide-{index}', orgs=['Test Lab'], tag_ids=[]) for index in range(2)]
+    package_path = files / 'guide.colophon.json'
+    package_path.write_text(json.dumps(package), encoding='utf-8')
+    preview = page.request.post('/api/share/import', data={'path': str(package_path)}, headers={'X-Colophon-Import': '1'})
+    assert preview.ok, preview.text()
+    result = page.request.post('/api/share/import', data={'path': str(package_path), 'token': preview.json()['token']},
+                               headers={'X-Colophon-Import': '1'})
+    assert result.ok, result.text()
+    group = page.request.post('/api/groups', data={'name': 'Guide group'})
+    assert group.ok, group.text()
+    group_id = group.json()['id']
+    page.goto('/#organize')
+    page.reload()
+    ready(page)
+    page.locator('#queue-untagged').click()
+    guide_ids = {item['title']: item['id'] for item in items(page) if item['title'].startswith('Guide untagged')}
+
+    def tag_current():
+        page.locator('#rtGroup').select_option(group_id)
+        page.locator('#rtNewTag').click()
+        page.locator('#rtName').fill('Guide tag')
+        page.locator('#rtName').press('Enter')
+
+    def open_guide(index):
+        item_id = guide_ids[f'Guide untagged {index}']
+        page.locator(f'#papers [data-act="select"][data-id="{item_id}"]').click()
+        page.locator('#detail [data-act="tag-paper"]').click()
+        expect(page.locator('.reader-state-guidance')).to_contain_text('读完后加几个标签')
+        tag_current()
+
+    open_guide(0)
+    next_button = page.locator('[data-act="rt-next-untagged"]')
+    expect(next_button).to_have_text('打开下一篇未打标')
+    expect(page.locator('.reader-tagged-next')).to_contain_text('从未打标队列移除')
+    next_button.click()
+    expect(page.locator('#readerTitle')).to_contain_text('Reader Beta')
+    tag_current()
+    expect(page.locator('[data-act="rt-next-untagged"]')).to_have_text('打开下一篇未打标')
+    page.locator('[data-act="rt-next-untagged"]').click()
+    expect(page.locator('#readerTitle')).to_contain_text('Guide untagged 1')
+    tag_current()
+    expect(page.locator('[data-act="rt-next-untagged"]')).to_have_text('返回整理队列')
+    page.locator('[data-act="rt-next-untagged"]').click()
+    expect(page.locator('#reader')).to_be_hidden()
+    expect(page.locator('#organizeTitle')).to_be_focused()
+    expect(page.locator('#papers')).to_contain_text('查看待补全 · 1 篇')
+    print('Guidance: detail and reader review fields, continuous tagging, next item and alternate queue passed')
 
 
 def batch_checks(page, ids):
@@ -463,6 +539,7 @@ def run(page, files):
     ready(page)
     tag_checks(page, ids)
     metadata_checks(page, ids)
+    guidance_checks(page, ids, files)
     batch_checks(page, ids)
     clean_checks(page, ids)
     settings_checks(page)

@@ -1,6 +1,6 @@
 import {transferIcon} from './icons.mjs';
 
-export function createShareImport({dialog, browser, pdfImport, requestJSON, escapeHTML:esc, isOnline, notify, refreshLibrary}){
+export function createShareImport({dialog, browser, pdfImport, requestJSON, escapeHTML:esc, isOnline, notify, refreshLibrary, onImported}){
   const {root} = dialog;
   const panel = {close};
   let view = null;
@@ -71,8 +71,10 @@ export function createShareImport({dialog, browser, pdfImport, requestJSON, esca
       return;
     }
     close();
-    notify('分享包已导入：新增 ' + data.added + ' 篇，合并 ' + data.merged + ' 篇，跳过冲突 ' + data.conflicts.length + ' 篇');
     await refreshLibrary();
+    const shown = onImported?.({imported:data.added + data.merged, added:data.added, merged:data.merged, conflicts:data.conflicts});
+    if(!shown) notify('分享包已导入：新增 ' + data.added + ' 篇，合并 ' + data.merged + ' 篇，跳过冲突 ' + data.conflicts.length + ' 篇');
+    else if(data.conflicts.length) notify('跳过冲突 ' + data.conflicts.length + ' 篇');
   }
 
   function render(){

@@ -1,3 +1,6 @@
+import {fieldLabel} from '../metadata/fields.mjs';
+import * as Retrieval from '../../retrieval.mjs';
+
 export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks}) {
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -21,6 +24,11 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
     const readerAction = hooks.readerAction();
     const abstract = p.abstract.trim();
     const missingCount = (p.missing || []).length;
+    const status = Retrieval.labelState(p);
+    const statusLabel = {review:'待补全', untagged:'未打标', tagged:'已打标'}[status];
+    const reviewActions = status === 'review' ? '<div class="detail-review-actions">' +
+      '<button class="btn primary" data-act="fetch-meta" data-id="' + esc(p.id) + '">抓取元数据</button>' +
+      '<button class="btn" data-act="edit-meta" data-id="' + esc(p.id) + '" aria-haspopup="dialog">手动补全</button></div>' : '';
     const identifiers = [p.doi ? 'DOI: ' + p.doi : '', p.arxivId ? 'arXiv: ' + p.arxivId : ''].filter(Boolean);
 
     el.innerHTML = '<div class="dtopbar">' +
@@ -35,7 +43,7 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
         (abstract ? '<p class="dabs">' + esc(abstract) + '</p>' :
           '<p class="dabs-miss">暂无摘要</p>') + '</section>' +
          '<section class="dmeta" aria-label="元数据">' +
-           '<div class="dmeta-head"><h3 class="slabel">元数据</h3>' +
+           '<div class="dmeta-head"><h3 class="slabel">元数据 <span class="detail-state ' + status + '">' + statusLabel + '</span></h3>' +
              '<details class="dmeta-menu"><summary title="元数据操作" aria-label="元数据操作">' +
                '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
                '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></summary>' +
@@ -44,7 +52,8 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
                  '<button data-act="refresh-meta" data-id="' + esc(p.id) + '" aria-haspopup="dialog">重新抓取元数据</button>' +
                '</div></details></div>' +
            '<div class="dmeta-info">' +
-             (missingCount ? '<p class="dmeta-missing">缺 ' + missingCount + ' 项元数据</p>' : '') +
+             (missingCount ? '<p class="dmeta-missing">缺：' + (p.missing || []).map(field => esc(fieldLabel(field))).join(' · ') + '</p>' : '') +
+              reviewActions +
              identifiers.map(value => '<p>' + esc(value) + '</p>').join('') +
            '</div>' +
         '</section>' +
@@ -173,6 +182,7 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
     else if(act === 'copy-cite' && paper) copyCitation(paper);
     else if(act === 'delete-paper' && paper) hooks.confirmDelete(paper, button);
     else if((act === 'open-pdf' || act === 'tag-paper') && paper) hooks.openReader(paper.id, button, act === 'tag-paper');
+    else if(panel.contains(button) && act === 'fetch-meta' && paper) hooks.fetchMetadata(paper.id, button);
     else if(panel.contains(button) && act === 'edit-meta' && paper){
       openMenu()?.removeAttribute('open');
       hooks.editMetadata(paper.id);
@@ -202,8 +212,10 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
       return true;
     },
     focusMetadataAction(itemId) {
-      if(selectedId === itemId) $('.dmeta-menu summary', panel)?.focus({preventScroll:true});
-      else hooks.focusWorkspaceTitle();
+      if(selectedId === itemId){
+        const action = $('.detail-review-actions [data-act="fetch-meta"]', panel) || $('.dmeta-menu summary', panel);
+        action?.focus({preventScroll:true});
+      }else hooks.focusWorkspaceTitle();
     },
   });
 }

@@ -1,5 +1,4 @@
-const fieldLabel = field => ({title:'标题', authors:'作者', year:'年份', venue:'期刊 / 会议', orgs:'单位',
-  abstract:'摘要', doi:'DOI', arxiv_id:'arXiv', url:'文献链接'}[field] || field);
+import {fieldLabel} from './fields.mjs';
 
 export function createMetadataEditor({dialog:surface, library, request, writes, escapeHTML:esc, notify:toast,
   refreshPapers, renderLibrary, renderReader, focusMetadata}) {
@@ -229,7 +228,7 @@ export function createMetadataEditor({dialog:surface, library, request, writes, 
     }
   }
 
-  async function fetchMeta(itemId){
+  async function fetchMeta(itemId, opener = null){
     if(busyItem) return;
     if(!library.isOnline()){ toast('未连接本地服务，无法抓取元数据'); return; }
     if(writes.isBusy(itemId)){ toast('这篇文献正在更新元数据，请稍后重试'); return; }
@@ -260,6 +259,7 @@ export function createMetadataEditor({dialog:surface, library, request, writes, 
       busyItem = null;
       renderLibrary();
       renderReader();
+      if(opener) focusMetadata(itemId, opener);
     }
   }
 

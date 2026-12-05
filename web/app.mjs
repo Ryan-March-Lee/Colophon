@@ -25,6 +25,7 @@ import {createDeletePaperDialog} from './features/detail/delete-paper.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
+import {createImportNotice} from './features/transfer/import-notice.mjs';
 import {createShareExport} from './features/transfer/share-export.mjs';
 import {createTransferDialog} from './features/transfer/dialog.mjs';
 import {transferJSON} from './features/transfer/request.mjs';
@@ -72,12 +73,15 @@ const searchWorkspace = createSearchWorkspace({library, searchModel:search, esca
   beforeWorkspaceChange() { reader.close(); detail.reset(); listQuestions.close(false); },
   beforeQueueChange:() => detail.reset(),
   onScopeChange:updateResults,
+  isImportNoticeVisible:() => importNotice.visible(),
+  afterWorkspaceChange(organizing) { if(organizing) importNotice.clear(); else importNotice.sync(); },
 }});
 const detail = createDetailPanel({library, overlay, escapeHTML, icon:settingsIcon, hooks:{
   onVisibilityChange:syncWorkspaceFocus, readerAction:searchWorkspace.readerAction, focusWorkspaceTitle, notify,
   openReader:(id, opener, tagging) => reader.open(id, opener, tagging),
   confirmDelete:(paper, opener) => deletion.open(paper, opener),
   editMetadata:id => metadata.edit(id, true),
+  fetchMetadata:(id, opener) => metadata.fetch(id, opener),
   refreshMetadata:id => metadata.preview(id),
 }});
 const storage = {
@@ -100,6 +104,8 @@ const reader = createReader({root:readerRoot, library, tags:tagLibrary, request,
   onVisibilityChange:dialog.syncUnderlay,
   closeAI:restoreFocus => readerQuestions.close(restoreFocus),
   openAI:() => readerQuestions.show(),
+  getNextUntagged:() => search.papersIn('untagged').find(paper => paper.id !== reader.itemId()) || null,
+  openOrganize:() => searchWorkspace.openOrganize(),
 });
 const deletion = createDeletePaperDialog({dialog, library, escapeHTML, notify, trackWrite:writes.track, focusWorkspaceTitle,
   onDeleted(id) {
@@ -181,8 +187,15 @@ const transfer = {...createTransferDialog(dialog, refreshPapers), escapeHTML, is
 };
 const requestJSON = (url, payload) => transferJSON(request, url, payload);
 const browser = createFileBrowser({...transfer, requestJSON});
-const pdfImport = createPdfImport({...transfer, browser, requestJSON});
-createShareImport({...transfer, browser, pdfImport, requestJSON});
+const importNotice = createImportNotice({root:$('#importNotice'), escapeHTML,
+  getPendingCounts:() => search.pendingCounts(), isOrganizing:searchWorkspace.isOrganizing,
+  openOrganize:() => searchWorkspace.openOrganize(),
+  openImport:opener => (opener?.closest('#importNotice') ? $('header [data-act="import"]') : opener).click(),
+  onDismiss:() => $('.organize-btn').focus({preventScroll:true}),
+  storageWindow:window,
+});
+const pdfImport = createPdfImport({...transfer, browser, requestJSON, onImported:data => importNotice.show(data)});
+createShareImport({...transfer, browser, pdfImport, requestJSON, onImported:data => importNotice.show(data)});
 createShareExport({...transfer, request, savePendingPatch:library.savePendingPatch,
   getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
 });
@@ -198,6 +211,7 @@ function updateResults() {
   reader.markNotesReconciled();
   listQuestions.syncScope(papers);
   searchWorkspace.render(papers);
+  importNotice.sync();
   listQuestions.render();
   detail.render();
   if (restoreDetailFocus && !dialog.isOpen()) focusWorkspaceTitle();

@@ -2,6 +2,7 @@ import * as Retrieval from '../../retrieval.mjs';
 import {tagColor} from '../../library/tag-color.mjs';
 import {transferIcon as importIcon} from '../transfer/icons.mjs';
 import {METADATA_FACETS, SCOPE_LABELS as LABEL_STATE_LABELS, labelOf, metadataValues} from './model.mjs';
+import {fieldLabel} from '../metadata/fields.mjs';
 
 const ORGANIZE_HASH = '#organize';
 
@@ -169,6 +170,22 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     return 'review';
   }
 
+  function renderOrganizeButton(){
+    const button = $('.organize-btn');
+    const badge = $('#organizeCount');
+    const counts = searchModel.pendingCounts();
+    const organizing = state.workspace === 'organize';
+    $('.organize-label',button).textContent = organizing ? '返回检索' : '文献整理';
+    const show = !organizing && counts.total > 0;
+    badge.hidden = !show;
+    badge.textContent = show ? (counts.total > 99 ? '99+' : String(counts.total)) : '';
+    badge.setAttribute('aria-hidden',String(!show));
+    const detail = counts.total ? '，' + counts.total + ' 篇待处理，其中 ' + counts.review + ' 篇待补全、' + counts.untagged + ' 篇未打标' : '';
+    const label = (organizing ? '返回检索' : '文献整理') + detail;
+    button.setAttribute('aria-label',label);
+    button.title = label;
+  }
+
   function renderQueueHeader(){
     const evaluation = searchModel.counts();
     $('#queueCount').textContent = evaluation.count + ' / ' + evaluation.total + ' 篇';
@@ -253,16 +270,26 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
           el.innerHTML = '<div class="empty"><p>没有符合这些条件的文献</p><button class="btn tiny" data-act="reset-all">清除搜索与筛选</button></div>';
         }else{
           const otherQueue = state.queue === 'review' ? 'untagged' : 'review';
-          const next = queuePapers(otherQueue).length
-            ? '<button class="btn" data-act="switch-queue" data-queue="' + otherQueue + '">查看' + LABEL_STATE_LABELS[otherQueue] + '</button>'
-            : '';
-          el.innerHTML = '<div class="empty"><p>没有' + LABEL_STATE_LABELS[state.queue] + '的文献</p>' + next + '</div>';
+          const nextCount = queuePapers(otherQueue).length;
+          const next = nextCount
+            ? '<button class="btn" data-act="switch-queue" data-queue="' + otherQueue + '">查看' + LABEL_STATE_LABELS[otherQueue] + ' · ' + nextCount + ' 篇</button>'
+            : library.getPapers().length
+              ? '<p>全部文献已补全并打标</p><button class="btn primary" data-act="toggle-workspace">返回检索</button>'
+              : '<p>书库还是空的</p><button class="btn primary" data-act="import">导入文献</button>';
+          el.innerHTML = '<div class="empty queue-complete">' + next + '</div>';
         }
       }
       else if(!searchModel.counts().total){
-        el.innerHTML = library.getPapers().length
-          ? '<div class="empty"><p>还没有已打标的文献</p></div>'
-          : '<div class="empty"><p>书库还是空的</p><button class="btn primary" data-act="import">导入文献</button></div>';
+        const pending = searchModel.pendingCounts();
+        if(library.getPapers().length && !pending.total){
+          el.innerHTML = '<div class="empty"><p>还没有已打标的文献</p></div>';
+        }else if(library.getPapers().length){
+          el.innerHTML = hooks.isImportNoticeVisible()
+            ? '<div class="empty"><p>整理完成后，文献会出现在这里</p></div>'
+            : '<div class="empty"><p>书库还有 ' + pending.total + ' 篇待整理</p><div class="empty-actions"><button class="btn primary" data-act="toggle-workspace">开始整理</button><button class="btn" data-act="import">继续导入</button></div></div>';
+        }else{
+          el.innerHTML = '<div class="empty"><p>书库还是空的</p><button class="btn primary" data-act="import">导入文献</button></div>';
+        }
       }
       else {
         const fixes = searchModel.rescue();
@@ -303,6 +330,9 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       const current = p.id === selected;
       const id = esc(p.id);
       const review = organizing && state.queue === 'review';
+      const missing = (p.missing || []).map(fieldLabel);
+      const missingHint = review ? '<p class="queue-missing">' +
+        (missing.length ? '缺：' + missing.map(esc).join(' · ') : '元数据已齐全，等待你核对') + '</p>' : '';
       const readerAction = organizing && !review ? 'tag-paper' : 'open-pdf';
       const readerLabel = p.hasFile ? '打开 PDF' : '补 PDF';
       const reviewActions = review ? '<div class="paper-tools queue-paper-tools">' +
@@ -312,7 +342,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       return '<article class="paper' + (current ? ' on' : '') + '" data-id="' + id + '">' +
          '<div class="paper-content">' +
            '<h2 class="ptitle"><button data-act="select" data-id="' + id + '" aria-controls="detail" aria-expanded="' + current + '" title="' + esc(p.title) + '"><span>' + esc(p.title) + '</span></button></h2>' +
-           renderPaperMetadata(p) +
+           renderPaperMetadata(p) + missingHint +
           (tags ? '<div class="ptags" aria-label="内容标签">' + tags + '</div>' : '') +
          '</div>' +
          '<div class="paper-actions">' +
@@ -425,7 +455,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     search.setAttribute('aria-label', search.placeholder);
     $('#searchHeader').hidden = organizing;
     $('#organizeHeader').hidden = !organizing;
-    $('.organize-btn').textContent = organizing ? '返回检索' : '文献整理';
+    $('.organize-label').textContent = organizing ? '返回检索' : '文献整理';
     if(organizing){
       list.setAttribute('role','tabpanel');
       list.setAttribute('tabindex','0');
@@ -435,8 +465,15 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       list.setAttribute('aria-labelledby','resultsTitle');
     }
     renderNewScope();
+    hooks.afterWorkspaceChange?.(organizing);
     if(focus && !hooks.isModalOpen()) focusWorkspaceTitle();
     return true;
+  }
+
+  function openOrganize(){
+    if(state.workspace === 'organize') return;
+    history.pushState({organizeFromSearch:true, organizeQueue:defaultQueue()},'',ORGANIZE_HASH);
+    applyWorkspaceFromLocation();
   }
 
   function switchQueue(queue){
@@ -459,10 +496,8 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     if(!el) return;
     const act = el.dataset.act;
     if(act === 'toggle-workspace'){
-      if(state.workspace === 'search'){
-        history.pushState({organizeFromSearch:true, organizeQueue:defaultQueue()},'',ORGANIZE_HASH);
-        applyWorkspaceFromLocation();
-      }else if(history.state?.organizeFromSearch) history.back();
+      if(state.workspace === 'search') openOrganize();
+      else if(history.state?.organizeFromSearch) history.back();
       else{
         const url = new URL(location.href);
         url.hash = '';
@@ -601,13 +636,14 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
 
   return Object.freeze({
     render(papers) {
+      renderOrganizeButton();
       const tagGroups = orderedTagGroups();
       if (state.workspace === 'organize') renderQueueHeader();
       else renderSearchHeader(papers);
       renderGroups(tagGroups);
       renderList(papers, tagGroups);
     },
-    updateBatchProgress, applyWorkspaceFromLocation, focusWorkspaceTitle, handleKey, setFiltersOpen,
+    updateBatchProgress, applyWorkspaceFromLocation, openOrganize, focusWorkspaceTitle, handleKey, setFiltersOpen,
     focusSearch:() => $('#search').focus(),
     isOrganizing:() => state.workspace === 'organize',
     readerAction:() => activeScope() === 'untagged' ? 'tag-paper' : 'open-pdf',

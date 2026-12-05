@@ -59,6 +59,11 @@ export function createSearchModel({library}) {
   let cached = null;
   const draft = () => drafts[scope];
   const papersIn = key => library.getPapers().filter(paper => Retrieval.labelState(paper) === key);
+  const pendingCounts = () => {
+    const review = papersIn('review').length;
+    const untagged = papersIn('untagged').length;
+    return {review, untagged, total:review + untagged};
+  };
   const invalidate = () => { cached = null; };
   const tagQuery = createTagQuery(invalidate);
   const filterFor = id => draft().filters[id] ??= {terms:[]};
@@ -123,7 +128,7 @@ export function createSearchModel({library}) {
   }
 
   return Object.freeze({
-    tagQuery, papersIn, matched, groupResult,
+    tagQuery, papersIn, pendingCounts, matched, groupResult,
     setScope(next) { if (next !== scope) { scope = next; invalidate(); } },
     getQuery:() => draft().q,
     setQuery(q) { draft().q = q; invalidate(); },

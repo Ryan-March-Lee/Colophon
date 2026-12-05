@@ -86,7 +86,9 @@ def share_import_check(page, files):
     open_import(page, 'share')
     pick(base.name)
     action(page, 'share-commit').click()
-    expect(page.locator('#toast')).to_contain_text('新增 1 篇')
+    expect(page.locator('#toast')).not_to_contain_text('新增 1 篇')
+    expect(page.locator('#importNotice')).to_be_visible()
+    expect(page.locator('#importNotice')).to_contain_text('已导入 1 篇文献')
     expect(opener).to_be_focused()
     assert len(items(page)) == before + 1
 
@@ -104,7 +106,9 @@ def share_import_check(page, files):
     action(page, 'share-repreview').click()
     expect(action(page, 'share-commit')).to_be_enabled()
     action(page, 'share-commit').click()
+    expect(page.locator('#toast')).not_to_contain_text('分享包已导入')
     expect(page.locator('#toast')).to_contain_text('跳过冲突 1 篇')
+    expect(page.locator('#importNotice')).to_contain_text('已导入 1 篇文献')
     expect(opener).to_be_focused()
     expect(page.locator('#papers')).to_contain_text('Tagged transfer fixture')
     assert len(items(page)) == before + 2
@@ -301,8 +305,9 @@ def run(page, files):
     page.goto('/')
     expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
     assert set(modules) == {'dialog.mjs', 'file-browser.mjs', 'pdf-import.mjs', 'share-import.mjs',
-                            'share-export.mjs', 'icons.mjs', 'request.mjs'}
+                            'share-export.mjs', 'icons.mjs', 'request.mjs', 'import-notice.mjs'}
     assert all(status == 200 and 'javascript' in mime for status, mime in modules.values())
+    assert 'no-store' in page.request.get('/static/features/reader/reader.mjs').headers.get('cache-control', '')
     opener = page.locator('header [data-act="import"]')
     empty_opener = page.locator('#papers [data-act="import"]')
     empty_opener.click()
@@ -317,7 +322,8 @@ def run(page, files):
     expect(empty_opener).to_be_focused()
     empty_opener.click()
     page.evaluate("history.pushState({}, '', '#organize'); window.dispatchEvent(new PopStateEvent('popstate'))")
-    expect(empty_opener).to_have_count(0)
+    expect(empty_opener).to_have_count(1)
+    expect(empty_opener).to_be_visible()
     page.keyboard.press('Escape')
     expect(opener).to_be_focused()
     page.go_back()
@@ -351,12 +357,51 @@ def run(page, files):
     expect(page.get_by_text('导入失败：PDF request retry test')).to_be_visible()
     expect(action(page, 'import-selected')).to_have_text('导入选中的 PDF（2）')
     action(page, 'import-selected').click()
-    expect(page.locator('#toast')).to_contain_text('2 篇已入库')
+    expect(page.locator('#toast')).not_to_contain_text('2 篇已入库')
+    expect(page.locator('#importNotice')).to_be_visible()
+    expect(page.locator('#importNotice')).to_contain_text('已导入 2 篇文献，书库还有 2 篇待整理')
+    expect(page.locator('#importNotice')).to_contain_text('补全信息并添加标签后')
+    expect(page.locator('#organizeCount')).to_have_text('2')
     expect(opener).to_be_focused()
     assert len(items(page)) == 2
+    page.wait_for_timeout(350)
+    expect(page.locator('#importNotice')).to_be_visible()
+
+    page.locator('#importNotice [data-act="import-continue"]').click()
+    expect(page.locator('#shareTitle')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(opener).to_be_focused()
+    expect(page.locator('#importNotice')).to_be_visible()
+    page.reload()
+    expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+    expect(page.locator('#importNotice')).to_be_visible()
+    expect(page.locator('#importNotice')).to_contain_text('已导入 2 篇文献')
+
     open_import(page, 'pdf')
+    page.get_by_role('button', name='Phase 2 fixtures').click()
+    expect(page.locator('[data-import-check]')).to_have_count(2)
+    for row in page.locator('[data-import-check]').all():
+        row.check()
+    action(page, 'import-selected').click()
+    expect(page.locator('#toast')).to_contain_text('2 篇重复跳过')
+    expect(page.locator('#importNotice')).to_contain_text('已导入 2 篇文献')
+    assert len(items(page)) == 2
+
+    open_import(page, 'pdf')
+    page.get_by_role('button', name='nested 文件夹').click()
+    action(page, 'import-folder').click()
+    expect(page.locator('#importNotice')).to_contain_text('已导入 1 篇文献，书库还有 3 篇待整理')
+    expect(page.locator('#importNotice')).not_to_contain_text('补全信息并添加标签后')
+    expect(page.locator('#organizeCount')).to_have_text('3')
+    page.locator('#importNotice [data-act="import-dismiss"]').click()
+    expect(page.locator('#importNotice')).to_be_hidden()
+    expect(page.locator('#organizeCount')).to_have_text('3')
+
+    open_import(page, 'pdf')
+    page.get_by_role('button', name='Phase 2 fixtures').click()
     action(page, 'import-folder').click()
     expect(page.locator('#toast')).to_contain_text('2 篇重复跳过')
+    expect(page.locator('#importNotice')).to_be_hidden()
     assert len(items(page)) == 3
 
     open_import(page, 'pdf')
@@ -379,11 +424,14 @@ def run(page, files):
     expect(page.locator('.importpath')).to_have_text('常用位置')
     page.keyboard.press('Escape')
     expect(opener).to_be_focused()
-    assert [r.post_data_json for r in requests if r.url.endswith('/api/import/paths')] == [
+    actual_imports = [r.post_data_json for r in requests if r.url.endswith('/api/import/paths')]
+    assert actual_imports == [
         {'paths': [str(files / 'one.pdf'), str(files / 'two.pdf')]},
         {'paths': [str(files / 'one.pdf'), str(files / 'two.pdf')]},
+        {'paths': [str(files / 'one.pdf'), str(files / 'two.pdf')]},
+        {'folder': str(files / 'nested')},
         {'folder': str(files)},
-    ]
+    ], actual_imports
     assert all(r.headers.get('x-colophon-import') == '1' for r in requests)
     assert not errors, errors
     print('PDF: first desktop, multi-select, recursive import, duplicate, retry, busy Escape, stale listing, and focus passed')
@@ -445,7 +493,8 @@ def main(run_checks=run, *, phase=2, description=__doc__, args=None):
                             raise RuntimeError(log_path.read_text(encoding='utf-8')) from error
                         sleep(0.1)
                 with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(executable_path=args.browser_path)
+                    browser = playwright.chromium.launch(executable_path=args.browser_path,
+                        args=[f'--explicitly-allowed-ports={port}'])
                     try:
                         page = browser.new_page(base_url=base_url, accept_downloads=True)
                         run_checks(page, files)

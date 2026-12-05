@@ -44,8 +44,8 @@
 .topbar {
   height:var(--bar-height);
   display:grid;
-  grid-template-columns:minmax(260px, 1fr) minmax(0, 560px) minmax(260px, 1fr);
-  gap:24px;
+  grid-template-columns:auto minmax(0, 1fr) auto;
+  gap:32px;
   padding-inline:20px;
 }
 .brand { justify-self:start; }
@@ -73,7 +73,7 @@
   border-radius:5px;
   pointer-events:none;
 }
-.topacts { justify-self:end; margin-left:0; gap:8px; }
+.topacts { justify-self:end; margin-left:0; gap:8px; min-width:0; }
 .topacts .btn { height:34px; white-space:nowrap; }
 .topacts .organize-btn { min-inline-size:calc(4em + 24px); justify-content:center; border-color:transparent; background:transparent; }
 .topacts .organize-btn:hover { background:var(--hover); }
@@ -385,13 +385,13 @@
 }
 
 @media (max-width:840px) {
-  .topbar { grid-template-columns:minmax(160px, 1fr) minmax(0, 560px) minmax(160px, 1fr); }
+  .topbar { grid-template-columns:auto minmax(0, 1fr) auto; }
 }
 
 @media (max-width:620px) {
   :root { --bar-height:58px; --paper-gutter:14px; }
   .topbar {
-    grid-template-columns:minmax(130px, 1fr) minmax(0, 560px) minmax(130px, 1fr);
+    grid-template-columns:auto minmax(0, 1fr) auto;
     gap:8px;
     padding-inline:10px;
   }

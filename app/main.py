@@ -21,6 +21,16 @@ RESOURCE = resource_root()
 WEB = RESOURCE / "web"
 DOCS = RESOURCE / "docs"
 
+
+class NoCacheStaticFiles(StaticFiles):
+    """Local desktop builds must not keep stale modules after a source update."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+        return response
+
+
 app = FastAPI(title="Colophon", version=installed_build().version)
 init_db()
 _review_conn = connect()
@@ -31,7 +41,7 @@ finally:
 
 if DOCS.is_dir():
     app.mount("/design", StaticFiles(directory=DOCS), name="design")
-app.mount("/static", StaticFiles(directory=WEB), name="static")
+app.mount("/static", NoCacheStaticFiles(directory=WEB), name="static")
 
 for router in (
     items.router,

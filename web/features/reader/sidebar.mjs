@@ -1,20 +1,34 @@
 import {createReaderTagPicker} from './tag-picker.mjs';
+import {fieldLabel} from '../metadata/fields.mjs';
+import * as Retrieval from '../../retrieval.mjs';
 
 export function createReaderSidebar({root, library, tags, storage, escapeHTML:esc,
-  getPaper, canEditNote, onLayoutChange, onHide, renderLibrary, showError, openLibrary}) {
+  getPaper, canEditNote, onLayoutChange, onHide, renderLibrary, showError, openLibrary,
+  getNextUntagged, onNextUntagged}) {
   const document = root.ownerDocument;
   const side = root.querySelector('#readerSide');
   const pane = side.querySelector('.reader-tags-pane');
   const toggleButton = root.querySelector('#readerTagsBtn');
   let visible = true;
   let noteChanged = false;
+  let taggedNotice = null;
 
   const picker = createReaderTagPicker({
     root:pane, storage, escapeHTML:esc, getPaper,
     getTagTree:library.getTagTree, findGroupDef:library.findGroup, isOnline:library.isOnline,
     createGroup:tags.createGroup, persistTag:tags.writePaperTag, toggleStar:tags.toggleStar,
     renderSide:render, renderLibrary, showError, openLibrary,
+    onTagSaved(paperId, wasUntagged, remove) {
+      const after = library.getPaper(paperId);
+      if(remove || (after && Retrieval.labelState(after) === 'untagged')) taggedNotice = null;
+      else if(wasUntagged && after && Retrieval.labelState(after) === 'tagged') taggedNotice = paperId;
+    },
   });
+
+  function resetEditor() {
+    picker.resetEditor();
+    taggedNotice = null;
+  }
 
   function render() {
     const active = document.activeElement;
@@ -39,12 +53,23 @@ export function createReaderSidebar({root, library, tags, storage, escapeHTML:es
         '" aria-label="从本文移除标签「' + esc(name) + '」" title="从本文移除"' +
         (pending.has(name) ? ' disabled' : '') + '>×</button></span>';
     }).join('');
+    const state = Retrieval.labelState(paper);
+    const missing = (paper.missing || []).map(fieldLabel);
+    const guidance = state === 'review'
+      ? '<div class="reader-review-guidance"><span>' + (missing.length ? '待补全：缺 ' + esc(missing.join(' · ')) : '元数据已齐全，等待你核对') + '</span><button class="btn" data-act="reader-complete-meta">补全元数据</button></div>'
+      : state === 'untagged' ? '<p class="reader-state-guidance">读完后加几个标签，之后更容易检索。</p>'
+      : '<p class="reader-state-guidance tagged">已添加 ' + existing.length + ' 个标签</p>';
+    const nextUntagged = taggedNotice === paper.id ? getNextUntagged() : null;
+    const completed = taggedNotice === paper.id ? '<div class="reader-tagged-next" role="status">' +
+      '<span>这篇已打标，从未打标队列移除</span><button class="btn" data-act="rt-next-untagged">' +
+      (nextUntagged ? '打开下一篇未打标' : '返回整理队列') + '</button></div>' : '';
     pane.innerHTML = '<div><div class="rs-lab">本文标签 <span class="hint">' +
       (existing.length ? existing.length + ' 个' : '') + '</span>' +
       '<button class="linkbtn sp" data-act="rt-open-lib">标签库</button>' +
       '<button class="rs-st' + (paper.starred ? ' on' : '') + '" data-act="rt-star">' +
       (paper.starred ? '★ 已标' : '☆ 标星') + '</button></div><div class="rs-tags">' +
       (tagHTML || '<span class="none">还没有标签</span>') + '</div></div>' +
+      guidance + completed +
       picker.readerTagPickerHTML(existing, pending) +
       '<section id="readerNoteSection"' + (canEditNote(paper.id) ? '' : ' hidden') + '>' +
       '<label class="rs-lab" for="readerNote">我的笔记 <span class="hint">' +
@@ -86,6 +111,13 @@ export function createReaderSidebar({root, library, tags, storage, escapeHTML:es
   }
 
   toggleButton.addEventListener('click', toggle);
+  pane.addEventListener('click', event => {
+    const action = event.target.closest('[data-act]')?.dataset.act;
+    if(action === 'rt-next-untagged'){
+      event.stopPropagation();
+      onNextUntagged();
+    }
+  });
   pane.addEventListener('input', ({target}) => {
     if (target.id !== 'readerNote') return;
     const paper = getPaper();
@@ -96,8 +128,8 @@ export function createReaderSidebar({root, library, tags, storage, escapeHTML:es
 
   return {
     render, show, toggle, syncNoteVisibility,
-    clear:() => { picker.resetEditor(); pane.replaceChildren(); },
-    resetEditor:picker.resetEditor,
+    clear:() => { picker.resetEditor(); taggedNotice = null; pane.replaceChildren(); },
+    resetEditor,
     handleEscape:picker.handleEscape,
     syncGroups:picker.syncGroups,
     rememberGroup:picker.rememberGroup,
