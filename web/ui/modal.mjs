@@ -1,10 +1,16 @@
 export function createModal(root, {workspace, reader, notice}) {
   let active = null;
+  let workspaceLocked = false;
   const nested = () => root.querySelector('dialog[open]:modal');
 
   function syncUnderlay() {
-    for (const element of workspace) element.inert = Boolean(active) || !reader.hidden;
-    reader.inert = notice.inert = Boolean(active);
+    for (const element of workspace) element.inert = workspaceLocked || Boolean(active) || !reader.hidden;
+    reader.inert = notice.inert = workspaceLocked || Boolean(active);
+  }
+
+  function lockWorkspace(locked) {
+    workspaceLocked = locked;
+    syncUnderlay();
   }
 
   function render() {
@@ -20,7 +26,7 @@ export function createModal(root, {workspace, reader, notice}) {
   });
 
   return {
-    root, render, dismiss, nested, syncUnderlay,
+    root, render, dismiss, nested, syncUnderlay, lockWorkspace,
     isOpen:panel => panel === undefined ? active !== null : active === panel,
     open(panel) {
       if (active !== panel) root.replaceChildren();

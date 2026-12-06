@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {createSearchEntry, entryTagData, filterEntryTags} from '../web/features/search/entry.mjs';
+import {createSearchEntry, entryTagData, filterEntryTags, transitionEntryToWorkspace} from '../web/features/search/entry.mjs';
+import {bindKeyboard} from '../web/ui/keyboard.mjs';
 
 const tree = {groups:[
   {id:'g1', name:'方法', tags:[{id:'a', name:'Alpha'}, {id:'b', name:' Beta '}]},
@@ -30,10 +31,24 @@ test('tag-name filtering is case-insensitive, keeps groups, and does not mutate 
   assert.equal(data.groups[0].tags.length, 2);
 });
 
-function controllerHarness(t, {hooks = {}} = {}) {
+function controllerHarness(t, {hooks = {}, reducedMotion = true} = {}) {
   const listeners = new Map();
+  const workspace = {inert:false, hidden:true};
+  const classes = new Set();
+  const titles = Object.fromEntries(['#resultsTitle', '#organizeTitle'].map(selector => [selector, {
+    focused:false, focus() { this.focused = true; },
+  }]));
+  const viewDocument = {
+    activeElement:null,
+    querySelector(selector) { return selector === '#app' ? workspace : titles[selector] || null; },
+    matchMedia:() => ({matches:reducedMotion}),
+  };
   const root = {
     hidden:true,
+    inert:false,
+    style:{},
+    classList:{add:name => classes.add(name), remove:name => classes.delete(name)},
+    ownerDocument:viewDocument,
     innerHTML:'',
     addEventListener(type, listener) { listeners.set(type, listener); },
     querySelector() { return null; },
@@ -47,13 +62,16 @@ function controllerHarness(t, {hooks = {}} = {}) {
     subscribe:() => () => {},
   };
   const previousDocument = globalThis.document;
-  globalThis.document = {activeElement:null};
+  globalThis.document = viewDocument;
   t.after(() => {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
   });
-  const entry = createSearchEntry({root, library, escapeHTML:String, hooks});
-  return {entry, root, listeners};
+  const entry = createSearchEntry({root, library, escapeHTML:String, hooks:{
+    onActiveChange(active) { root.hidden = !active; workspace.hidden = active; hooks.onActiveChange?.(active); },
+    ...hooks,
+  }});
+  return {entry, root, listeners, workspace, titles, viewDocument, classes};
 }
 
 test('entry controller declines workspace destinations without rendering an entry mode', t => {
@@ -88,7 +106,175 @@ test('keyword Enter leaves IME composition alone and submits a committed draft o
   assert.deepEqual(submissions, []);
   event.keyCode = 13;
   keydown(event);
-  await Promise.resolve();
+  await new Promise(setImmediate);
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(submissions, [{q:'needle', tagIds:[]}]);
+});
+
+test('submission renders before handoff, then focuses the results title after reduced-motion switch', async t => {
+  const calls = [];
+  const {entry, root, listeners, workspace, titles} = controllerHarness(t, {hooks:{
+    onSubmit(payload) {
+      calls.push(['submit', payload]);
+      assert.equal(entry.isActive(), true);
+    },
+    onTransitionComplete() { calls.push('complete'); },
+  }});
+  entry.show({online:true});
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  await entry.submit();
+  assert.deepEqual(calls, [['submit', {q:'needle', tagIds:[]}], 'complete']);
+  assert.equal(entry.isActive(), false);
+  assert.equal(root.hidden, true);
+  assert.equal(workspace.inert, false);
+  assert.equal(titles['#resultsTitle'].focused, true);
+});
+
+test('explicit organize uses the same handoff and focuses the organize title', async t => {
+  let organized = 0;
+  let completed = 0;
+  const {entry, root, workspace, titles} = controllerHarness(t, {hooks:{
+    onOrganize() { organized++; assert.equal(entry.isActive(), true); },
+    onTransitionComplete() { completed++; },
+  }});
+  entry.show({online:true, itemCount:1, taggedCount:0});
+  await entry.enterOrganize();
+  assert.equal(organized, 1);
+  assert.equal(completed, 1);
+  assert.equal(entry.isActive(), false);
+  assert.equal(root.inert, false);
+  assert.equal(workspace.inert, false);
+  assert.equal(titles['#organizeTitle'].focused, true);
+});
+
+test('failed commit keeps the entry available, reports the error, and never completes the handoff', async t => {
+  let completed = false;
+  const failures = [];
+  const {entry, root, listeners} = controllerHarness(t, {hooks:{
+    onSubmit() { throw new Error('render failed'); },
+    onTransitionComplete() { completed = true; },
+    onError:error => failures.push(error),
+  }});
+  entry.show({online:true});
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  assert.equal(await entry.submit(), false);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /render failed/);
+  assert.equal(entry.isActive(), true);
+  assert.equal(entry.isTransitioning(), false);
+  assert.equal(root.inert, false);
+  assert.equal(root.hidden, false);
+  assert.equal(completed, false);
+});
+
+test('view-transition handoff keeps both regions inert until it finishes', async () => {
+  const entryRoot = {inert:false, animate() {}};
+  const workspaceRoot = {inert:false};
+  let finish;
+  let update;
+  let hidden = false;
+  let prepared = false;
+  const viewDocument = {startViewTransition(callback) {
+    update = callback;
+    return {finished:new Promise(resolve => { finish = resolve; })};
+  }};
+  const pending = transitionEntryToWorkspace({entryRoot, workspaceRoot, viewDocument,
+    prepareWorkspace() { prepared = true; },
+    hide() { hidden = true; assert.equal(prepared, true); }});
+  assert.equal(entryRoot.inert, true);
+  assert.equal(workspaceRoot.inert, true);
+  update();
+  assert.equal(hidden, true);
+  assert.equal(entryRoot.inert, true);
+  assert.equal(workspaceRoot.inert, true);
+  finish();
+  await pending;
+  assert.equal(entryRoot.inert, false);
+  assert.equal(workspaceRoot.inert, false);
+});
+
+test('WAAPI fallback overlaps a visible entry and prepared workspace, then hides once', async () => {
+  const entryRoot = {inert:false, classList:{add() {}, remove() {}}};
+  const workspaceRoot = {inert:false, hidden:true};
+  const calls = [];
+  const finishAnimations = [];
+  entryRoot.animate = (frames, options) => {
+    calls.push(['entry-animate', frames, options]);
+    return {finished:new Promise(resolve => finishAnimations.push(resolve)), cancel() {}};
+  };
+  workspaceRoot.animate = frames => {
+    calls.push(['workspace-animate', frames]);
+    return {finished:new Promise(resolve => finishAnimations.push(resolve)), cancel() {}};
+  };
+  const pending = transitionEntryToWorkspace({entryRoot, workspaceRoot,
+    prepareWorkspace() { workspaceRoot.hidden = false; calls.push('prepare'); },
+    hide() { calls.push('hide'); }});
+  assert.deepEqual(calls.map(call => Array.isArray(call) ? call[0] : call), ['prepare', 'entry-animate', 'workspace-animate']);
+  assert.equal(entryRoot.inert, true);
+  assert.equal(workspaceRoot.inert, true);
+  assert.equal(workspaceRoot.hidden, false);
+  for (const finish of finishAnimations) finish();
+  await pending;
+  assert.deepEqual(calls.map(call => Array.isArray(call) ? call[0] : call), ['prepare', 'entry-animate', 'workspace-animate', 'hide']);
+});
+
+test('rejected view transition falls back without hiding twice or leaving inert state', async () => {
+  const entryRoot = {inert:false, classList:{add() {}, remove() {}}, animate() {
+    return {finished:Promise.resolve(), cancel() {}};
+  }};
+  const workspaceRoot = {inert:false, animate() {
+    return {finished:Promise.resolve(), cancel() {}};
+  }};
+  let hides = 0;
+  let prepares = 0;
+  await transitionEntryToWorkspace({entryRoot, workspaceRoot,
+    viewDocument:{startViewTransition(callback) {
+      callback();
+      return {finished:Promise.reject(new Error('transition aborted'))};
+    }},
+    prepareWorkspace() { prepares++; },
+    hide() { hides++; },
+  });
+  assert.equal(prepares, 1);
+  assert.equal(hides, 1);
+  assert.equal(entryRoot.inert, false);
+  assert.equal(workspaceRoot.inert, false);
+});
+
+test('AI restoration cannot delay focus and duplicate submissions are ignored', async t => {
+  let finishAI;
+  const aiPending = new Promise(resolve => { finishAI = resolve; });
+  const {entry, listeners, titles, workspace} = controllerHarness(t, {hooks:{
+    onTransitionComplete() { return aiPending; },
+  }});
+  entry.show({online:true});
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  const first = entry.submit();
+  assert.equal(await entry.submit(), false);
+  assert.equal(await first, true);
+  assert.equal(titles['#resultsTitle'].focused, true);
+  assert.equal(workspace.inert, false);
+  finishAI();
+});
+
+test('entry keyboard owns slash and suppresses hidden workspace shortcuts', () => {
+  const listeners = new Map();
+  const document = {activeElement:null, addEventListener(type, listener) { listeners.set(type, listener); }};
+  let focused = 0;
+  let workspaceKeys = 0;
+  bindKeyboard({document,
+    modal:{nested:() => null, isOpen:() => false},
+    reader:{isOpen:() => false}, readerQuestions:{},
+    search:{handleKey() { workspaceKeys++; return false; }},
+    listQuestions:{}, detail:{},
+    entry:{isActive:() => true, handleKey(event) {
+      if (event.key === '/') { event.preventDefault(); focused++; }
+    }},
+  });
+  const event = {key:'/', defaultPrevented:false, preventDefault() { this.defaultPrevented = true; },
+    target:{closest:() => null}};
+  listeners.get('keydown')(event);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(focused, 1);
+  assert.equal(workspaceKeys, 0);
 });

@@ -23,7 +23,7 @@ export function keepTabInside(event, scope, extraControl) {
   (target || scope.querySelector('.modal-card[tabindex]') || scope).focus({preventScroll:true});
 }
 
-export function bindKeyboard({document, modal, reader, readerQuestions, search, listQuestions, detail}) {
+export function bindKeyboard({document, modal, reader, readerQuestions, search, listQuestions, detail, entry}) {
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;
     const {key} = event;
@@ -42,6 +42,10 @@ export function bindKeyboard({document, modal, reader, readerQuestions, search, 
         event.preventDefault();
         modal.dismiss();
       }
+      return;
+    }
+    if (entry?.isActive()) {
+      entry.handleKey(event);
       return;
     }
     if (reader.isOpen()) {

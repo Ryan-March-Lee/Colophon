@@ -1,4 +1,4 @@
-export function createTransferDialog(modal, refresh) {
+export function createTransferDialog(modal, refresh, {onRefreshed} = {}) {
   const document = modal.root.ownerDocument;
 
   function restoreFocus(anchor) {
@@ -21,6 +21,7 @@ export function createTransferDialog(modal, refresh) {
       const anchor = document.activeElement;
       const focusWasOnImport = anchor?.matches('#papers [data-act="import"]');
       await refresh({committed:true});
+      onRefreshed?.();
       if (focusWasOnImport && !anchor.isConnected && !modal.isOpen() && document.activeElement === document.body) {
         restoreFocus(anchor);
       }

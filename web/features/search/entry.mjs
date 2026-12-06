@@ -32,6 +32,59 @@ export function filterEntryTags(groups, query) {
     .filter(group => group.tags.length);
 }
 
+// The destination is already rendered. Until the animation settles both regions
+// stay inert, including the View Transition callback paint.
+export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide, viewDocument = {},
+  prepareWorkspace, reducedMotion = false} = {}) {
+  entryRoot.inert = workspaceRoot.inert = true;
+  entryRoot.classList?.add('entry-transitioning');
+  workspaceRoot?.classList?.add('entry-transition-target');
+  let animations = [];
+  let switched = false;
+  let prepared = false;
+  const showWorkspace = () => {
+    if (prepared) return;
+    prepared = true;
+    prepareWorkspace?.();
+  };
+  const finish = () => {
+    if (switched) return;
+    switched = true;
+    showWorkspace();
+    hide();
+  };
+  try {
+    if (reducedMotion || typeof entryRoot.animate !== 'function') {
+      finish();
+      return;
+    }
+    if (typeof viewDocument.startViewTransition === 'function') {
+      try {
+        const transition = viewDocument.startViewTransition(finish);
+        await transition.finished;
+        return;
+      } catch (error) { /* Fall back when the browser rejects the transition. */ }
+    }
+    // WAAPI cannot snapshot a node that hide() has already removed. Reveal the
+    // rendered workspace underneath and overlap the still-visible entry first.
+    if (!switched) {
+      showWorkspace();
+      animations = [
+        entryRoot.animate([{opacity:1, transform:'translateY(0)'}, {opacity:0, transform:'translateY(-8px)'}],
+          {duration:200, easing:'ease-out', fill:'forwards'}),
+        workspaceRoot.animate([{opacity:0}, {opacity:1}], {duration:220, easing:'ease-out', fill:'forwards'}),
+      ];
+    }
+    await Promise.all(animations.map(animation => animation.finished));
+    finish();
+  } finally {
+    for (const animation of animations) animation.cancel();
+    entryRoot.classList?.remove('entry-transitioning');
+    workspaceRoot?.classList?.remove('entry-transition-target');
+    entryRoot.inert = workspaceRoot.inert = false;
+  }
+}
+
 export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   const draft = createEntryState();
   let active = false;
@@ -41,6 +94,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   let filter = '';
   let limit = PAGE_SIZE;
   let submitting = false;
+  let transitioning = false;
   let destination = {};
 
   const tagGroups = () => filterEntryTags(data.groups, filter);
@@ -200,6 +254,9 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     limit = PAGE_SIZE;
     const wasActive = active;
     active = true;
+    if (root.style) root.style.viewTransitionName = 'search-entry';
+    const workspaceRoot = (root.ownerDocument || document).querySelector?.('#app');
+    if (workspaceRoot?.style) workspaceRoot.style.viewTransitionName = 'search-workspace';
     render();
     if (!wasActive) hooks.onActiveChange?.(true);
     if (!wasActive && !root.contains(document.activeElement)) focusTitle();
@@ -215,13 +272,64 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     hooks.onActiveChange?.(false);
   }
 
-  async function submit() {
-    if (submitting) return;
-    const payload = draft.submit();
-    if (!payload) return;
+  async function enterWorkspace(commit, titleSelector) {
+    if (!active || submitting || transitioning) return false;
     submitting = true;
+    transitioning = true;
+    root.inert = true;
     updateSubmit();
-    try { await hooks.onSubmit?.(payload); } finally { submitting = false; updateSubmit(); }
+    try {
+      hooks.beforeTransition?.();
+      await commit?.();
+      const viewDocument = root.ownerDocument || document;
+      const workspaceRoot = viewDocument.querySelector('#app');
+      await transitionEntryToWorkspace({entryRoot:root, workspaceRoot, hide, viewDocument,
+        prepareWorkspace() {
+          if (workspaceRoot) workspaceRoot.hidden = false;
+        },
+        reducedMotion:viewDocument.matchMedia?.('(prefers-reduced-motion: reduce)').matches});
+      hooks.afterTransition?.();
+      // Focus is part of the visual handoff; AI history catches up independently.
+      viewDocument.querySelector(titleSelector)?.focus({preventScroll:true});
+      void hooks.onTransitionComplete?.();
+      return true;
+    } catch (error) {
+      if (active) {
+        root.inert = false;
+        refresh();
+      }
+      hooks.onError?.(error);
+      return false;
+    } finally {
+      hooks.afterTransition?.();
+      root.inert = false;
+      submitting = false;
+      transitioning = false;
+      updateSubmit();
+    }
+  }
+
+  async function submit() {
+    if (submitting) return false;
+    const payload = draft.submit();
+    if (!payload) return false;
+    return enterWorkspace(() => hooks.onSubmit?.(payload), '#resultsTitle');
+  }
+
+  function enterOrganize() {
+    return enterWorkspace(() => hooks.onOrganize?.(), '#organizeTitle');
+  }
+
+  function focusKeyword() {
+    root.querySelector('#entryKeyword')?.focus({preventScroll:true});
+  }
+
+  function handleKey(event) {
+    if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !event.target.closest('input, textarea, select, [contenteditable]')) {
+      event.preventDefault();
+      focusKeyword();
+    }
   }
 
   root.addEventListener('input', event => {
@@ -256,7 +364,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     if (!button || !active || button.disabled) return;
     const act = button.dataset.act;
     if (act === 'entry-import') await hooks.onImport?.(button);
-    else if (act === 'entry-organize') await hooks.onOrganize?.();
+    else if (act === 'entry-organize') await enterOrganize();
     else if (act === 'entry-retry') {
       button.disabled = true;
       button.textContent = '正在连接…';
@@ -289,8 +397,9 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   const unsubscribe = library.subscribe(() => refresh());
 
   return Object.freeze({
-    show, hide, refresh, focusTitle, submit,
+    show, hide, refresh, focusTitle, focusKeyword, submit, enterOrganize, handleKey,
     isActive:() => active,
+    isTransitioning:() => transitioning,
     mode:() => mode,
     getDraft:draft.get,
     destroy() { unsubscribe(); root.replaceChildren(); },

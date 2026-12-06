@@ -183,3 +183,31 @@
 @media (min-width:1280px) {
   .search-entry { padding-top:clamp(40px, 6vh, 72px); }
 }
+
+/* WAAPI fallback: overlap the live entry with the revealed, rendered workspace. */
+#searchEntry.entry-transitioning {
+  position:fixed;
+  inset:var(--bar-height) 0 0;
+  z-index:2;
+}
+#app.entry-transition-target { position:relative; z-index:1; }
+
+/* Render the workspace first, then cross-fade the two entry states. */
+::view-transition-old(search-entry) {
+  animation:entry-leave 200ms cubic-bezier(.4, 0, 1, 1) both;
+}
+::view-transition-new(search-workspace) {
+  animation:workspace-enter 220ms cubic-bezier(0, 0, .2, 1) both;
+}
+@keyframes entry-leave {
+  to { opacity:0; transform:translateY(-8px); }
+}
+@keyframes workspace-enter {
+  from { opacity:0; }
+  to { opacity:1; }
+}
+@media (prefers-reduced-motion:reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+    animation:none !important;
+  }
+}

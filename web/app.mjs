@@ -71,6 +71,8 @@ const searchWorkspace = createSearchWorkspace({library, searchModel:search, esca
   isModalOpen:dialog.isOpen,
   onFiltersToggle:syncWorkspaceFocus,
   onFilterChange() { detail.scrollToTop(); updateResults(); },
+  isEntryActive:() => entry.isActive() || entry.isTransitioning(),
+  onEntryOrganize:() => entry.isActive() ? entry.enterOrganize() : enterWorkspace({organize:true}),
   beforeWorkspaceChange() { reader.close(); detail.reset(); listQuestions.close(false); },
   beforeQueueChange:() => detail.reset(),
   onScopeChange:updateResults,
@@ -118,7 +120,7 @@ const deletion = createDeletePaperDialog({dialog, library, escapeHTML, notify, t
 const getSettings = () => model.getSettings();
 const ask = createAsk({request, getSettings, missingKey() { notify('先配置模型 Key'); settings.open('model'); }});
 const listQuestions = createListQuestions({document, request, ask, storage, getSettings, escapeHTML, notify,
-  getPaper:library.getPaper, getResults:search.matched, canFocus:() => !dialog.isOpen() && !reader.isOpen(),
+  getPaper:library.getPaper, getResults:search.matched, canFocus:() => !entry.isActive() && !dialog.isOpen() && !reader.isOpen(),
   beforeOpen:() => { if (detail.isOpen()) detail.close(); },
   onCitation(id, page) {
     detail.select(id);
@@ -131,7 +133,7 @@ const readerQuestions = createReaderQuestions({root:readerRoot, ask, getSettings
 library.subscribe(change => {
   if (change === 'groups') reader.syncGroups();
   // A note can invalidate an AI response before the reader closes and the list redraws.
-  if (change === 'patch') listQuestions.syncScope(search.matched());
+  if (change === 'patch' && !entry.isActive()) listQuestions.syncScope(search.matched());
   if (entry.isActive()) entry.refresh();
 });
 
@@ -154,7 +156,7 @@ const settings = createSettingsPanel({dialog, storage,
       else if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({preventScroll:true});
       else if (reader.isOpen()) reader.focusBody();
       else if (fromListQuestions && listQuestions.isOpen()) listQuestions.focus();
-      else $('.topacts [data-act="open-settings"]')?.focus({preventScroll:true});
+      else focusWorkspaceTitle();
     };
   },
   beforeSwitch() { tags.clearDrag(); model.leave(); },
@@ -184,7 +186,9 @@ const batch = createMetadataBatch({request, writes:metadataWrites, refreshPapers
 const previewPdf = createCleanPdfPreview({root:dialog.root, getPaper:library.getPaper, escapeHTML});
 createCleanPanel({...management, request, trackWrite:writes.track, returnToTags:settings.returnToTags, previewPdf});
 
-const transfer = {...createTransferDialog(dialog, refreshPapers), escapeHTML, isOnline:library.isOnline,
+const transfer = {...createTransferDialog(dialog, refreshPapers, {
+  onRefreshed() { if (entry.isActive() && document.activeElement === document.body) entry.focusTitle(); },
+}), escapeHTML, isOnline:library.isOnline,
   notify:message => notify(escapeHTML(message)),
 };
 const requestJSON = (url, payload) => transferJSON(request, url, payload);
@@ -202,24 +206,65 @@ createShareExport({...transfer, request, savePendingPatch:library.savePendingPat
   getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
 });
 
+const STARTUP_ENTRY_KEY = 'colophon:startup-entry';
+let startupId = null;
+
 const entry = createSearchEntry({root:$('#searchEntry'), library, escapeHTML, hooks:{
   onImport:opener => shareImport.open(opener),
   onReconnect:boot,
+  onSubmit(payload) { enterWorkspace({payload}); },
+  onOrganize() { enterWorkspace({organize:true}); },
+  async onTransitionComplete() { void restoreWorkspaceAI(); },
+  beforeTransition() { dialog.lockWorkspace(true); },
+  afterTransition() { dialog.lockWorkspace(false); },
+  onError(error) { console.error('Colophon workspace handoff failed.', error); notify('进入工作区失败，请重试'); },
   onActiveChange(active) {
     document.documentElement.dataset.entryActive = String(active);
     $('#searchEntry').hidden = !active;
     $('#app').hidden = active;
     $('.export-btn').disabled = active;
+    searchWorkspace.syncTopbar();
     dialog.syncUnderlay();
   },
 }});
+
+function consumeStartup() {
+  if (startupId) storage.setItem(STARTUP_ENTRY_KEY, startupId);
+}
+
+// Render the destination while it is still hidden; the entry controller animates
+// only after the complete result list is ready.
+function enterWorkspace({payload, organize = false} = {}) {
+  try {
+    if (payload && !search.applyStartSearch(payload)) throw new Error('Empty or stale entry submission');
+    if (payload && searchWorkspace.isOrganizing()) searchWorkspace.applyWorkspaceFromLocation(false);
+    if (organize) searchWorkspace.openOrganize();
+    consumeStartup();
+    updateResults({force:true});
+    searchWorkspace.syncTopbar();
+  } catch (error) {
+    // Keep the one-time entry available when preparing the destination fails.
+    storage.removeItem(STARTUP_ENTRY_KEY);
+    throw error;
+  }
+}
+
+async function restoreWorkspaceAI() {
+  try {
+    if (library.isOnline()) await listQuestions.restore();
+  } catch (error) { /* Unavailable history must not affect the workspace. */ }
+}
 
 function syncWorkspaceFocus() {
   $('.desk').inert = overlay.matches && (detail.isOpen() || searchWorkspace.filtersOpen());
   $('#detail').inert = overlay.matches && searchWorkspace.filtersOpen();
 }
 
-function updateResults() {
+function updateResults({force = false} = {}) {
+  if (entry.isActive() && !force) {
+    searchWorkspace.syncTopbar();
+    return;
+  }
   const papers = search.matched();
   const restoreDetailFocus = detail.reconcile(papers);
   reader.markNotesReconciled();
@@ -236,7 +281,7 @@ overlay.addEventListener('change', event => {
   if (!event.matches && searchWorkspace.filtersOpen()) searchWorkspace.setFiltersOpen(false, false);
   syncWorkspaceFocus();
 });
-bindKeyboard({document, modal:dialog, reader, readerQuestions, search:searchWorkspace, listQuestions, detail});
+bindKeyboard({document, modal:dialog, reader, readerQuestions, search:searchWorkspace, listQuestions, detail, entry});
 
 let workspaceConfirmation;
 function confirmWorkspaceStarted() {
@@ -262,15 +307,32 @@ async function start() {
   try {
     try { await library.refreshPapers(); } catch (error) { /* Keep the empty library and retry button. */ }
     if (library.isOnline()) await library.refreshGroups();
-    // Restore the conversation after the URL selects the initial list, including a direct #organize link.
-    searchWorkspace.applyWorkspaceFromLocation(false);
-    if (library.isOnline()) {
-      await model.load();
-      await listQuestions.restore();
+    try {
+      const response = await request('/api/health');
+      if (response.ok) startupId = (await response.json()).startupId || null;
+    } catch (error) { startupId = null; }
+    if (library.isOnline()) await model.load();
+
+    const organizing = location.hash === '#organize';
+    const startupConsumed = Boolean(startupId && storage.getItem(STARTUP_ENTRY_KEY) === startupId);
+    if (organizing) {
+      consumeStartup();
+      searchWorkspace.applyWorkspaceFromLocation(false);
     }
-    updateResults();
+    let entered = false;
+    try {
+      entered = entry.show({online:library.isOnline() && Boolean(startupId), organize:organizing, startupConsumed});
+    } catch (error) {
+      // The entry is an enhancement: a rendering failure must not block startup.
+      console.error('Colophon search entry failed.', error);
+      entry.hide();
+    }
+    if (!entered) {
+      updateResults();
+      await restoreWorkspaceAI();
+    }
     if (library.isOnline()) confirmWorkspaceStarted();
-    else notify('连不上本地服务，请确认 run.py 还在运行，然后刷新页面');
+    else if (!entered) notify('连不上本地服务，请确认 run.py 还在运行，然后刷新页面');
     document.documentElement.dataset.appStartup = 'ready';
   } catch (error) {
     document.documentElement.dataset.appStartup = 'error';

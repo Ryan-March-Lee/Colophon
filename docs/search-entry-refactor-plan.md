@@ -223,20 +223,20 @@ start()
 
 **改动点**
 
-- `web/app.mjs`
+- [x] `web/app.mjs`
   - 启动时读取 `/api/health` 的 `startupId`；
   - 使用 `colophon:startup-entry` 记录已消费的进程 id；
   - 根据规则决定进入起点页或现有工作区；
   - 起点页激活时不调用完整 `updateResults()`，不恢复列表 AI 会话；
   - 用户提交或明确进入整理后，再执行现有渲染与 AI 恢复。
-- `web/features/search/entry.mjs`
+- [x] `web/features/search/entry.mjs`
   - 提交时调用 `applyStartSearch()`；
   - 消费 startupId；
   - 触发转场；
   - 聚焦 `#resultsTitle`。
-- `web/ui/keyboard.mjs`
+- [x] `web/ui/keyboard.mjs`
   - 接入起点页键盘规则。
-- `web/app.mjs` 的焦点与 AI 回调
+- [x] `web/app.mjs` 的焦点与 AI 回调
   - `focusWorkspaceTitle` 在起点页激活时聚焦起点页标题；
   - `listQuestions.canFocus` 在起点页激活时返回 false；
   - library patch 同步 AI scope 前跳过起点页状态。

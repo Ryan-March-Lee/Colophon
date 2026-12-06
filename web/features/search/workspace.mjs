@@ -495,6 +495,11 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const el = e.target.closest('[data-act]');
     if(!el) return;
     const act = el.dataset.act;
+    if(act === 'toggle-workspace' && hooks.isEntryActive?.()){
+      hooks.onEntryOrganize?.();
+      e.stopPropagation();
+      return;
+    }
     if(act === 'toggle-workspace'){
       if(state.workspace === 'search') openOrganize();
       else if(history.state?.organizeFromSearch) history.back();
@@ -644,6 +649,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       renderList(papers, tagGroups);
     },
     updateBatchProgress, applyWorkspaceFromLocation, openOrganize, focusWorkspaceTitle, handleKey, setFiltersOpen,
+    syncTopbar() { renderOrganizeButton(); $('#search').value = searchModel.getQuery(); },
     focusSearch:() => $('#search').focus(),
     isOrganizing:() => state.workspace === 'organize',
     readerAction:() => activeScope() === 'untagged' ? 'tag-paper' : 'open-pdf',
