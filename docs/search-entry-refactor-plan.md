@@ -192,19 +192,23 @@ start()
 
 **改动点**
 
-- `web/index.html`
+- [x] `web/index.html`
   - 在顶栏后、现有 `#app` 前增加 `#searchEntry` 挂载点；
   - 加载 `features/search/entry.css`。
-- `web/features/search/entry.mjs`
+- [x] `web/features/search/entry.mjs`
   - 实现连接失败、空库导入、待整理、检索表单四种状态。
-- `web/features/search/entry.css`
+  - `show()` 只激活四种入口状态；目的地为 `workspace` 时返回 `false`，由应用层负责进入现有工作区。
+  - 中文 IME 组合态不拦截 Enter，避免阻断候选词确认。
+- [x] `web/features/search/entry.css`
   - 使用现有主题变量、纸张色、标签颜色与按钮样式；
   - 标签区独立滚动；
+  - 标题使用稳定字号与零字距，仅通过断点适配布局；
   - 320/480/620/960/1280px 响应式。
-- `web/app.mjs`
+- [x] `web/app.mjs`
   - 创建 entry controller；
   - 将 `#searchEntry` 加入 modal underlay 的 inert 管理；
-  - 起点页激活时禁用顶栏导出、隐藏顶栏搜索框。
+  - 起点页激活时禁用顶栏导出、隐藏顶栏搜索框；
+  - 导入弹窗通过显式 opener API 接收起点页按钮，关闭后归还焦点到实际触发位置。
 
 **交互验收**
 

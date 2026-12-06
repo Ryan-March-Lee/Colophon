@@ -1,0 +1,298 @@
+import {UNFILED} from '../../retrieval.mjs';
+import {tagColor} from '../../library/tag-color.mjs';
+import {createEntryState, resolveInitialDestination, validTagIds} from './entry-state.mjs';
+
+const MODE_COPY = {
+  offline:{eyebrow:'连接中断', title:'暂时连不上本地服务', description:'请确认 Colophon 的本地服务仍在运行，再重新连接。'},
+  import:{eyebrow:'开始使用', title:'把文献带进 Colophon', description:'书库还是空的。先导入 PDF 或分享包，再开始检索与整理。'},
+  organize:{eyebrow:'先整理书库', title:'文献已导入，还没有可检索内容', description:'先补全元数据并打上标签。整理完成后，这里会出现标签与关键词检索。'},
+  search:{eyebrow:'检索起点', title:'从关心的标签开始', description:'选择一个或多个标签，或输入关键词。多个标签之间按 AND 组合。'},
+};
+const PAGE_SIZE = 80;
+
+// Absolute counts over all tagged papers, matching the homepage rather than /api/tags' whole-library count.
+export function entryTagData(tagTree, papers) {
+  const tagged = papers.filter(paper => !paper.needsReview && (paper.topicIds?.length || paper.tags?.topic?.length));
+  const counts = new Map();
+  for (const paper of tagged) {
+    for (const id of new Set(paper.topicIds || [])) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const groups = tagTree.groups.map(group => ({
+    ...group,
+    tags:group.tags.map(tag => ({...tag, count:counts.get(tag.id) || 0})),
+  })).filter(group => group.tags.length);
+  if (tagTree.unfiled.length) groups.push({id:UNFILED, name:'未分组', tags:tagTree.unfiled.map(tag => ({...tag, count:counts.get(tag.id) || 0}))});
+  return {groups, taggedCount:tagged.length};
+}
+
+export function filterEntryTags(groups, query) {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return groups;
+  return groups.map(group => ({...group, tags:group.tags.filter(tag => tag.name.toLocaleLowerCase().includes(needle))}))
+    .filter(group => group.tags.length);
+}
+
+export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
+  const draft = createEntryState();
+  let active = false;
+  let mode = null;
+  let data = {groups:[], taggedCount:0};
+  let itemCount = 0;
+  let filter = '';
+  let limit = PAGE_SIZE;
+  let submitting = false;
+  let destination = {};
+
+  const tagGroups = () => filterEntryTags(data.groups, filter);
+  const findTag = id => {
+    for (const group of data.groups) {
+      const tag = group.tags.find(entry => entry.id === id);
+      if (tag) return {group, tag};
+    }
+    return null;
+  };
+  const countAll = () => data.groups.reduce((sum, group) => sum + group.tags.length, 0);
+
+  function preserveView() {
+    const focused = document.activeElement;
+    const focusKey = focused?.closest('#searchEntry') ? focused.dataset.entryFocus || focused.id : null;
+    const keyword = root.querySelector('#entryKeyword');
+    const tagFilter = root.querySelector('#entryTagFilter');
+    const scroller = root.querySelector('.entry-tag-scroll');
+    return {
+      focusKey,
+      values:{keyword:keyword?.value, filter:tagFilter?.value},
+      selection:focused && (focused === keyword || focused === tagFilter) ? [focused.selectionStart, focused.selectionEnd] : null,
+      scroll:scroller?.scrollTop || 0,
+    };
+  }
+
+  function restoreView(saved) {
+    const target = saved.focusKey ? root.querySelector('[data-entry-focus="' + CSS.escape(saved.focusKey) + '"]') : null;
+    if (target) {
+      if (saved.values.keyword != null && target.id === 'entryKeyword') target.value = saved.values.keyword;
+      if (saved.values.filter != null && target.id === 'entryTagFilter') target.value = saved.values.filter;
+      target.focus({preventScroll:true});
+      if (saved.selection && typeof target.setSelectionRange === 'function') target.setSelectionRange(...saved.selection);
+    }
+    const scroller = root.querySelector('.entry-tag-scroll');
+    if (scroller) scroller.scrollTop = saved.scroll;
+  }
+
+  function renderShell() {
+    const copy = MODE_COPY[mode];
+    const searchable = mode === 'search';
+    root.innerHTML = '<section class="search-entry' + (searchable ? ' is-search' : ' is-guidance') + '" aria-labelledby="entryTitle">' +
+      '<header class="entry-heading"><p class="entry-eyebrow">' + copy.eyebrow + '</p>' +
+        '<h1 id="entryTitle" tabindex="-1" data-entry-focus="title">' + copy.title + '</h1>' +
+        '<p class="entry-description">' + copy.description + '</p>' +
+        (searchable ? '<p class="entry-total">' + esc(data.taggedCount) + ' 篇已打标文献可供检索</p>' : '') + '</header>' +
+      (searchable ? '<form class="entry-search-form" data-entry-form>' +
+        '<div class="entry-keyword-row"><label class="entry-visually-hidden" for="entryKeyword">关键词</label>' +
+          '<input id="entryKeyword" data-entry-focus="keyword" type="search" autocomplete="off" placeholder="标题、摘要、作者…（可选）" aria-describedby="entryKeywordHint" value="' + esc(draft.get().q) + '">' +
+          '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button></div>' +
+        '<p id="entryKeywordHint" class="entry-hint">只输入关键词也可以检索；关键词与标签需同时满足。</p></form>' +
+        '<section class="entry-tags" aria-label="标签选择">' +
+          '<div class="entry-section-head"><h2>标签</h2><span class="entry-hint">可多选，固定 AND</span></div>' +
+          '<div class="entry-tray" id="entryTray" aria-label="已选标签"></div>' +
+          '<label class="entry-visually-hidden" for="entryTagFilter">按名称筛选标签</label>' +
+          '<input id="entryTagFilter" class="entry-tag-filter" data-entry-focus="tag-filter" type="search" autocomplete="off" placeholder="按名称筛选标签" value="' + esc(filter) + '">' +
+          '<div class="entry-tag-scroll" data-entry-scroll><div class="entry-tag-results" id="entryTagResults"></div></div>' +
+          '<div class="entry-tag-foot"><span id="entryTagStatus" role="status"></span>' +
+            '<button class="btn tiny entry-more" type="button" data-act="entry-more" data-entry-focus="more">显示更多</button></div>' +
+        '</section>' : '<div class="entry-guidance-actions">' +
+          (mode === 'offline' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
+            mode === 'import' ? '<button class="btn primary" type="button" data-act="entry-import" data-entry-focus="import">导入文献</button>' :
+              '<button class="btn primary" type="button" data-act="entry-organize" data-entry-focus="organize">开始整理</button>') +
+        '</div>') + '</section>';
+  }
+
+  function renderTray() {
+    const tray = root.querySelector('#entryTray');
+    if (!tray) return;
+    const ids = draft.get().tagIds;
+    tray.hidden = !ids.length;
+    tray.innerHTML = '<span class="entry-tray-label">已选</span>' + ids.map(id => {
+      const hit = findTag(id);
+      const tag = hit?.tag;
+      return '<button class="tag entry-selected-tag" type="button" data-act="entry-remove-tag" data-id="' + esc(id) + '"' +
+        ' style="--c:' + tagColor(hit?.group, tag) + '" data-entry-focus="remove-' + esc(id) + '"' +
+        ' aria-label="移除标签「' + esc(tag?.name || id) + '」" title="移除标签"><span>' + esc(tag?.name || id) + '</span><span aria-hidden="true">×</span></button>';
+    }).join('');
+  }
+
+  function renderTagOptions() {
+    const container = root.querySelector('#entryTagResults');
+    if (!container) return;
+    const groups = tagGroups();
+    const selected = new Set(draft.get().tagIds);
+    let remaining = limit;
+    let total = 0;
+    const rendered = groups.map(group => {
+      const tags = group.tags.slice(0, remaining);
+      remaining -= tags.length;
+      total += group.tags.length;
+      return {group, tags};
+    }).filter(entry => entry.tags.length);
+    container.innerHTML = rendered.length ? rendered.map(({group, tags}) => {
+      const color = tagColor(group);
+      return '<section class="entry-tag-group" style="--gc:' + color + '"><h3 title="' + esc(group.name) + '">' + esc(group.name) + '</h3>' +
+        '<div class="entry-tag-options">' + tags.map(tag => {
+          const id = esc(tag.id);
+          const pressed = selected.has(tag.id);
+          return '<button class="entry-tag-option" type="button" data-act="entry-tag" data-id="' + id + '"' +
+            ' data-entry-focus="tag-' + id + '" aria-pressed="' + pressed + '" title="' + esc(tag.name + ' · ' + tag.count + ' 篇') + '">' +
+            '<span class="entry-tag-name">' + esc(tag.name) + '</span><span class="entry-tag-count">' + tag.count + '</span></button>';
+        }).join('') + '</div></section>';
+    }).join('') : '<p class="entry-no-tags">没有匹配的标签。</p>';
+    const status = root.querySelector('#entryTagStatus');
+    const more = root.querySelector('.entry-more');
+    const shown = rendered.reduce((sum, entry) => sum + entry.tags.length, 0);
+    status.textContent = filter.trim() ? '匹配 ' + total + ' 个标签，已显示 ' + shown + ' 个' : '共 ' + countAll() + ' 个标签，已显示 ' + shown + ' 个';
+    more.hidden = shown >= total;
+  }
+
+  function updateSubmit() {
+    const button = root.querySelector('.entry-submit');
+    if (button) button.disabled = submitting || !draft.canSubmit();
+  }
+
+  function render() {
+    if (!active || !mode) return;
+    const saved = preserveView();
+    renderShell();
+    renderTray();
+    renderTagOptions();
+    updateSubmit();
+    restoreView(saved);
+    if (!root.contains(document.activeElement)) focusTitle();
+  }
+
+  function refresh() {
+    if (!active) return;
+    const papers = library.getPapers();
+    const tagged = entryTagData(library.getTagTree(), papers);
+    data = tagged;
+    itemCount = papers.length;
+    mode = resolveInitialDestination({online:library.isOnline(), ...destination, itemCount, taggedCount:tagged.taggedCount});
+    draft.prune(validTagIds(library.getTagTree()));
+    render();
+  }
+
+  function focusTitle() {
+    root.querySelector('#entryTitle')?.focus({preventScroll:true});
+  }
+
+  // Only entry modes render here. A workspace destination belongs to app routing.
+  function show(next = {}) {
+    const papers = library.getPapers();
+    const tagged = entryTagData(library.getTagTree(), papers);
+    data = tagged;
+    itemCount = next.itemCount ?? papers.length;
+    destination = {organize:next.organize, startupConsumed:next.startupConsumed};
+    mode = resolveInitialDestination({online:next.online ?? library.isOnline(), ...destination, itemCount, taggedCount:next.taggedCount ?? tagged.taggedCount});
+    if (mode === 'workspace') {
+      mode = null;
+      hide();
+      return false;
+    }
+    draft.prune(validTagIds(library.getTagTree()));
+    limit = PAGE_SIZE;
+    const wasActive = active;
+    active = true;
+    render();
+    if (!wasActive) hooks.onActiveChange?.(true);
+    if (!wasActive && !root.contains(document.activeElement)) focusTitle();
+    return true;
+  }
+
+  function hide() {
+    if (!active) return;
+    active = false;
+    mode = null;
+    root.hidden = true;
+    root.replaceChildren();
+    hooks.onActiveChange?.(false);
+  }
+
+  async function submit() {
+    if (submitting) return;
+    const payload = draft.submit();
+    if (!payload) return;
+    submitting = true;
+    updateSubmit();
+    try { await hooks.onSubmit?.(payload); } finally { submitting = false; updateSubmit(); }
+  }
+
+  root.addEventListener('input', event => {
+    if (!active) return;
+    if (event.target.id === 'entryKeyword') {
+      draft.setKeyword(event.target.value);
+      updateSubmit();
+    } else if (event.target.id === 'entryTagFilter') {
+      filter = event.target.value;
+      limit = PAGE_SIZE;
+      // Replace only the result list: never rebuild the input while the user types.
+      renderTagOptions();
+    }
+  });
+
+  root.addEventListener('keydown', event => {
+    if (event.target.id !== 'entryKeyword' || event.key !== 'Enter') return;
+    // Let the browser confirm IME candidates; only a committed Enter submits.
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    submit();
+  });
+
+  root.addEventListener('submit', event => {
+    if (!event.target.matches('[data-entry-form]')) return;
+    event.preventDefault();
+    submit();
+  });
+
+  root.addEventListener('click', async event => {
+    const button = event.target.closest('[data-act]');
+    if (!button || !active || button.disabled) return;
+    const act = button.dataset.act;
+    if (act === 'entry-import') await hooks.onImport?.(button);
+    else if (act === 'entry-organize') await hooks.onOrganize?.();
+    else if (act === 'entry-retry') {
+      button.disabled = true;
+      button.textContent = '正在连接…';
+      try { await hooks.onReconnect?.(); } finally { refresh(); }
+    } else if (act === 'entry-tag') {
+      draft.toggleTag(button.dataset.id);
+      button.setAttribute('aria-pressed', String(draft.get().tagIds.includes(button.dataset.id)));
+      renderTray();
+      updateSubmit();
+    } else if (act === 'entry-remove-tag') {
+      const id = button.dataset.id;
+      draft.removeTag(id);
+      renderTray();
+      root.querySelector('[data-act="entry-tag"][data-id="' + CSS.escape(id) + '"]')?.setAttribute('aria-pressed', 'false');
+      updateSubmit();
+      const option = root.querySelector('[data-act="entry-tag"][data-id="' + CSS.escape(id) + '"]');
+      if (option) option.focus({preventScroll:true});
+      else root.querySelector('#entryTagFilter')?.focus({preventScroll:true});
+    } else if (act === 'entry-more') {
+      const previousCount = root.querySelectorAll('.entry-tag-option').length;
+      limit += PAGE_SIZE;
+      renderTagOptions();
+      const more = root.querySelector('[data-act="entry-more"]');
+      if (!more.hidden) more.focus({preventScroll:true});
+      else root.querySelectorAll('.entry-tag-option')[previousCount]?.focus({preventScroll:true});
+    } else return;
+    event.stopPropagation();
+  });
+
+  const unsubscribe = library.subscribe(() => refresh());
+
+  return Object.freeze({
+    show, hide, refresh, focusTitle, submit,
+    isActive:() => active,
+    mode:() => mode,
+    getDraft:draft.get,
+    destroy() { unsubscribe(); root.replaceChildren(); },
+  });
+}

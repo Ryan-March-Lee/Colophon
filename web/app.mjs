@@ -20,6 +20,7 @@ import {createManagementWrites} from './library/management-writes.mjs';
 import {createTagLibrary} from './library/tags.mjs';
 import {createSearchModel, SCOPE_LABELS, sortPapers} from './features/search/model.mjs';
 import {createSearchWorkspace} from './features/search/workspace.mjs';
+import {createSearchEntry} from './features/search/entry.mjs';
 import {createDetailPanel} from './features/detail/panel.mjs';
 import {createDeletePaperDialog} from './features/detail/delete-paper.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
@@ -41,12 +42,12 @@ const notify = createToast($('#toast'));
 const readerRoot = $('#reader');
 const overlay = window.matchMedia('(max-width:960px)');
 const syncNotice = $('#library-sync');
-const dialog = createModal($('#modal'), {workspace:[$('.topbar'), $('#app')], reader:readerRoot, notice:syncNotice});
+const dialog = createModal($('#modal'), {workspace:[$('.topbar'), $('#app'), $('#searchEntry')], reader:readerRoot, notice:syncNotice});
 const library = createLibrary({request, onSaveError:() => notify('保存失败，改动只在本页')});
 const writes = createManagementWrites(library.flushPendingWrites);
 const tagLibrary = createTagLibrary({request, library});
 const search = createSearchModel({library});
-const focusWorkspaceTitle = () => searchWorkspace.focusWorkspaceTitle();
+const focusWorkspaceTitle = () => entry.isActive() ? entry.focusTitle() : searchWorkspace.focusWorkspaceTitle();
 const renderReader = () => { if (reader.isOpen()) reader.renderSidebar(); };
 const {refresh:refreshPapers} = createLibrarySync({library, notice:syncNotice, notify,
   onRefresh() { updateResults(); renderReader(); },
@@ -131,6 +132,7 @@ library.subscribe(change => {
   if (change === 'groups') reader.syncGroups();
   // A note can invalidate an AI response before the reader closes and the list redraws.
   if (change === 'patch') listQuestions.syncScope(search.matched());
+  if (entry.isActive()) entry.refresh();
 });
 
 const desktop = createDesktopBridge(window);
@@ -195,10 +197,22 @@ const importNotice = createImportNotice({root:$('#importNotice'), escapeHTML,
   storageWindow:window,
 });
 const pdfImport = createPdfImport({...transfer, browser, requestJSON, onImported:data => importNotice.show(data)});
-createShareImport({...transfer, browser, pdfImport, requestJSON, onImported:data => importNotice.show(data)});
+const shareImport = createShareImport({...transfer, browser, pdfImport, requestJSON, onImported:data => importNotice.show(data)});
 createShareExport({...transfer, request, savePendingPatch:library.savePendingPatch,
   getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
 });
+
+const entry = createSearchEntry({root:$('#searchEntry'), library, escapeHTML, hooks:{
+  onImport:opener => shareImport.open(opener),
+  onReconnect:boot,
+  onActiveChange(active) {
+    document.documentElement.dataset.entryActive = String(active);
+    $('#searchEntry').hidden = !active;
+    $('#app').hidden = active;
+    $('.export-btn').disabled = active;
+    dialog.syncUnderlay();
+  },
+}});
 
 function syncWorkspaceFocus() {
   $('.desk').inert = overlay.matches && (detail.isOpen() || searchWorkspace.filtersOpen());
