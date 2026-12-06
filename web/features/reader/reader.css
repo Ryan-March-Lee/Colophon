@@ -28,7 +28,6 @@
   }
   .rside[hidden]{display:none}
   .reader-tags-pane{flex:1;min-height:0;overflow-y:auto;padding:13px 14px 20px;display:flex;flex-direction:column;gap:11px}
-  .rside .rs-now{font-size:10.5px;color:var(--muted-2);font-variant-numeric:tabular-nums}
   .rs-lab{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:600;display:flex;align-items:center;gap:6px}
   .rs-lab .hint{letter-spacing:0;text-transform:none;font-weight:400;color:var(--muted-2);font-size:9.5px}
   .rs-lab .sp{margin-left:auto}
@@ -90,6 +89,9 @@
     .rpage{min-width:39px;font-size:10px}
     .rz{min-width:42px}
     .rtop .rtagbtn{padding-inline:4px;font-size:10px}
+  }
+  @media (max-width:360px){
+    .rtop{gap:0;padding-inline:0}
   }
   /* 窄屏：打标签栏覆盖整个阅读区，而不是挤窄 PDF */
   @media (max-width:900px){

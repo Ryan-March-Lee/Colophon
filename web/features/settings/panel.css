@@ -1,7 +1,4 @@
   .setnote{font-size:11px;color:var(--muted-2);line-height:1.65;margin:12px 0 0}
-  .keyrow{display:flex;gap:6px}
-  .keyrow .textinput{flex:1}
-
 .modal-card.settings-card {
   width:min(760px,100%); height:520px; max-height:100%; padding:0; overflow:hidden;
   display:flex; flex-direction:column;

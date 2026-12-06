@@ -9,12 +9,7 @@
   .scope-txt{font-size:11.5px;line-height:1.45;color:var(--ink)}
   .scope-txt b{font-weight:650}
   .scope-txt span{display:block;font-size:10px;color:var(--muted);margin-top:1px}
-  .scopebar .btn{margin-left:auto;flex:none}
-  .scopebar.warn{background:color-mix(in srgb,var(--warn) 8%,var(--panel));border-color:color-mix(in srgb,var(--warn) 42%,transparent)}
-  .scopebar.warn .lockic{color:var(--warn)}
-  .scope-txt em{font-style:normal;color:var(--warn);font-weight:600}
   .scope-acts{display:flex;gap:6px;margin-left:auto;flex:none}
-  .scope-link{background:none;border:0;color:var(--accent);font:inherit;font-size:11px;cursor:pointer;padding:0;text-decoration:underline;text-underline-offset:2px}
   .cite .cp{margin-left:5px;color:var(--muted-2);font-size:10px}
   .msg .aierr{color:var(--warn)}
   .nokey{display:flex;align-items:center;gap:10px;justify-content:space-between;border:1px dashed color-mix(in srgb,var(--warn) 40%,transparent);background:color-mix(in srgb,var(--warn) 7%,var(--panel));border-radius:10px;padding:9px 11px}

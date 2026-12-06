@@ -258,8 +258,6 @@ start()
   - 增加检索起点页及四种状态。
 - 更新 `README.md`
   - 修改启动与检索描述。
-- 更新 `docs/frontend-refactor-baseline.md`
-  - 记录新的首次启动行为，保留旧基线作为历史。
 
 **验收命令**
 
