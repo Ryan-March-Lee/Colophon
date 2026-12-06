@@ -158,21 +158,23 @@ start()
 
 **改动点**
 
-- `app/main.py`
+- [x] `app/main.py`
   - 模块加载时生成一次 `STARTUP_ID`；
   - `/api/health` 增加 `startupId` 字段；
   - 不修改现有字段，不提升 `API_REVISION`。
-- `web/features/search/entry-state.mjs`
-  - 实现草稿、提交载荷、有效 id 裁剪与目的地判定。
-- `web/features/search/model.mjs`
+- [x] `web/features/search/entry-state.mjs`
+  - 实现草稿、提交载荷、有效 id 裁剪与目的地判定；
+  - 草稿持有当前有效标签集合，`addTag()` 拒绝无效 id，`prune()` 同步更新集合与草稿；
+  - `canSubmit()` 与 `submit()` 共用有效提交规则，避免按钮可提交但提交被拒绝。
+- [x] `web/features/search/model.mjs`
   - 实现 `applyStartSearch()`。
-- `web/features/search/tag-query.mjs`
+- [x] `web/features/search/tag-query.mjs`
   - 实现原子 `replace()`。
-- `tests/test_startup.py`
+- [x] `tests/test_startup.py`
   - 同一进程多次读取 health，`startupId` 稳定且非空。
-- `tests/entry_state.test.mjs`
+- [x] `tests/entry_state.test.mjs`
   - 覆盖纯状态规则。
-- `tests/search_model.test.mjs`
+- [x] `tests/search_model.test.mjs`
   - 覆盖原子提交与旧条件清理。
 
 **关键验收**
@@ -181,6 +183,8 @@ start()
 - 旧年份、星标、作者、单位、期刊、OR、排除条件全部清除。
 - review/untagged 草稿不受影响。
 - 无效标签 id 被忽略，输入对象不被修改。
+- 草稿拒绝新增无效 id；有效集合变化后，可提交状态与实际提交结果一致。
+- 查询整体替换时去除重复 id，交叉标签固定排除优先，且只触发一次变更通知。
 - 连续两次起始检索不会继承第一次条件。
 - 现有检索对拍 633 项断言保持通过。
 

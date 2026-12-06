@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,6 +22,8 @@ from . import repo
 RESOURCE = resource_root()
 WEB = RESOURCE / "web"
 DOCS = RESOURCE / "docs"
+# One identity per service process; unlike browser storage this survives WebView restarts.
+STARTUP_ID = uuid4().hex
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -77,4 +81,5 @@ def favicon() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "app": "Colophon", "version": app.version, "apiRevision": API_REVISION}
+    return {"ok": True, "app": "Colophon", "version": app.version, "apiRevision": API_REVISION,
+            "startupId": STARTUP_ID}

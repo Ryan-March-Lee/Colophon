@@ -33,6 +33,22 @@ export function createTagQuery(onMutation = () => {}) {
       query = {op:'and', include:[], exclude:[]};
       onMutation();
     },
+    replace(next, targetId) {
+      if (!next || typeof next !== 'object') {
+        const replace = ids => [...new Set(ids.map(tagId => tagId === next ? targetId : tagId))];
+        query.exclude = replace(query.exclude);
+        query.include = replace(query.include).filter(tagId => !query.exclude.includes(tagId));
+      } else {
+        const exclude = [...new Set(Array.isArray(next.exclude) ? next.exclude : [])];
+        const excluded = new Set(exclude);
+        query = {
+          op:next.op === 'or' ? 'or' : 'and',
+          include:[...new Set((Array.isArray(next.include) ? next.include : []).filter(id => !excluded.has(id)))],
+          exclude,
+        };
+      }
+      onMutation();
+    },
     retain(validIds) {
       query.include = query.include.filter(id => validIds.has(id));
       query.exclude = query.exclude.filter(id => validIds.has(id));
@@ -45,12 +61,6 @@ export function createTagQuery(onMutation = () => {}) {
     },
     removeFrom(field, id) {
       query[field] = query[field].filter(tagId => tagId !== id);
-      onMutation();
-    },
-    replace(id, targetId) {
-      const replace = ids => [...new Set(ids.map(tagId => tagId === id ? targetId : tagId))];
-      query.exclude = replace(query.exclude);
-      query.include = replace(query.include).filter(tagId => !query.exclude.includes(tagId));
       onMutation();
     },
     bindEvents(root, {onChange, getElementById = id => document.getElementById(id)}) {

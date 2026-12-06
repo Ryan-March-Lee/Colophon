@@ -1,6 +1,7 @@
 import * as Retrieval from '../../retrieval.mjs';
 import {parseFilterYear, parseFilterYearRange} from './year-filter.mjs';
 import {createTagQuery} from './tag-query.mjs';
+import {buildEntrySubmission, validTagIds} from './entry-state.mjs';
 
 export const METADATA_FACETS = [
   {key:'year', label:'年份'}, {key:'author', label:'作者'},
@@ -181,6 +182,16 @@ export function createSearchModel({library}) {
         });
       }
       invalidate();
+    },
+    applyStartSearch(payload) {
+      const submission = buildEntrySubmission(payload, validTagIds(library.getTagTree()));
+      if (!submission) return false;
+      // Assignment is synchronous: subscribers observe one complete query and one invalidation.
+      scope = 'tagged';
+      drafts.tagged = emptyDraft();
+      drafts.tagged.q = submission.q;
+      tagQuery.replace({op:'and', include:submission.tagIds, exclude:[]});
+      return true;
     },
     clear() {
       drafts[scope] = emptyDraft();
