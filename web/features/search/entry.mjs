@@ -229,6 +229,13 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     data = tagged;
     itemCount = papers.length;
     mode = resolveInitialDestination({online:library.isOnline(), ...destination, itemCount, taggedCount:tagged.taggedCount});
+    // A background read can finish after boot has already selected the workspace
+    // (for example when reconnecting an already-consumed startup). Never render
+    // the synthetic workspace destination as an entry mode.
+    if (mode === 'workspace') {
+      hide();
+      return;
+    }
     draft.prune(validTagIds(library.getTagTree()));
     render();
   }

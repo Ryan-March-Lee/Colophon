@@ -9,7 +9,7 @@ from threading import Event, Thread
 import pymupdf
 from playwright.sync_api import expect
 
-from phase2_transfer_browser import fixtures, items, main
+from phase2_transfer_browser import complete_entry_search, fixtures, items, main
 
 
 @contextmanager
@@ -397,6 +397,7 @@ def run(page, files):
     ids = seed(page, files)
     page.goto('/')
     ready(page)
+    complete_entry_search(page)
     check_reader_focus(page, ids)
     with fake_model() as (base_url, release):
         result = page.request.put('/api/settings/ai', data={'baseUrl': base_url, 'model': 'fixture', 'apiKey': 'fixture-key'})

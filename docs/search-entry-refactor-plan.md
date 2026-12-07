@@ -254,18 +254,19 @@ start()
 
 **改动点**
 
-- 新增 `tests/phase7_search_entry_browser.py`，复用 phase 2 的临时书库与 Playwright 启动器。
-- 调整 phase 2–6 浏览器脚本：
-  - 需要首页时显式调用“完成一次起始检索”辅助函数；
-  - 不通过全局自动跳过来掩盖起点页缺陷；
-  - 已消费 startupId 的 reload 继续沿用原首页回归。
-- 更新 `docs/retrieval-model.md`
-  - 区分“起点页不允许双空”与“首页内部允许空条件浏览”；
-  - 补充入口状态、计数口径、一次性规则。
-- 更新 `docs/ui-inventory.md`
-  - 增加检索起点页及四种状态。
-- 更新 `README.md`
-  - 修改启动与检索描述。
+- [x] 新增 `tests/phase7_search_entry_browser.py`，复用 phase 2 的临时书库与 Playwright 启动器。
+- [x] 调整 phase 2–6 浏览器脚本：
+  - [x] 需要首页时显式调用“完成一次起始检索”辅助函数；
+  - [x] 不通过全局自动跳过来掩盖起点页缺陷；
+  - [x] 已消费 startupId 的 reload 继续沿用原首页回归。
+- [x] 已消费启动资格后的离线重连，恢复首页时聚焦结果标题，避免移除重试按钮后丢失键盘焦点。
+- [x] 更新 `docs/retrieval-model.md`
+  - [x] 区分“起点页不允许双空”与“首页内部允许空条件浏览”；
+  - [x] 补充入口状态、计数口径、一次性规则。
+- [x] 更新 `docs/ui-inventory.md`
+  - [x] 增加检索起点页及四种状态。
+- [x] 更新 `README.md`
+  - [x] 修改启动与检索描述。
 
 **验收命令**
 
@@ -279,6 +280,8 @@ python tests/phase4_reader_browser.py
 python tests/phase5_management_browser.py
 python tests/phase6_delivery_browser.py
 ```
+
+**验收结果（2026-12-07）**：Python 113 项、Node 75 项、检索对拍 633 项断言通过；phase 2–7 浏览器回归均通过。本机 Playwright 未下载内置 Chromium，浏览器命令使用 `--browser-path "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"`。阶段 6 重连回归发现并修复了已消费启动资格后后台标签刷新误渲染 `workspace` 模式的问题；审查阶段又补齐了重连恢复首页时的结果标题焦点交接。入口状态由 Node 回归覆盖，焦点交接由 phase 6/7 浏览器回归覆盖。
 
 ## 5. 浏览器测试矩阵
 

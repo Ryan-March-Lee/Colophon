@@ -32,6 +32,51 @@ def open_import(page, kind):
     page.locator(f'[data-act="share-browse"][data-kind="{kind}"]').click()
 
 
+def complete_entry_search(page, keyword=None):
+    """Explicitly leave the startup entry; never bypass its real submit path."""
+    entry = page.locator('#searchEntry')
+    if entry.is_hidden():
+        return
+    expect(entry).to_be_visible()
+    expect(page.locator('#entryKeyword')).to_be_visible()
+    if page.locator('.entry-submit').is_disabled():
+        if keyword is None:
+            tagged = [paper for paper in items(page) if not paper.get('needsReview') and paper.get('topicIds')]
+            assert tagged, 'Expected tagged fixtures for the startup search'
+            words = [paper['title'].split() for paper in tagged]
+            keyword = []
+            for parts in zip(*words):
+                if len(set(parts)) != 1:
+                    break
+                keyword.append(parts[0])
+            keyword = ' '.join(keyword) or tagged[0]['title']
+        page.locator('#entryKeyword').fill(keyword)
+    page.locator('.entry-submit').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(entry).to_be_hidden()
+
+
+def enter_workspace(page, *, allow_empty=False):
+    """Enter the existing search workspace through explicit UI actions."""
+    entry = page.locator('#searchEntry')
+    if not entry.is_hidden():
+        organize = page.locator('#searchEntry [data-act="entry-organize"]')
+        if organize.count():
+            organize.click()
+        elif page.locator('#entryKeyword').count():
+            complete_entry_search(page)
+        else:
+            page.locator('header [data-act="toggle-workspace"]').click()
+    if page.locator('#organizeTitle').is_visible():
+        page.locator('header [data-act="toggle-workspace"]').click()
+    if allow_empty and not page.locator('#resultsTitle').count():
+        expect(page.locator('#organizeTitle')).to_be_visible()
+        expect(page.locator('#papers')).to_contain_text('书库还是空的')
+    else:
+        expect(page.locator('#resultsTitle')).to_be_visible()
+    page.locator('#search').fill('')
+
+
 def reject_directory(page, directory):
     def matches(url):
         return '/api/fs/list?' in url and parse_qs(urlsplit(url).query).get('path') == [str(directory)]
@@ -304,6 +349,8 @@ def run(page, files):
     route_fixture_roots(page, desktop_dir, files)
     page.goto('/')
     expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+    expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
+    enter_workspace(page, allow_empty=True)
     assert set(modules) == {'dialog.mjs', 'file-browser.mjs', 'pdf-import.mjs', 'share-import.mjs',
                             'share-export.mjs', 'icons.mjs', 'request.mjs', 'import-notice.mjs'}
     assert all(status == 200 and 'javascript' in mime for status, mime in modules.values())
@@ -460,7 +507,7 @@ def route_fixture_roots(page, desktop, files, label='Phase 2 fixtures'):
     return roots
 
 
-def main(run_checks=run, *, phase=2, description=__doc__, args=None):
+def main(run_checks=run, *, phase=2, description=__doc__, args=None, server_controller=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--browser-path', help='Path to a Chromium-based browser executable (defaults to Playwright Chromium).')
     parser.add_argument('--temp-dir', type=Path, help='Parent directory for the temporary library and fixtures.')
@@ -478,26 +525,40 @@ def main(run_checks=run, *, phase=2, description=__doc__, args=None):
         env = dict(os.environ, COLOPHON_LIBRARY=str(temp / 'library'), PYTHONIOENCODING='utf-8')
         log_path = temp / 'server.log'
         with log_path.open('w', encoding='utf-8') as log:
-            server = subprocess.Popen(
-                [sys.executable, '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(port)],
-                cwd=repo, env=env, stdout=log, stderr=log,
-            )
-            try:
+            def launch_server():
+                server = subprocess.Popen(
+                    [sys.executable, '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(port)],
+                    cwd=repo, env=env, stdout=log, stderr=log,
+                )
                 deadline = monotonic() + 15
                 while True:
                     try:
                         with urlopen(base_url + '/api/items', timeout=1):
-                            break
+                            return server
                     except OSError as error:
                         if monotonic() > deadline or server.poll() is not None:
                             raise RuntimeError(log_path.read_text(encoding='utf-8')) from error
                         sleep(0.1)
+
+            server = launch_server()
+            if server_controller is not None:
+                def restart_server():
+                    nonlocal server
+                    server.terminate()
+                    server.wait(timeout=10)
+                    server = launch_server()
+                    return server
+                server_controller['restart'] = restart_server
+            try:
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(executable_path=args.browser_path,
                         args=[f'--explicitly-allowed-ports={port}'])
                     try:
                         page = browser.new_page(base_url=base_url, accept_downloads=True)
-                        run_checks(page, files)
+                        if server_controller is None:
+                            run_checks(page, files)
+                        else:
+                            run_checks(page, files, server_controller)
                     finally:
                         browser.close()
             finally:

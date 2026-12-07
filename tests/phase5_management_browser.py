@@ -4,7 +4,7 @@ import json
 
 from playwright.sync_api import expect
 
-from phase2_transfer_browser import fixtures, items, main
+from phase2_transfer_browser import enter_workspace, fixtures, items, main
 from phase4_reader_browser import action, open_pdf, ready, seed
 
 
@@ -537,6 +537,7 @@ def run(page, files):
     ids = seed(page, files)
     page.reload()
     ready(page)
+    enter_workspace(page)
     tag_checks(page, ids)
     metadata_checks(page, ids)
     guidance_checks(page, ids, files)

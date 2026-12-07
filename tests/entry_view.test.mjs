@@ -31,7 +31,7 @@ test('tag-name filtering is case-insensitive, keeps groups, and does not mutate 
   assert.equal(data.groups[0].tags.length, 2);
 });
 
-function controllerHarness(t, {hooks = {}, reducedMotion = true} = {}) {
+function controllerHarness(t, {hooks = {}, reducedMotion = true, online = true, library: libraryOverrides = {}} = {}) {
   const listeners = new Map();
   const workspace = {inert:false, hidden:true};
   const classes = new Set();
@@ -58,8 +58,9 @@ function controllerHarness(t, {hooks = {}, reducedMotion = true} = {}) {
   const library = {
     getPapers:() => papers,
     getTagTree:() => tree,
-    isOnline:() => true,
-    subscribe:() => () => {},
+    isOnline:() => online,
+    subscribe(listener) { listeners.set('library', listener); return () => listeners.delete('library'); },
+    ...libraryOverrides,
   };
   const previousDocument = globalThis.document;
   globalThis.document = viewDocument;
@@ -84,6 +85,24 @@ test('entry controller declines workspace destinations without rendering an entr
   assert.equal(root.hidden, true);
   assert.equal(root.innerHTML, '');
   assert.deepEqual(activeChanges, []);
+});
+
+test('background reconnect to an already-consumed startup hides the entry without rendering workspace mode', t => {
+  let online = false;
+  const activeChanges = [];
+  const {entry, root, listeners} = controllerHarness(t, {
+    library:{isOnline:() => online},
+    hooks:{onActiveChange:value => activeChanges.push(value)},
+  });
+  assert.equal(entry.show({online:false, startupConsumed:true}), true);
+  assert.equal(entry.mode(), 'offline');
+  online = true;
+  assert.doesNotThrow(() => listeners.get('library')());
+  assert.equal(entry.isActive(), false);
+  assert.equal(entry.mode(), null);
+  assert.equal(root.hidden, true);
+  assert.equal(root.innerHTML, '');
+  assert.deepEqual(activeChanges, [true, false]);
 });
 
 test('keyword Enter leaves IME composition alone and submits a committed draft once', async t => {

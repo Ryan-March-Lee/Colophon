@@ -4,7 +4,7 @@ import json
 
 from playwright.sync_api import expect
 
-from phase2_transfer_browser import fixtures, items, main
+from phase2_transfer_browser import complete_entry_search, enter_workspace, fixtures, items, main
 
 
 def seed(page, files):
@@ -378,6 +378,7 @@ def check_list_tag_order(page):
         test_page.route('**/api/tags', lambda route: route.fulfill(json={'groups': groups, 'unfiled': unfiled}))
         test_page.goto('/')
         expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        complete_entry_search(test_page, keyword='Tag order fixture')
         rows = [test_page.locator(f'#papers .paper[data-id="order-{i}"] .ptags .tag') for i in range(2)]
         expected = [t['name'] for t in ordered]
         group_more = test_page.locator('#filterzone [data-act="group-expand"][data-group="group-1"]')
@@ -489,6 +490,8 @@ def check_organize_empty_states(page):
         test_page.route('**/api/tags', lambda route: route.fulfill(json={'groups': [], 'unfiled': []}))
         test_page.goto('/')
         expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+        expect(test_page.locator('#entryTitle')).to_have_text('文献已导入，还没有可检索内容')
+        enter_workspace(test_page, allow_empty=True)
         expect(test_page.locator('#papers')).to_contain_text('书库还有 2 篇待整理')
         expect(test_page.locator('#papers [data-act="toggle-workspace"]')).to_be_visible()
         expect(test_page.locator('#papers [data-act="import"]')).to_be_visible()
@@ -530,6 +533,7 @@ def run(page, files):
     ids = seed(page, files)
     page.goto('/')
     expect(page.locator('html')).to_have_attribute('data-app-startup', 'ready')
+    complete_entry_search(page)
     check_topbar_layout(page)
     navigate(page)
     check_detail(page, ids)

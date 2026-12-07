@@ -18,7 +18,8 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from phase2_transfer_browser import fixtures, main as source_main, open_import, route_fixture_roots
+from phase2_transfer_browser import (complete_entry_search, enter_workspace, fixtures,
+                                    main as source_main, open_import, route_fixture_roots)
 from phase4_reader_browser import action, ask, fake_model, open_pdf, ready, seed
 
 
@@ -91,29 +92,20 @@ def check_keyboard(page, ids):
 
 
 def check_reconnect(page):
-    page.route('**/api/items', lambda route: route.fulfill(status=503), times=3)
-    page.goto('/')
+    # Offline takes priority even after this startup was consumed: reconnect from
+    # the entry, then resume the already-established workspace without a new search.
+    page.route('**/api/items', lambda route: route.fulfill(status=503), times=1)
+    page.reload()
     ready(page)
-    retry = action(page, 'reconnect', '#papers')
-    with page.expect_response('**/api/items'):
+    expect(page.locator('#entryTitle')).to_have_text('暂时连不上本地服务')
+    retry = page.locator('#searchEntry [data-act="entry-retry"]')
+    with page.expect_response('**/api/items') as response:
         retry.press('Enter')
+    assert response.value.ok
     ready(page)
-    expect(retry).to_be_focused()
-
-    def move_focus(route):
-        page.locator('#search').focus()
-        route.fallback()
-
-    page.route('**/api/items', move_focus, times=1)
-    with page.expect_response('**/api/items'):
-        retry.press('Enter')
-    ready(page)
-    expect(page.locator('#search')).to_be_focused()
-
-    with page.expect_response('**/api/items'):
-        retry.press('Enter')
-    expect(retry).to_have_count(0)
+    expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_visible()
 
 
 def check_list_settings_focus(page):
@@ -244,8 +236,6 @@ def install_checks(page, files, version):
 
 
 def run(page, files, version=None, *, mode='source', base_url=''):
-    if mode == 'source':
-        check_reconnect(page)
     resources = {}
     errors = []
     startup_reads = []
@@ -263,6 +253,7 @@ def run(page, files, version=None, *, mode='source', base_url=''):
         raise RuntimeError(f'Unexpected installed page: {page.url}')
     ready(page)
     assert len(startup_reads) == 1, startup_reads
+    enter_workspace(page, allow_empty=True)
     if mode == 'desktop':
         install_checks(page, files, version)
         response = page.request.get(base_url + '/api/items')
@@ -279,7 +270,9 @@ def run(page, files, version=None, *, mode='source', base_url=''):
         ids = seed(page, files)
         page.reload()
         ready(page)
+        complete_entry_search(page)
         if mode == 'source':
+            check_reconnect(page)
             check_keyboard(page, ids)
             check_list_settings_focus(page)
 

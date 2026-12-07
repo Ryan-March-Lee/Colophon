@@ -303,6 +303,7 @@ function boot() {
 }
 
 async function start() {
+  const reconnectingEntry = entry.isActive();
   document.documentElement.dataset.appStartup = 'starting';
   try {
     try { await library.refreshPapers(); } catch (error) { /* Keep the empty library and retry button. */ }
@@ -329,6 +330,11 @@ async function start() {
     }
     if (!entered) {
       updateResults();
+      // Reconnect can replace the focused retry button with an already-consumed
+      // workspace. Complete that keyboard handoff in the routing layer.
+      if (reconnectingEntry && startupConsumed && !organizing && !dialog.isOpen()) {
+        searchWorkspace.focusWorkspaceTitle();
+      }
       await restoreWorkspaceAI();
     }
     if (library.isOnline()) confirmWorkspaceStarted();

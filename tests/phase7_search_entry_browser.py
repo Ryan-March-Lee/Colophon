@@ -1,0 +1,363 @@
+"""Verify the one-time search entry, handoff, focus and responsive behavior."""
+
+import argparse
+import json
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from phase2_transfer_browser import fixtures, items, main, open_import
+from phase4_reader_browser import ready
+
+
+def action(page, name, scope='#searchEntry'):
+    return page.locator(f'{scope} [data-act="{name}"]')
+
+
+def startup_id(page):
+    return page.request.get('/api/health').json()['startupId']
+
+
+def tag_id(page, name):
+    tree = page.request.get('/api/tags').json()
+    tags = [tag for group in tree['groups'] for tag in group['tags']] + tree['unfiled']
+    return next(tag['id'] for tag in tags if tag['name'] == name)
+
+
+def open_entry(page, path='/'):
+    page.goto(path)
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_visible()
+    expect(page.locator('#app')).to_be_hidden()
+
+
+def submit_entry(page, keyword='', tags=()):
+    if keyword:
+        page.locator('#entryKeyword').fill(keyword)
+    for tag_id in tags:
+        page.locator(f'#entryTagResults [data-act="entry-tag"][data-id="{tag_id}"]').click()
+    expect(page.locator('.entry-submit')).to_be_enabled()
+    page.locator('.entry-submit').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#app')).to_be_visible()
+
+
+def seed(page, files):
+    package = json.loads((fixtures / 'sample-share.colophon.json').read_text(encoding='utf-8'))
+    sample = dict(package['items'][0], orgs=['Test Lab'])
+    package['groups'] = [{'id': 'entry-group', 'name': 'Entry group', 'color': '#336699'}]
+    package['tags'] = [
+        {'id': 'shared', 'name': 'Shared tag', 'group_id': 'entry-group'},
+        {'id': 'alpha', 'name': 'Alpha tag', 'group_id': 'entry-group'},
+        {'id': 'beta', 'name': 'Beta tag', 'group_id': 'entry-group'},
+    ] + [{'id': f'extra-{i}', 'name': f'Extra tag {i:02}', 'group_id': 'entry-group'} for i in range(85)]
+    package['items'] = [
+        dict(sample, id='a', title='Alpha paper', doi='10.1234/entry-a',
+             tag_ids=['shared', 'alpha'] + [f'extra-{i}' for i in range(85)]),
+        dict(sample, id='b', title='Beta paper', doi='10.1234/entry-b', tag_ids=['shared', 'beta']),
+        dict(sample, id='ab', title='Alpha Beta paper', doi='10.1234/entry-ab', tag_ids=['shared', 'alpha', 'beta']),
+        dict(sample, id='review', title='Review paper', doi='10.1234/entry-review', year=None, orgs=[],
+             tag_ids=['shared']),
+        dict(sample, id='untagged', title='Untagged paper', doi='10.1234/entry-untagged', tag_ids=[]),
+    ]
+    path = files / 'phase7.colophon.json'
+    path.write_text(json.dumps(package), encoding='utf-8')
+    headers = {'X-Colophon-Import': '1'}
+    preview = page.request.post('/api/share/import', data={'path': str(path)}, headers=headers)
+    assert preview.ok, preview.text()
+    result = page.request.post('/api/share/import', data={'path': str(path), 'token': preview.json()['token']}, headers=headers)
+    assert result.ok, result.text()
+
+
+def check_empty_and_offline(page):
+    open_entry(page)
+    expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
+    expect(page.locator('[data-entry-form]')).to_have_count(0)
+    expect(action(page, 'entry-import')).to_be_visible()
+    expect(page.locator('.topbar .search')).to_be_hidden()
+    expect(page.locator('header [data-act="export-share"]')).to_be_disabled()
+
+    opener = action(page, 'entry-import')
+    opener.click()
+    expect(page.locator('#modal')).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(opener).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_visible()
+
+    page.route('**/api/items', lambda route: route.fulfill(status=503, json={'detail': 'offline fixture'}), times=1)
+    page.reload()
+    ready(page)
+    expect(page.locator('#entryTitle')).to_have_text('暂时连不上本地服务')
+    expect(page.locator('[data-entry-form]')).to_have_count(0)
+    retry = action(page, 'entry-retry')
+    with page.expect_response('**/api/items') as response:
+        retry.click()
+    assert response.value.ok
+    expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
+    expect(page.locator('#entryTitle')).to_be_focused()
+    print('Entry: empty library, import cancel focus, offline retry and export guard passed')
+
+
+def check_search_ui(page):
+    open_entry(page)
+    expect(page.locator('#entryTitle')).to_have_text('从关心的标签开始')
+    expect(page.locator('.entry-total')).to_have_text('3 篇已打标文献可供检索')
+    submit = page.locator('.entry-submit')
+    expect(submit).to_be_disabled()
+    page.locator('#entryKeyword').fill('   ')
+    expect(submit).to_be_disabled()
+    page.locator('#entryKeyword').fill('draft only')
+    expect(submit).to_be_enabled()
+    expect(page.locator('#search')).to_have_value('')
+
+    page.locator('#entryTagFilter').fill('Shared')
+    shared = page.locator('[data-act="entry-tag"]').filter(has_text='Shared tag')
+    expect(shared).to_contain_text('Shared tag')
+    expect(shared.locator('.entry-tag-count')).to_have_text('3')
+    shared.click()
+    expect(page.locator('#entryTray')).to_contain_text('Shared tag')
+    expect(shared).to_have_attribute('aria-pressed', 'true')
+    page.locator('#entryTagFilter').fill('')
+    expect(page.locator('[data-act="entry-tag"]').filter(has_text='Alpha tag').locator('.entry-tag-count')).to_have_text('2')
+    page.locator('#entryTagFilter').fill('Alpha')
+    expect(page.locator('#entryTagResults .entry-tag-option')).to_have_count(1)
+    expect(page.locator('#entryTray')).to_contain_text('Shared tag')
+    page.locator('[data-act="entry-remove-tag"]').filter(has_text='Shared tag').click()
+    expect(page.locator('#entryTray')).to_be_hidden()
+    page.locator('#entryTagFilter').fill('')
+
+    expect(page.locator('#entryTagResults .entry-tag-option')).to_have_count(80)
+    more = action(page, 'entry-more')
+    more.click()
+    expect(page.locator('#entryTagResults .entry-tag-option')).to_have_count(88)
+    expect(more).to_be_hidden()
+
+    page.locator('#entryTitle').focus()
+    page.keyboard.press('/')
+    expect(page.locator('#entryKeyword')).to_be_focused()
+    page.locator('#entryKeyword').fill('Alpha')
+    cdp = page.context.new_cdp_session(page)
+    try:
+        cdp.send('Input.imeSetComposition', {'text': 'zhongwen', 'selectionStart': 8, 'selectionEnd': 8})
+        page.locator('#entryKeyword').dispatch_event('keydown', {'key': 'Enter', 'code': 'Enter', 'isComposing': True})
+        expect(page.locator('#searchEntry')).to_be_visible()
+    finally:
+        cdp.detach()
+    page.locator('#entryKeyword').fill('Alpha')
+    page.locator('#entryKeyword').press('Enter')
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    print('Entry: draft isolation, counts, tag filter/tray, render limit, shortcuts and IME passed')
+
+
+def check_lifecycle(page, controller):
+    controller['restart']()
+    open_entry(page)
+    page.reload()
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_visible()
+    first = startup_id(page)
+    submit_entry(page, 'Alpha')
+    page.reload()
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#papers .paper')).to_have_count(3)
+
+    page.route('**/api/items', lambda route: route.fulfill(status=503), times=1)
+    page.reload()
+    ready(page)
+    expect(page.locator('#entryTitle')).to_have_text('暂时连不上本地服务')
+    with page.expect_response('**/api/items') as response:
+        page.locator('#searchEntry [data-act="entry-retry"]').click()
+    assert response.value.ok
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_visible()
+
+    controller['restart']()
+    assert startup_id(page) != first
+    open_entry(page)
+    expect(page.locator('#entryKeyword')).to_have_value('')
+    expect(page.locator('#entryTray')).to_be_hidden()
+    submit_entry(page, 'Alpha')
+    print('Entry: unsubmitted reload, consumed reload and real server restart passed')
+
+
+def check_organize_deep_link(page):
+    page.goto('/#organize')
+    ready(page)
+    # A direct organize destination is the existing workspace, not an entry mode.
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#organizeTitle')).to_be_visible()
+    page.reload()
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    page.goto('/')
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    print('Entry: #organize deep link skips and consumes the startup entry')
+
+
+def check_submissions(browser, base_url):
+    cases = [
+        ('keyword', 'Alpha', (), {'Alpha paper', 'Alpha Beta paper'}),
+        ('tag', '', ('Alpha tag',), {'Alpha paper', 'Alpha Beta paper'}),
+        ('and', 'Beta', ('Alpha tag',), {'Alpha Beta paper'}),
+    ]
+    for name, keyword, tags, expected in cases:
+        with browser.new_context(base_url=base_url) as context:
+            page = context.new_page()
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            open_entry(page)
+            ids = [tag_id(page, name) for name in tags]
+            submit_entry(page, keyword, ids)
+            titles = {paper['id']: paper['title'] for paper in items(page)}
+            actual = {titles[paper_id] for paper_id in page.locator('#papers .paper').evaluate_all(
+                'els => els.map(el => el.dataset.id)')}
+            assert actual == expected, (name, actual, expected)
+            expect(page.locator('#search')).to_have_value(keyword)
+            alpha_id = tag_id(page, 'Alpha tag')
+            expect(page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{alpha_id}"]')).to_have_attribute(
+                'aria-pressed', str('Alpha tag' in tags).lower())
+            # Empty conditions remain legal inside the established homepage.
+            page.locator('#search').fill('')
+            for selected_id in ids:
+                toggle = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{selected_id}"]')
+                if toggle.get_attribute('aria-pressed') == 'true':
+                    toggle.click()
+            expect(page.locator('#papers .paper')).to_have_count(3)
+            assert not errors, errors
+            print(f'Entry submission: {name} passed')
+
+
+def check_homepage_defaults(page, controller):
+    controller['restart']()
+    open_entry(page)
+    beta_id = tag_id(page, 'Beta tag')
+    page.locator('#entryKeyword').fill('new draft')
+    expect(page.locator('#search')).to_have_value('')
+    submit_entry(page, 'Beta', (beta_id,))
+    expect(page.locator('#search')).to_have_value('Beta')
+    expect(page.locator('#yearFrom')).to_have_value('')
+    expect(page.locator('#yearIncludeUnknown')).to_be_checked()
+    expect(page.locator('#tagJoinOr')).to_have_attribute('aria-pressed', 'false')
+    assert page.locator('#filterzone [data-act="tag-exclude"][aria-pressed="true"]').count() == 0
+    expect(page.locator('#papers .paper')).to_have_count(2)
+    print('Entry: handoff keeps tagged scope, AND and default metadata filters')
+
+
+def check_transition_and_focus(page, controller):
+    controller['restart']()
+    page.goto('/')
+    ready(page)
+    page.locator('#entryKeyword').fill('Alpha')
+    page.evaluate('''() => {
+      window.transitionSamples = [];
+      const original = Element.prototype.animate;
+      Element.prototype.animate = function(...args) {
+        window.transitionSamples.push({id:this.id, inert:this.inert});
+        return original.apply(this, args);
+      };
+      if (document.startViewTransition) {
+        const start = document.startViewTransition.bind(document);
+        document.startViewTransition = (...args) => {
+          window.transitionSamples.push({id:'searchEntry', inert:document.querySelector('#searchEntry').inert});
+          return start(...args);
+        };
+      }
+    }''')
+    page.locator('.entry-submit').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    samples = page.evaluate('window.transitionSamples')
+    assert any(sample['id'] == 'searchEntry' and sample['inert'] for sample in samples), samples
+
+    controller = page.context.browser.new_context(base_url=page.url, reduced_motion='reduce')
+    try:
+        reduced = controller.new_page()
+        open_entry(reduced)
+        reduced.evaluate('''() => {
+          window.transitionSamples = [];
+          const nativeAnimate = Element.prototype.animate;
+          Element.prototype.animate = function(...args) {
+            window.transitionSamples.push(this.id);
+            return nativeAnimate.apply(this, args);
+          };
+        }''')
+        reduced.locator('#entryKeyword').fill('Alpha')
+        reduced.locator('.entry-submit').click()
+        expect(reduced.locator('#resultsTitle')).to_be_focused()
+        assert reduced.evaluate('window.transitionSamples') == []
+    finally:
+        controller.close()
+
+    opener = page.locator('header [data-act="open-settings"]')
+    opener.click()
+    page.keyboard.press('Escape')
+    expect(opener).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_visible()
+    print('Entry: inert handoff, reduced motion and settings focus passed')
+
+
+def check_responsive(page, controller):
+    controller['restart']()
+    open_entry(page)
+    for theme in ('light', 'dark'):
+        page.evaluate('(theme) => document.documentElement.dataset.theme = theme', theme)
+        for width in (320, 480, 620, 960, 1280):
+            page.set_viewport_size({'width': width, 'height': 800})
+            box = page.locator('#searchEntry .search-entry').bounding_box()
+            assert box and box['width'] <= width + 1, (theme, width, box)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (theme, width)
+            scroller = page.locator('.entry-tag-scroll')
+            metrics = scroller.evaluate('el => ({overflow:getComputedStyle(el).overflowY, height:el.clientHeight, scroll:el.scrollHeight})')
+            assert metrics['overflow'] == 'auto' and metrics['height'] > 0 and metrics['scroll'] > metrics['height']
+            scroller.evaluate('el => el.scrollTop = 120')
+            page.locator('#entryTagFilter').fill('Extra')
+            assert scroller.evaluate('el => el.scrollTop') == 120
+            page.locator('#entryTagFilter').fill('')
+    print('Entry: 320/480/620/960/1280px, both themes, no overflow and independent scrolling passed')
+
+
+def check_resources(page, resources):
+    for path in ('features/search/entry.mjs', 'features/search/entry-state.mjs', 'features/search/entry.css'):
+        assert path in resources, path
+        status, mime = resources[path]
+        assert status == 200, (path, status)
+        assert ('javascript' in mime) if path.endswith('.mjs') else ('text/css' in mime), (path, mime)
+
+
+def run(page, files, controller):
+    resources = {}
+    errors = []
+    page.on('response', lambda response: resources.update({response.url.split('/static/')[-1]:
+        (response.status, response.headers.get('content-type', ''))}) if '/static/' in response.url else None)
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_default_timeout(10000)
+    check_empty_and_offline(page)
+    seed(page, files)
+    check_search_ui(page)
+    check_lifecycle(page, controller)
+    check_organize_deep_link(page)
+    check_submissions(page.context.browser, page.url)
+    check_homepage_defaults(page, controller)
+    check_transition_and_focus(page, controller)
+    check_responsive(page, controller)
+    check_resources(page, resources)
+    assert not errors, errors
+    print('Search entry browser regression passed with no page errors')
+
+
+def main_phase7():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser-path')
+    parser.add_argument('--temp-dir', type=Path)
+    args = parser.parse_args()
+    controller = {}
+    main(run, phase=7, description=__doc__, args=args, server_controller=controller)
+
+
+if __name__ == '__main__':
+    main_phase7()
