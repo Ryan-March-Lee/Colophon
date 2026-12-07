@@ -157,7 +157,7 @@
 **启动比较规则**：
 
 1. `run.py` 的桌面入口在打开窗口前请求 `/api/health`，同时校验 `ok`、`app` 与 `apiRevision`；任何不匹配都不能继续启动。现有行为由 `tests/test_api_revision.py` 保护。
-2. 浏览器入口 `web/app.mjs` 当前只读取 `startupId`，**尚未比较 revision**。这是已知差距，不属于阶段 0 的产品行为改动。
+2. 浏览器入口 `web/app.mjs` 在步骤 2.6 已通过与桌面相同的 `ok`、`app` 和精确整数 revision 校验；预期值来自生成产物 `web/api/generated/revision.mjs`，不读取 URL 参数。校验在任何业务请求之前执行，失败时停止启动并显示重试入口。
 3. 阶段 2.6 实施浏览器校验时，启动阶段必须同时校验 `ok`、`app` 和 revision；不匹配或字段无效时停止业务启动，显示「本地服务版本与页面不匹配，请重启 Colophon 或刷新页面」一类可理解提示，并保留重试入口，不得静默进入业务页面。预期 revision 应由构建产物提供，不能从任意 URL 参数读取。
 4. 健康检查无法区分进程内部契约是否一致，也不能替代响应字段契约测试；阶段 2 的关键响应断言仍需单独维护。
 
@@ -249,6 +249,14 @@
 - **技术决定**：不为统一命名而破坏现有 JSON 契约；优先保持字段稳定，新增模型遵守命名规则。
 - **验收标准**：请求模型规则成文，现有接口测试通过。
 - **回滚方式**：仅调整模型组织，可单独撤销。
+
+##### 阶段 2 请求模型约定（步骤 2.1）
+
+1. **命名规则**：HTTP JSON 请求模型统一使用 `PascalCase + In`，响应模型统一使用 `PascalCase + Out`。嵌套在请求体中的 Pydantic 对象也属于请求模型，同样使用 `In` 后缀；`In` / `Out` 只表达契约方向，不进入 JSON 字段名。
+2. **放置规则**：阶段 2 继续将 HTTP JSON 契约模型集中放在 `app/api/schemas.py`，由各资源路由模块导入使用；路由模块不另行定义内联 Pydantic 模型。跨资源复用的模型（例如 `FieldsIn`）也保留在该模块。未来按资源拆分 Schema 属于独立重构，不在本步骤提前进行。
+3. **JSON 字段与别名**：JSON 字段名是对外兼容契约。当前请求体同时存在 snake_case（如 `note_md`、`group_id`、`item_ids`）和 camelCase（如 `itemId`、`baseUrl`、`conversationId`），均为现有客户端实际发送的字段，必须原样保留。当前模型直接以这些名字声明 Python 属性，不启用全局 `alias_generator`，也不做批量 camelCase 转换。新增字段遵循所在接口的现有约定；只有 Python 内部属性确需与 JSON 字段不同时，才使用显式 `Field(alias=...)`，并保证校验与序列化都按契约字段进行。
+4. **兼容边界**：模型类名调整只影响 Python 内部引用和 OpenAPI 组件名，不改变请求路径、方法、JSON 字段、校验规则或业务行为。本步骤将 `ItemPatch` 调整为 `ItemPatchIn`，将嵌套请求模型 `CleanOp` 调整为 `CleanOpIn`；现有字段名保持不变。
+5. **保护要求**：新增或修改请求模型时，同步维护请求字段契约测试；不得为了统一 Python 命名而修改历史 JSON 字段。响应模型从步骤 2.2 开始引入，并统一使用 `Out` 后缀。
 
 #### 步骤 2.2：为文献与标签响应增加 Pydantic 模型
 
@@ -593,12 +601,12 @@
 | 1.4 | 已完成 | 分两个逻辑批次完成：元数据 API；PDF/分享导入导出、文件浏览、PDF 上传与整理 API | 新增 23 项 Node API/Client 测试；完整回归 Python 120 项、Node 140 项通过 |
 | 1.5 | 已完成 | 新增 `web/api/ai.mjs` 与 `web/api/settings.mjs`，AI 问答、会话恢复与模型设置读写迁入统一 API 层 | 新增 12 项 Node 测试；完整回归 Python 120 项、Node 152 项通过；浏览器 AI 与设置回归通过 |
 | 1.6 | 已完成 | 健康检查与 PDF 文件 URL 收敛到 API 层；新增 `tests/test_frontend_communication_boundary.py` 静态边界检查 | 业务模块无直接 fetch、API URL、特殊协议头或 Client 导入；审查修复后完整回归 Python 123 项、Node 159 项通过 |
-| 2.1 | 待执行 |  |  |
-| 2.2 | 待执行 |  |  |
-| 2.3 | 待执行 |  |  |
-| 2.4 | 待执行 |  |  |
-| 2.5 | 待执行 |  |  |
-| 2.6 | 待执行 |  |  |
+| 2.1 | 已完成 | 请求模型集中放置与 `*In` / `*Out` 规则成文；补齐 `ItemPatchIn`、`CleanOpIn` 命名并新增字段契约测试 | Python 125 项、Node 159 项通过；18 个请求模型 JSON 字段名保持不变 |
+| 2.2 | 已完成 | 新增 `ItemOut`、`ItemListOut`、`TagTreeOut` 等响应模型并接入文献列表、文献详情、标签树三个 GET 接口；历史 JSON 字段保持不变 | 新增响应契约测试 9 项；Python 134 项、Node 159 项通过，`git diff --check` 通过 |
+| 2.3 | 已完成 | 按元数据、导入分享、AI 会话/设置、整理及剩余文献/标签/健康检查补齐响应模型；保持错误结构、JSON 字段与流响应不变 | 新增响应契约测试 23 项；Python 158 项、Node 159 项通过，`git diff --check` 通过 |
+| 2.4 | 已完成 | 新增 `scripts/generate_api_types.py`，生成并纳入 `web/api/generated/openapi.json` 与 `schema.d.ts`；README 约定生成命令和“不手工编辑”规则；审查修复见 8.13 | 76 个 OpenAPI 组件全部生成声明；重复生成字节一致，`--check` 通过；审查修复后 Python 173 项、Node 171 项通过 |
+| 2.5 | 已完成 | 新增 API 范围 JSDoc 严格类型检查、锁定 TypeScript 开发依赖、生成路由与操作级类型；审查修复见 8.13 | `npm run check:api` 零错误；错误路径、方法与路由不匹配、payload、响应字段负向测试通过 |
+| 2.6 | 已完成 | 浏览器启动先校验 `ok`、`app` 与精确整数 revision；新增生成 revision 产物、启动门禁测试和 CI；复用步骤 2.2–2.3 的关键响应契约测试 | Python 173 项、Node 171 项、类型检查、产物检查与浏览器 revision mismatch/retry 回归通过 |
 | 3.1 | 待执行 |  |  |
 | 3.2 | 待执行 |  |  |
 | 3.3 | 待执行 |  |  |
@@ -678,6 +686,82 @@
 **问题与修复**：审查发现 Blob 分支原先直接返回 `response.blob()`，异步函数会先执行 `finally` 清除超时计时器，导致响应体读取不受等待超时约束，读取失败也绕过统一错误分类。现改为 `return await response.blob()`，让 Blob 读取完整纳入 Client 的超时、取消与异常分类边界；不改动任何请求路径、方法、payload 或业务处理。
 
 **回归验证**：新增 Blob 读取失败分类、Blob 读取超时两项测试；Client 定向测试 16 项通过，完整 Node 回归 159 项通过，Python 回归 123 项通过，`git diff --check` 通过。阶段 1 审查问题已全部修复，无剩余阻塞项。
+
+### 8.7 步骤 2.1 执行详情（2026-12-07）
+
+**规则与组织**：请求模型统一使用 `PascalCase + In`，响应模型统一使用 `PascalCase + Out`，嵌套请求对象同样使用 `In`。阶段 2 的 HTTP JSON 契约模型继续集中放在 `app/api/schemas.py`，路由模块只导入使用，不在本步骤拆分 Schema 目录。JSON 字段名保持现有 snake_case / camelCase 混用契约，不引入全局别名生成器；确需 Python 属性与 JSON 字段不同时，只使用显式别名并维护序列化契约。
+
+**代码调整**：将内部模型 `ItemPatch` 重命名为 `ItemPatchIn`，将嵌套请求模型 `CleanOp` 重命名为 `CleanOpIn`，同步更新文献 PATCH 路由引用。请求路径、方法、JSON 字段、Pydantic 校验规则和业务处理均未改变。
+
+**保护网**：新增 `tests/test_api_schema_contract.py`，检查 `schemas.py` 中所有契约模型均带 `In` / `Out` 后缀，并逐项固定 18 个请求模型在 OpenAPI 中的 JSON 字段名，防止后续统一 Python 命名时误改历史请求契约。
+
+**验证**：新增契约测试 2 项通过；完整回归 `python -m unittest discover -s tests -q` 为 125 项通过，`node --test tests/*.test.mjs` 为 159 项通过，`git diff --check` 通过。本步骤无用户可见行为变化，不涉及数据迁移。
+
+### 8.8 步骤 2.2 执行详情（2026-12-07）
+
+**模型与接入**：在 `app/api/schemas.py` 新增 `ItemTagsOut`、`ItemOut`、`ItemListOut`、`TagOut`、`UnfiledTagOut`、`TagGroupOut`、`TagTreeOut`，显式声明可空的 `abstract`、`year`、`topicGroups` 元素、列表字段及默认值。组内标签保持不含 `group_id`，未分组标签保持显式 `group_id: null`，不为形状统一而增删历史字段。
+
+**额外字段策略**：`ItemOut` 使用 `extra="allow"`，保留文献响应可能追加的扩展字段，避免响应模型静默丢数据；标签树及列表包装结构使用 `extra="forbid"`，出现未声明字段时直接暴露契约偏差。未修改 `repo`、数据库或前端消费逻辑。
+
+**路由调整**：仅对 `GET /api/items`、`GET /api/items/{item_id}`、`GET /api/tags` 声明 `response_model`，路径、方法、请求参数和响应 JSON 字段名保持不变。其他返回文献对象的写入接口留待后续步骤统一覆盖。
+
+**保护网**：扩展 `tests/test_api_schema_contract.py`，固定响应模型字段集和三个路由在 OpenAPI 中的响应模型引用；新增 `tests/test_item_tag_response_contract.py`，覆盖空列表、缺失可选元数据、完整文献列表与详情、完整标签树、文献扩展字段透传及标签额外字段拒绝。
+
+**验证**：定向 11 项测试通过；完整回归 `python -m unittest discover -s tests -q` 为 134 项通过，`node --test tests/*.test.mjs` 为 159 项通过，`git diff --check` 通过。测试环境存在既有的 TestClient/httpx 弃用警告及 PDF 测试夹具的 EOF 提示，不影响结果。本步骤无用户可见行为变化，不涉及数据迁移。
+
+### 8.9 步骤 2.3 执行详情（2026-12-07）
+
+**迁移批次**：依次为元数据、导入分享、AI 会话/设置、整理，最后补齐步骤 2.2 尚未覆盖的文献写入/上传、标签写入/查询与健康检查。所有模型继续集中在 `app/api/schemas.py`，统一使用 `*Out` 后缀；34 个 JSON 成功响应均通过 `response_model` 声明，`GET /api/items/{item_id}/file` 与 `POST /api/share/export` 仍为文件/原始 `Response`，不包装为 JSON 模型。动态 HTTP 错误继续使用现有 `HTTPException(detail=...)` 结构。
+
+**字段与兼容性**：保持现有 snake_case / camelCase 字段、可空值和状态码不变。元数据报告区分 `no-id` 早退与正常报告两种形状；候选、`meta` 和 AI coverage 的可选字段在需要时使用 `response_model_exclude_unset=True`，避免模型给旧响应补出 `null`。`meta`、报告和 coverage 使用受控扩展保留 `patent`、`conflict`、`batchCount`、`pdfFallback` 等动态字段；固定结构使用 `extra="forbid"`，出现未声明字段时暴露契约偏差。导入结果与 PDF 上传按 `status` 使用联合类型，不把不同状态的字段合并成可空大对象。
+
+**模型覆盖**：新增元数据报告/刷新/批量抓取，导入结果/分享导入/文件列表，AI 设置/引用/coverage/问答/会话，整理扫描/应用，以及标签平铺与写入、文献删除/上传/待补全队列、健康检查等响应模型。复用 `ItemOut`、`ItemListOut`，未修改请求模型、业务逻辑、数据库或前端消费代码；本步骤只增加契约约束，不升级 `API_REVISION`。
+
+**历史会话兼容**：当前 AI 响应使用严格的 citation 与 coverage 模型；会话恢复直接读取历史持久化 JSON，因此单独使用允许缺省和扩展的 `ConversationScopeOut`、`ConversationCitationOut`、`StoredAICoverageOut`，并纳入数据库允许的 `system` 角色。继续通过 `response_model_exclude_unset=True` 原样返回旧形状，不补齐默认字段或在线迁移历史数据。
+
+**保护网**：扩展 `tests/test_api_schema_contract.py`，固定新增模型的 JSON 字段集、34 个 JSON 路由的模型引用以及两个流/下载路由的例外；新增元数据、导入分享、会话、整理、写入五组响应契约测试，共 23 项，覆盖空结果、完整数据、可空字段、动态字段透传、状态联合、额外字段拒绝、真实 SQLite 旧会话和既有错误结构。
+
+**验证**：五个资源批次分别运行定向测试；完整回归 `python -m unittest discover -s tests -q` 为 158 项通过，`node --test tests/*.test.mjs` 为 159 项通过，`git diff --check` 通过。OpenAPI 核对为 34 个具名 JSON 响应模型、2 个流/下载例外。另使用隔离临时书库和本机 Chrome 运行 `tests/phase5_management_browser.py`，标签、元数据、批量补全、整理、设置及退出流程全部通过。本步骤无用户可见行为变化，不涉及数据迁移。
+
+### 8.10 步骤 2.4 执行详情（2026-12-07）
+
+**生成链路**：新增 `scripts/generate_api_types.py`，一条命令 `python scripts/generate_api_types.py` 从 FastAPI 实时 OpenAPI 生成 `web/api/generated/openapi.json` 和 `web/api/generated/schema.d.ts`。生成器只使用 Python 标准库，不引入 Node 依赖、包管理器或完整 TypeScript 工具链；组件和字段排序固定，JSON 使用稳定缩进与 UTF-8 换行，确保重复生成字节一致。
+
+**类型边界**：声明覆盖全部 76 个 OpenAPI 组件，包括请求模型、响应模型、状态联合、可空字段、数组、受控扩展字段和上传文件的 `Blob` 形状。`additionalProperties: true` 生成 `[key: string]: unknown`，保留动态扩展；未知结构性 Schema 关键字直接报错，避免生成器静默遗漏契约。文件头标明生成命令和“不手工编辑”，README 同时约定输出目录、评审要求及 `--check` 提交前/CI 检查命令。
+
+**隔离与保护**：脚本在临时书库中导入应用并导出 Schema，不读取或修改用户配置的书库。新增 `tests/test_generated_api_types.py`，检查已提交产物与实时 OpenAPI 一致、重复生成可复现、组件声明无遗漏、必需/可空/联合/扩展/二进制类型转换正确、过期检查有效，以及 CLI 检查不触碰配置书库。
+
+**验证**：`python scripts/generate_api_types.py --check` 通过；新增 8 项测试通过；完整回归 `python -m unittest discover -s tests -q` 为 166 项通过，`node --test tests/*.test.mjs` 为 159 项通过，`git diff --check` 通过。测试环境仍有既有的 TestClient/httpx 弃用警告与 PDF 夹具 EOF 提示，不影响结果。本步骤只新增契约产物和生成/检查工具，不改变接口行为或数据库结构。
+
+### 8.11 步骤 2.5 执行详情（2026-12-07）
+
+**检查范围与命令**：新增 `package.json`、`package-lock.json` 与 `web/api/tsconfig.json`，固定 TypeScript 5.9.3 为开发依赖；`npm ci` 后执行 `npm run check:api`，仅严格检查 `web/api/*.mjs` 和生成声明，不把其他业务模块纳入检查。`node_modules/` 不纳入版本控制。README 记录安装、检查命令和 API 边界范围。
+
+**类型接入**：为 Client、文献、标签、元数据、导入分享、文件、整理、AI、设置及健康检查模块补充生成类型引用和关键函数 JSDoc。Client 请求路径限定为生成的 `ApiRequestPath`，公开 API 函数声明请求 payload 与响应类型，`ApiError` 明确错误分类、HTTP 状态和动态错误详情。生成器从同一 OpenAPI 文档追加 `ApiPath`、`ApiDynamicPath` 与 `ApiRouteTemplate` 声明：静态路由可直接传入，动态路由必须经 `buildApiPath` 按 OpenAPI 模板构造，避免 unrestricted `${string}` 接受不存在后缀或显式断言掩盖路径拼写错误。生成方式仍保持自动生成、不手工编辑。
+
+**保护网与行为保持**：新增 `tests/test_frontend_api_types.py` 固定 API-only 检查配置，并使用负向夹具证明错误路径、带不存在后缀的动态路径、错误路由模板、错误 payload 字段类型和不存在的响应字段会被 TypeScript 拒绝；生成器测试补充路由字面量、路径参数和非法路径保护。Client 测试覆盖路由构造器的参数替换、查询串和缺失参数失败。现有请求路径、方法、请求头、payload 与响应处理保持不变；仅为使类型收窄更明确而省略未定义的 JSON 字段、对计数查询参数显式字符串化，序列化结果不变。
+
+**验证**：`npm run check:api` 零错误；类型负向测试与生成器定向测试 12 项通过；完整回归 `python -m unittest discover -s tests -q` 为 170 项通过，`node --test tests/*.test.mjs` 为 161 项通过，`python scripts/generate_api_types.py --check` 与 `git diff --check` 通过。测试环境仍有既有的 TestClient/httpx 弃用警告和 PDF 夹具 EOF 提示，不影响结果。本步骤无用户可见行为变化，不涉及数据迁移。
+
+### 8.12 步骤 2.6 执行详情（2026-12-07）
+
+**契约保护**：复用并核对步骤 2.2–2.3 的响应契约测试，关键字段集、类型、可空值、状态联合、动态扩展和错误结构均由稳定断言保护，不使用整个响应的全量快照。生成器新增 `web/api/generated/revision.mjs`，从 `app.API_REVISION` 自动产生前端预期值，并纳入现有 `--check`；发布构建在打包前也会拒绝过期产物。
+
+**浏览器启动门禁**：新增 `web/startup.mjs`，在任何文献、标签或设置请求之前调用 `/api/health`。`web/api/health.mjs` 同时校验 `ok === true`、`app === "Colophon"`、内置整数类型的精确 revision 和非空 `startupId`；网络/HTTP 失败仍进入可重试离线页，revision、身份或健康字段无效则进入“本地服务版本与页面不匹配”提示页，不静默启动业务。预期 revision 只来自生成模块，不接受 URL 参数覆盖。
+
+**测试与 CI**：Node 测试覆盖精确匹配、高低 revision、字符串/浮点/布尔类型、缺失字段、错误身份、 malformed JSON、HTTP/网络失败，以及 mismatch 时业务回调零调用；起点页测试覆盖 mismatch 提示、后台库更新不覆盖提示和重试恢复。浏览器回归实际拦截 `/api/health`，确认 mismatch 时没有 `/api/items`、`/api/tags` 或设置请求，重试后正常进入空书库引导。新增 `.github/workflows/ci.yml`，在 Windows 上依次执行 Python、Node、OpenAPI/revision 产物检查和 API 类型检查；release 工作流同步执行这些检查。
+
+**验证**：`python -m unittest discover -s tests -q` 为 171 项通过，`node --test tests/*.test.mjs` 为 171 项通过，`npm run check:api` 与 `python scripts/generate_api_types.py --check` 通过，`git diff --check` 通过。使用隔离书库和本机 Chrome 运行 `tests/phase7_search_entry_browser.py`，revision mismatch/retry、离线重试、起点页、检索、整理、响应式和焦点回归全部通过且无页面错误。本步骤不改变接口字段、状态码或 `API_REVISION = 2`，不涉及数据迁移。
+
+### 8.13 阶段 2 审查修复与收尾（2026-12-08）
+
+**动态路径编码**：`buildApiPath` 现在接收原始路径参数，在 API 边界统一调用 `encodeURIComponent`，并拒绝未知参数名。所有文献、标签、分组、会话、元数据与文件 API 调用改为直接传原始 ID，避免调用方遗漏编码或二次编码。Node 回归覆盖斜杠、空格、问号、井号、查询串、缺失参数和未知参数。
+
+**操作级类型契约**：生成器从 OpenAPI 的每个 operation 生成 `ApiOperationMap`，将路径、HTTP 方法、请求体和响应体关联起来；`ApiBuiltPathMap` 保留 `buildApiPath` 的精确路由类型。Client 的泛型请求根据路径与方法选择对应契约，错误方法、错误 payload 和错误响应字段都会被静态拒绝。API 模块移除冗余的响应断言，直接使用操作级推断结果；无请求体的元数据抓取改为不发送空 JSON 对象，与 OpenAPI 保持一致。
+
+**严格响应校验**：所有 `*Out` 响应模型启用 Pydantic `strict=True`。已知字段不再把字符串数值等错误类型静默转换为合法 JSON；文献、元数据、AI coverage 等动态扩展字段仍按既有 `extra="allow"` 策略保留。新增测试逐一检查响应模型严格配置，并覆盖文献年份和整理计数的错误类型拒绝。
+
+**验证**：`python -m unittest discover -s tests -q` 为 173 项通过；`node --test tests/*.test.mjs` 为 171 项通过；`npm run check:api`、`python scripts/generate_api_types.py --check` 与 `git diff --check` 均通过。阶段 2 审查发现的三项问题已全部修复，无剩余阻塞项。
 
 ## 9. 完成定义
 

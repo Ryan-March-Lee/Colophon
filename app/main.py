@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from . import API_REVISION
 from .api import clean as clean_routes
 from .api import conversations, fs, imports, items, metadata, share, tags
+from .api.schemas import HealthOut
 from .db import connect, init_db
 from .paths import resource_root
 from .release import installed_build
@@ -79,7 +80,7 @@ def favicon() -> FileResponse:
     return FileResponse(icon, media_type="image/x-icon")
 
 
-@app.get("/api/health")
+@app.get("/api/health", response_model=HealthOut)
 def health() -> dict:
     return {"ok": True, "app": "Colophon", "version": app.version, "apiRevision": API_REVISION,
             "startupId": STARTUP_ID}

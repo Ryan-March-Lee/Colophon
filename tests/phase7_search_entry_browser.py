@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -99,6 +100,35 @@ def check_empty_and_offline(page):
     expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
     expect(page.locator('#entryTitle')).to_be_focused()
     print('Entry: empty library, import cancel focus, offline retry and export guard passed')
+
+
+def check_revision_mismatch(page):
+    business_requests = []
+    recording = True
+
+    def record(request):
+        path = urlsplit(request.url).path
+        if recording and path.startswith('/api/') and path != '/api/health':
+            business_requests.append(path)
+
+    page.on('request', record)
+    page.route('**/api/health', lambda route: route.fulfill(json={
+        'ok': True, 'app': 'Colophon', 'version': 'fixture', 'apiRevision': -1, 'startupId': 'stale',
+    }))
+    page.goto('/')
+    expect(page.locator('html')).to_have_attribute('data-app-startup', 'error')
+    expect(page.locator('#entryTitle')).to_have_text('本地服务版本与页面不匹配')
+    expect(page.locator('#searchEntry')).to_contain_text('请重启 Colophon 或刷新页面后重试。')
+    expect(page.locator('#app')).to_be_hidden()
+    assert business_requests == [], business_requests
+
+    page.unroute('**/api/health')
+    page.locator('#searchEntry [data-act="entry-retry"]').click()
+    ready(page)
+    expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
+    assert business_requests, 'retry did not resume business startup'
+    recording = False
+    print('Entry: revision mismatch blocks business startup and retry recovers')
 
 
 def check_search_ui(page):
@@ -404,6 +434,7 @@ def run(page, files, controller):
         (response.status, response.headers.get('content-type', ''))}) if '/static/' in response.url else None)
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.set_default_timeout(10000)
+    check_revision_mismatch(page)
     check_empty_and_offline(page)
     seed(page, files)
     check_search_ui(page)

@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from .. import repo
 from .deps import Db
 from .local import local_path, require_local_browser
-from .schemas import ImportPathsIn
+from .schemas import ImportPathsIn, ImportResultsOut
 
 router = APIRouter()
 
@@ -50,7 +50,11 @@ def _import_results(results: list[dict]) -> dict:
     }
 
 
-@router.post("/api/import/paths", dependencies=[Depends(require_local_browser)])
+@router.post(
+    "/api/import/paths",
+    dependencies=[Depends(require_local_browser)],
+    response_model=ImportResultsOut,
+)
 def import_paths(payload: ImportPathsIn, conn: Db) -> dict:
     """按路径导入选中的 PDF，或整个文件夹（含各级子文件夹）。"""
     if bool(payload.folder) == bool(payload.paths):
@@ -79,7 +83,7 @@ def import_paths(payload: ImportPathsIn, conn: Db) -> dict:
     return _import_results(results)
 
 
-@router.post("/api/import")
+@router.post("/api/import", response_model=ImportResultsOut)
 async def import_files(conn: Db, files: list[UploadFile] = File(...)) -> dict:
     results = []
     for upload in files:

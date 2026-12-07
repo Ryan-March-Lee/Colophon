@@ -1,8 +1,16 @@
-import {ApiError, apiClient} from './client.mjs';
+import {ApiError, apiClient, buildApiPath} from './client.mjs';
+/** @typedef {import('./generated/schema.d.ts').AttachedResultOut} AttachedResultOut */
+/** @typedef {import('./generated/schema.d.ts').AttachPdfExistsOut} AttachPdfExistsOut */
+/** @typedef {import('./generated/schema.d.ts').DuplicateResultOut} DuplicateResultOut */
+/** @typedef {import('./generated/schema.d.ts').ImportPathsIn} ImportPathsIn */
+/** @typedef {import('./generated/schema.d.ts').ImportResultsOut} ImportResultsOut */
+/** @typedef {import('./generated/schema.d.ts').ShareExportIn} ShareExportIn */
+/** @typedef {import('./generated/schema.d.ts').ShareImportIn} ShareImportIn */
+/** @typedef {import('./generated/schema.d.ts').ShareImportOut} ShareImportOut */
 
 const IMPORT_HEADERS = {'X-Colophon-Import':'1'};
-const itemPath = id => '/api/items/' + encodeURIComponent(id);
 
+/** @param {unknown} error @returns {never} */
 function transferFailure(error) {
   if (!(error instanceof ApiError)) throw error;
   if (error.kind === 'http') {
@@ -23,26 +31,40 @@ function transferFailure(error) {
  * @param {typeof apiClient.request} [options.request]
  */
 export function createImportsApi({request = apiClient.request} = {}) {
+  /**
+   * @param {ImportPathsIn} payload
+   * @returns {Promise<ImportResultsOut>}
+   */
   async function importPaths(payload) {
     try {
-      return await request('/api/import/paths', {
+      const result = await request('/api/import/paths', {
         method:'POST', headers:IMPORT_HEADERS, body:payload,
       });
+      return result;
     } catch (error) {
       transferFailure(error);
     }
   }
 
+  /**
+   * @param {ShareImportIn} payload
+   * @returns {Promise<ShareImportOut>}
+   */
   async function importShare(payload) {
     try {
-      return await request('/api/share/import', {
+      const result = await request('/api/share/import', {
         method:'POST', headers:IMPORT_HEADERS, body:payload,
       });
+      return result;
     } catch (error) {
       transferFailure(error);
     }
   }
 
+  /**
+   * @param {ShareExportIn} payload
+   * @returns {Promise<Blob>}
+   */
   async function exportShare(payload) {
     try {
       return await request('/api/share/export', {
@@ -53,9 +75,14 @@ export function createImportsApi({request = apiClient.request} = {}) {
     }
   }
 
+  /**
+   * @param {string} itemId
+   * @param {FormData} form
+   * @returns {Promise<AttachedResultOut | AttachPdfExistsOut | DuplicateResultOut>}
+   */
   async function attachPdf(itemId, form) {
     try {
-      return await request(itemPath(itemId) + '/file', {
+      return await request(buildApiPath('/api/items/{item_id}/file', {item_id:itemId}), {
         method:'POST', body:form, bodyType:'form-data',
       });
     } catch (error) {

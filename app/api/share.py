@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from .. import sharing
 from .deps import Db
 from .local import local_path, require_local_browser
-from .schemas import ShareExportIn, ShareImportIn
+from .schemas import ShareExportIn, ShareImportIn, ShareImportOut
 
 router = APIRouter()
 
@@ -24,7 +24,11 @@ def share_export(payload: ShareExportIn, conn: Db) -> Response:
     return Response(data, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
-@router.post("/api/share/import", dependencies=[Depends(require_local_browser)])
+@router.post(
+    "/api/share/import",
+    dependencies=[Depends(require_local_browser)],
+    response_model=ShareImportOut,
+)
 def share_import(payload: ShareImportIn, conn: Db) -> dict:
     try:
         path = Path(payload.path)

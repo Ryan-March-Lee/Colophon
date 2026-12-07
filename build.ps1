@@ -43,6 +43,8 @@ if (!$SkipDependencies) {
 }
 & $Python packaging/release_assets.py prepare $Version
 if ($LASTEXITCODE -ne 0) { throw "Build metadata generation failed." }
+& $Python scripts/generate_api_types.py --check
+if ($LASTEXITCODE -ne 0) { throw "Generated API artifacts are stale." }
 & $Python -m PyInstaller --noconfirm --clean Colophon.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 

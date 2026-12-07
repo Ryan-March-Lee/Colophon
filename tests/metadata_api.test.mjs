@@ -17,15 +17,15 @@ function wireApi(body = {}) {
   return {api:createMetadataApi({request:client.request}), calls};
 }
 
-test('fetchMetadata encodes the item id and preserves the empty JSON POST body', async () => {
+test('fetchMetadata encodes the item id and sends the bodyless OpenAPI POST', async () => {
   const result = {ok:true, item:{id:'paper/one'}, report:{status:'ok'}};
   const {api, calls} = wireApi(result);
 
   assert.deepEqual(await api.fetchMetadata('paper/one'), result);
   assert.equal(calls[0][0], '/api/items/paper%2Fone/metadata');
   assert.equal(calls[0][1].method, 'POST');
-  assert.equal(calls[0][1].body, '{}');
-  assert.equal(calls[0][1].headers.get('Content-Type'), 'application/json');
+  assert.equal(calls[0][1].body, undefined);
+  assert.equal(calls[0][1].headers.get('Content-Type'), null);
 });
 
 test('metadata refresh preview keeps its POST path and response payload', async () => {

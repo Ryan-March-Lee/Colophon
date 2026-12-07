@@ -1,6 +1,56 @@
-const DEFAULT_TIMEOUT_MS = 30_000;
+/** @typedef {import('./generated/schema.d.ts').ApiRequestPath} ApiRequestPath */
+/** @typedef {import('./generated/schema.d.ts').ApiRouteTemplate} ApiRouteTemplate */
+/**
+ * @template {ApiRouteTemplate} T
+ * @typedef {import('./generated/schema.d.ts').ApiBuiltPath<T>} BuiltApiPath
+ */
+/**
+ * @template {string} P
+ * @template {import('./generated/schema.d.ts').ApiMethod} M
+ * @template {'json' | 'blob'} R
+ * @typedef {import('./generated/schema.d.ts').ApiClientRequestOptions<P, M, R>} TypedApiRequestOptions
+ */
+/**
+ * @template {string} P
+ * @template {import('./generated/schema.d.ts').ApiMethod} M
+ * @typedef {import('./generated/schema.d.ts').ApiResponseFor<P, M>} TypedApiResponse
+ */
+
+/** @typedef {'http' | 'network' | 'timeout' | 'aborted' | 'invalid-response'} ApiErrorKind */
+
+/**
+ * Validate a route template against OpenAPI before substituting encoded segments.
+ * Keeping interpolation behind this function prevents arbitrary dynamic paths
+ * (including nonexistent suffixes) from being accepted as API routes.
+ *
+ * @template {ApiRouteTemplate} T
+ * @param {T} path
+ * @param {Record<string, string>} [parameters={}] Raw values encoded here as one path segment.
+ * @param {string | URLSearchParams} [query]
+ * @returns {BuiltApiPath<T>}
+ */
+export function buildApiPath(path, parameters = {}, query) {
+  /** @type {string} */
+  let result = path;
+  for (const [name, value] of Object.entries(parameters)) {
+    const placeholder = '{' + name + '}';
+    if (!result.includes(placeholder)) throw new Error('Unknown API route parameter: ' + name);
+    result = result.replaceAll(placeholder, encodeURIComponent(value));
+  }
+  if (result.includes('{') || result.includes('}')) throw new Error('Missing API route parameter');
+  if (query !== undefined) result += '?' + query;
+  return /** @type {BuiltApiPath<T>} */ (result);
+}
 
 export class ApiError extends Error {
+  /**
+   * @param {string} message
+   * @param {object} [options]
+   * @param {ApiErrorKind} [options.kind]
+   * @param {number | null} [options.status]
+   * @param {{detail?: unknown}} [options.data]
+   * @param {unknown} [options.cause]
+   */
   constructor(message, {kind, status = null, data, cause} = {}) {
     super(message, {cause});
     this.name = 'ApiError';
@@ -12,23 +62,31 @@ export class ApiError extends Error {
 
 /**
  * Create an HTTP client for JSON APIs, with opt-in FormData uploads and blob
- * downloads. Paths are used as supplied (normally /api/...). Timeouts stop
- * waiting only; they cannot cancel an operation already running on the server.
- * Requests are never retried automatically. A request can override the default
- * timeout with timeoutMs; 0 disables the client-side wait timeout.
+ * downloads. Paths are checked against the generated OpenAPI routes. Timeouts
+ * stop waiting only; they cannot cancel an operation already running on the
+ * server. Requests are never retried automatically.
  *
  * @param {object} [options]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {number} [options.timeoutMs]
  */
-export function createApiClient({fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS} = {}) {
-  async function request(path, {
-    method = 'GET', body, bodyType, responseType, headers = {}, signal,
-    timeoutMs: requestTimeoutMs = timeoutMs, ...options
-  } = {}) {
+export function createApiClient({fetchImpl = globalThis.fetch, timeoutMs = 30_000} = {}) {
+  /**
+   * @template {ApiRequestPath} P
+   * @template {import('./generated/schema.d.ts').ApiMethod} [M='GET']
+   * @template {'json' | 'blob'} [R='json']
+   * @param {P} path
+   * @param {TypedApiRequestOptions<P, M, R>} [requestOptions]
+   * @returns {Promise<R extends 'blob' ? Blob : TypedApiResponse<P, M>>}
+   */
+  async function request(path, requestOptions) {
+    const {
+      method = 'GET', body, bodyType, responseType, headers = {}, signal,
+      timeoutMs: requestTimeoutMs = timeoutMs, ...options
+    } = /** @type {*} */ (requestOptions || {});
     const isFormData = bodyType === 'form-data';
     const controller = new AbortController();
-    const onAbort = () => controller.abort(signal.reason);
+    const onAbort = () => controller.abort(signal?.reason);
     let timedOut = false;
     const timer = requestTimeoutMs > 0 ? setTimeout(() => {
       timedOut = true;
@@ -63,8 +121,9 @@ export function createApiClient({fetchImpl = globalThis.fetch, timeoutMs = DEFAU
           kind:'http', status:response.status, data,
         });
       }
-      if (response.status === 204) return null;
-      if (responseType === 'blob') return await response.blob();
+      // Operation-level JSDoc selects the expected response shape.
+      if (response.status === 204) return /** @type {*} */ (null);
+      if (responseType === 'blob') return /** @type {*} */ (await response.blob());
 
       try {
         return await response.json();

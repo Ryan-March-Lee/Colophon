@@ -1,4 +1,7 @@
-import {ApiError, apiClient} from './client.mjs';
+import {ApiError, apiClient, buildApiPath} from './client.mjs';
+/** @typedef {import('./generated/schema.d.ts').AIAskOut} AIAskOut */
+/** @typedef {import('./generated/schema.d.ts').AskIn} AskIn */
+/** @typedef {import('./generated/schema.d.ts').ConversationOut} ConversationOut */
 
 /**
  * Create the AI question and conversation history API. Answers are never
@@ -8,11 +11,16 @@ import {ApiError, apiClient} from './client.mjs';
  * @param {typeof apiClient.request} [options.request]
  */
 export function createAiApi({request = apiClient.request} = {}) {
+  /**
+   * @param {AskIn} payload
+   * @returns {Promise<AIAskOut>}
+   */
   async function ask(payload) {
     try {
       // The backend already bounds model generation time; do not interrupt a
       // long answer with the JSON client's default 30-second wait timeout.
-      return await request('/api/ai/ask', {method:'POST', body:payload, timeoutMs:0});
+      const answer = await request('/api/ai/ask', {method:'POST', body:payload, timeoutMs:0});
+      return answer;
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'invalid-response') {
         throw new Error('问答服务返回了无效的回答，请重试。', {cause:error});
@@ -24,9 +32,15 @@ export function createAiApi({request = apiClient.request} = {}) {
     }
   }
 
+  /**
+   * @param {string} conversationId
+   * @returns {Promise<ConversationOut | null>}
+   */
   async function getConversation(conversationId) {
     try {
-      return await request('/api/conversations/' + encodeURIComponent(conversationId));
+      const path = buildApiPath('/api/conversations/{conversation_id}', {conversation_id:conversationId});
+      const conversation = await request(path);
+      return conversation;
     } catch (error) {
       // Missing or unavailable history must not prevent a new conversation.
       if (error instanceof ApiError && error.kind === 'http') return null;

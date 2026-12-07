@@ -6,17 +6,23 @@ from fastapi import APIRouter, HTTPException
 
 from .. import ai as ai_src
 from .deps import Db
-from .schemas import AISettingsIn, AskIn
+from .schemas import (
+    AIAskOut,
+    AISettingsIn,
+    AISettingsOut,
+    AskIn,
+    ConversationOut,
+)
 
 router = APIRouter()
 
 
-@router.get("/api/settings/ai")
+@router.get("/api/settings/ai", response_model=AISettingsOut)
 def get_ai_settings(conn: Db) -> dict:
     return ai_src.public_settings(conn)
 
 
-@router.put("/api/settings/ai")
+@router.put("/api/settings/ai", response_model=AISettingsOut)
 def put_ai_settings(payload: AISettingsIn, conn: Db) -> dict:
     ai_src.save_settings(
         conn,
@@ -30,7 +36,11 @@ def put_ai_settings(payload: AISettingsIn, conn: Db) -> dict:
     return ai_src.public_settings(conn)
 
 
-@router.post("/api/ai/ask")
+@router.post(
+    "/api/ai/ask",
+    response_model=AIAskOut,
+    response_model_exclude_unset=True,
+)
 def ai_ask(payload: AskIn, conn: Db) -> dict:
     try:
         return ai_src.ask(
@@ -48,7 +58,11 @@ def ai_ask(payload: AskIn, conn: Db) -> dict:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
-@router.get("/api/conversations/{conversation_id}")
+@router.get(
+    "/api/conversations/{conversation_id}",
+    response_model=ConversationOut,
+    response_model_exclude_unset=True,
+)
 def get_conversation(conversation_id: str, conn: Db) -> dict:
     conv = conn.execute(
         "SELECT id, title, scope_json, created_at FROM conversation WHERE id = ?",

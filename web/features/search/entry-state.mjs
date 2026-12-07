@@ -76,9 +76,10 @@ export function createEntryState(initial = {}) {
   return Object.freeze(api);
 }
 
-// Destinations are entry modes, not routes: offline always wins over stale/empty library data.
-export function resolveInitialDestination({online = false, organize = false, startupConsumed = false,
+// Destinations are entry modes, not routes: incompatibility wins over all library data.
+export function resolveInitialDestination({online = false, incompatible = false, organize = false, startupConsumed = false,
   itemCount = 0, taggedCount = 0} = {}) {
+  if (incompatible) return 'incompatible';
   if (!online) return 'offline';
   if (organize) return 'workspace';
   if (startupConsumed) return 'workspace';

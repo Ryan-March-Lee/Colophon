@@ -6,29 +6,39 @@ from .. import repo
 from .deps import Db
 from .schemas import (
     GroupAssignIn,
+    GroupDeleteOut,
     GroupIn,
+    GroupOut,
+    ItemOut,
     MergeIn,
+    OkOut,
+    TagDefinitionOut,
+    TagDeleteOut,
     TagEditIn,
+    TagGroupAssignmentOut,
     TagIn,
+    TagListOut,
     TagRenameConfirmIn,
     TagRenameIn,
+    TagRenameOut,
+    TagTreeOut,
 )
 
 router = APIRouter()
 
 
-@router.get("/api/tags")
+@router.get("/api/tags", response_model=TagTreeOut)
 def list_tags(conn: Db) -> dict:
     return repo.list_tag_groups(conn)
 
 
-@router.get("/api/tags/flat")
+@router.get("/api/tags/flat", response_model=TagListOut)
 def list_tags_flat(conn: Db) -> dict:
     tags = repo.list_tags(conn)
     return {"tags": tags, "total": len(tags)}
 
 
-@router.post("/api/groups")
+@router.post("/api/groups", response_model=GroupOut)
 def create_group(payload: GroupIn, conn: Db) -> dict:
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -39,7 +49,7 @@ def create_group(payload: GroupIn, conn: Db) -> dict:
     return {"id": group_id, "name": payload.name.strip()}
 
 
-@router.delete("/api/groups/{group_id}")
+@router.delete("/api/groups/{group_id}", response_model=GroupDeleteOut)
 def delete_group(group_id: str, conn: Db) -> dict:
     affected = repo.delete_tag_group(conn, group_id)
     if affected is None:
@@ -47,7 +57,7 @@ def delete_group(group_id: str, conn: Db) -> dict:
     return {"ok": True, "movedToUnfiled": affected}
 
 
-@router.post("/api/groups/assign")
+@router.post("/api/groups/assign", response_model=TagGroupAssignmentOut)
 def assign_group(payload: GroupAssignIn, conn: Db) -> dict:
     group_id = payload.group_id
     try:
@@ -73,7 +83,7 @@ def assign_group(payload: GroupAssignIn, conn: Db) -> dict:
     return result
 
 
-@router.patch("/api/tags/{tag_id}/definition")
+@router.patch("/api/tags/{tag_id}/definition", response_model=TagDefinitionOut)
 def patch_tag_definition(tag_id: str, payload: TagEditIn, conn: Db) -> dict:
     result = repo.set_tag_definition(conn, tag_id, payload.definition)
     if not result:
@@ -91,13 +101,13 @@ def _tag_rename_result(conn, tag_id: str, name: str, token: str | None = None) -
     return result
 
 
-@router.post("/api/tags/{tag_id}/rename/preview")
+@router.post("/api/tags/{tag_id}/rename/preview", response_model=TagRenameOut)
 def preview_tag_rename(tag_id: str, payload: TagRenameIn, conn: Db) -> dict:
     plan, _ = _tag_rename_result(conn, tag_id, payload.name)
     return plan
 
 
-@router.patch("/api/tags/{tag_id}/rename")
+@router.patch("/api/tags/{tag_id}/rename", response_model=TagRenameOut)
 def confirm_tag_rename(tag_id: str, payload: TagRenameConfirmIn, conn: Db) -> dict:
     plan, applied = _tag_rename_result(conn, tag_id, payload.name, payload.token)
     if not applied:
@@ -105,7 +115,7 @@ def confirm_tag_rename(tag_id: str, payload: TagRenameConfirmIn, conn: Db) -> di
     return plan
 
 
-@router.delete("/api/tags/{tag_id}")
+@router.delete("/api/tags/{tag_id}", response_model=TagDeleteOut)
 def delete_tag(tag_id: str, conn: Db, expected_count: int = Query(ge=0)) -> dict:
     result = repo.delete_tag(conn, tag_id, expected_count)
     if result is None:
@@ -116,7 +126,7 @@ def delete_tag(tag_id: str, conn: Db, expected_count: int = Query(ge=0)) -> dict
     return {"ok": True, "affectedItems": affected}
 
 
-@router.post("/api/items/{item_id}/tags")
+@router.post("/api/items/{item_id}/tags", response_model=ItemOut)
 def add_tag(item_id: str, payload: TagIn, conn: Db) -> dict:
     try:
         item = repo.add_tag(
@@ -141,7 +151,7 @@ def add_tag(item_id: str, payload: TagIn, conn: Db) -> dict:
     return item
 
 
-@router.delete("/api/items/{item_id}/tags")
+@router.delete("/api/items/{item_id}/tags", response_model=ItemOut)
 def remove_tag(item_id: str, facet: str, name: str, conn: Db) -> dict:
     try:
         item = repo.remove_tag(conn, item_id, facet, name)
@@ -152,7 +162,7 @@ def remove_tag(item_id: str, facet: str, name: str, conn: Db) -> dict:
     return item
 
 
-@router.post("/api/merge")
+@router.post("/api/merge", response_model=OkOut)
 def merge(payload: MergeIn, conn: Db) -> dict:
     try:
         repo.merge(conn, payload.facet, payload.from_name, payload.to_name)

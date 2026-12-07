@@ -39,6 +39,7 @@ import {createTransferDialog} from './features/transfer/dialog.mjs';
 import {createModal} from './ui/modal.mjs';
 import {bindKeyboard} from './ui/keyboard.mjs';
 import {createToast, escapeHTML} from './ui/dom.mjs';
+import {prepareStartup} from './startup.mjs';
 
 const $ = selector => document.querySelector(selector);
 if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
@@ -310,13 +311,25 @@ async function start() {
   const reconnectingEntry = entry.isActive();
   document.documentElement.dataset.appStartup = 'starting';
   try {
-    try { await library.refreshPapers(); } catch (error) { /* Keep the empty library and retry button. */ }
-    if (library.isOnline()) await library.refreshGroups();
-    try {
-      const response = await healthApi.getHealth();
-      if (response.ok) startupId = (await response.json()).startupId || null;
-    } catch (error) { startupId = null; }
-    if (library.isOnline()) await model.load();
+    const startup = await prepareStartup({
+      health:healthApi,
+      refreshPapers:() => library.refreshPapers(),
+      refreshGroups:() => library.refreshGroups(),
+      loadSettings:() => model.load(),
+      isOnline:() => library.isOnline(),
+    });
+    startupId = startup.status === 'ready' ? startup.startupId : null;
+
+    if (startup.status === 'incompatible') {
+      entry.show({incompatible:true});
+      document.documentElement.dataset.appStartup = 'error';
+      return;
+    }
+    if (startup.status === 'offline') {
+      entry.show({online:false});
+      document.documentElement.dataset.appStartup = 'ready';
+      return;
+    }
 
     const organizing = location.hash === '#organize';
     const startupConsumed = Boolean(startupId && storage.getItem(STARTUP_ENTRY_KEY) === startupId);

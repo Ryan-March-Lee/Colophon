@@ -9,6 +9,9 @@ __pycache__/
 *.db-wal
 *.db-shm
 
+# 前端类型检查开发依赖
+node_modules/
+
 # 运行时书库（用户数据）
 /library/*
 !/library/.gitkeep

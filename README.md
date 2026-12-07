@@ -64,9 +64,30 @@ python run.py --browser  # 浏览器模式，方便开 DevTools
 ## 测试
 
 ```powershell
+npm.cmd ci
+python scripts/generate_api_types.py --check
 python -m unittest discover -s tests -q
 node --test tests/*.test.mjs
+npm.cmd run check:api
 ```
+
+`check:api` 使用锁定的 TypeScript 开发依赖，严格检查 `web/api/*.mjs` 与生成的声明，不检查其他前端业务模块。静态路由可直接请求，动态路由通过 `buildApiPath` 按 OpenAPI 模板构造并统一编码原始路径参数。Client 按「路径 + HTTP 方法」关联 OpenAPI 的请求体和响应类型；类型检查负向测试会确认错误路径、方法与路由不匹配、错误请求 payload 和不存在的响应字段能够被静态发现。
+
+## API 类型产物
+
+后端响应模型变更后，从仓库根目录重新生成 OpenAPI 与前端类型声明：
+
+```powershell
+python scripts/generate_api_types.py
+python scripts/generate_api_types.py --check
+```
+
+- `web/api/generated/openapi.json`：由 FastAPI 实时导出的 OpenAPI 3.1 契约。
+- `web/api/generated/schema.d.ts`：由上述契约生成的 TypeScript 请求/响应模型、路由声明与 `ApiOperationMap` 操作级契约；仅用于 JSDoc 静态检查，不引入完整 TypeScript 工具链。
+- 后端 JSON 响应模型启用严格类型校验，已知字段不会把字符串数值等错误类型静默转换为合法响应；动态扩展字段仍按既有策略保留。
+- `web/api/generated/revision.mjs`：由后端 `app.API_REVISION` 生成的前端预期 revision；浏览器启动时与 `/api/health` 精确匹配，不匹配或健康字段无效时停止业务启动并显示重试入口。
+- 三个文件均纳入版本控制，**不要手工编辑**；评审接口变更时应同时评审生成文件的差异。
+- 生成脚本只使用 Python 标准库，并在临时书库中加载应用，不读取或修改用户书库。`--check` 用于 CI、发布构建或提交前检查产物是否已同步，过期时返回非零退出码。
 
 ## 项目结构
 

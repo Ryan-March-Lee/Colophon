@@ -3,6 +3,7 @@ import {tagColor} from '../../library/tag-color.mjs';
 import {createEntryState, resolveInitialDestination, validTagIds} from './entry-state.mjs';
 
 const MODE_COPY = {
+  incompatible:{eyebrow:'版本不匹配', title:'本地服务版本与页面不匹配', description:'请重启 Colophon 或刷新页面后重试。'},
   offline:{eyebrow:'连接中断', title:'暂时连不上本地服务', description:'请确认 Colophon 的本地服务仍在运行，再重新连接。'},
   import:{eyebrow:'开始使用', title:'把文献带进 Colophon', description:'书库还是空的。先导入 PDF 或分享包，再开始检索与整理。'},
   organize:{eyebrow:'先整理书库', title:'文献已导入，还没有可检索内容', description:'先补全元数据并打上标签。整理完成后，这里会出现标签与关键词检索。'},
@@ -271,7 +272,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
           '<div class="entry-tag-foot"><span id="entryTagStatus" role="status"></span>' +
             '<button class="btn tiny entry-more" type="button" data-act="entry-more" data-entry-focus="more">显示更多</button></div>' +
         '</section>' : '<div class="entry-guidance-actions">' +
-          (mode === 'offline' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
+          (mode === 'offline' || mode === 'incompatible' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
             mode === 'import' ? '<button class="btn primary" type="button" data-act="entry-import" data-entry-focus="import">导入文献</button>' :
               '<button class="btn primary" type="button" data-act="entry-organize" data-entry-focus="organize">开始整理</button>') +
         '</div>') + '</section>';
@@ -390,7 +391,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     const tagged = entryTagData(library.getTagTree(), papers);
     data = tagged;
     itemCount = next.itemCount ?? papers.length;
-    destination = {organize:next.organize, startupConsumed:next.startupConsumed};
+    destination = {incompatible:next.incompatible, organize:next.organize, startupConsumed:next.startupConsumed};
     mode = resolveInitialDestination({online:next.online ?? library.isOnline(), ...destination, itemCount, taggedCount:next.taggedCount ?? tagged.taggedCount});
     if (mode === 'workspace') {
       mode = null;

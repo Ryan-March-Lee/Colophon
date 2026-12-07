@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from .. import sharing
 from .local import local_path, require_local_browser
+from .schemas import FSListOut
 
 router = APIRouter()
 
@@ -92,7 +93,11 @@ def _fs_roots() -> list[dict]:
     return roots
 
 
-@router.get("/api/fs/list", dependencies=[Depends(require_local_browser)])
+@router.get(
+    "/api/fs/list",
+    dependencies=[Depends(require_local_browser)],
+    response_model=FSListOut,
+)
 def fs_list(path: str | None = None, kind: Literal["pdf", "share"] = "pdf") -> dict:
     """应用内导入窗的目录列表：按导入类型列文件，不列隐藏项。"""
     suffix = sharing.SUFFIX if kind == "share" else ".pdf"

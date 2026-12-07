@@ -5,7 +5,15 @@ from fastapi import APIRouter, HTTPException
 from .. import metadata as metadata_src
 from .. import repo
 from .deps import Db
-from .schemas import FieldsIn, FetchQueueIn, MetadataRefreshIn
+from .schemas import (
+    FieldsIn,
+    FetchMetadataOut,
+    FetchQueueIn,
+    MetadataQueueFetchOut,
+    MetadataRefreshIn,
+    MetadataRefreshOut,
+    MetadataRefreshPreviewOut,
+)
 
 router = APIRouter()
 
@@ -29,7 +37,11 @@ def _resolve_kwargs(state: dict, found: dict | None) -> dict:
     }
 
 
-@router.post("/api/items/{item_id}/metadata")
+@router.post(
+    "/api/items/{item_id}/metadata",
+    response_model=FetchMetadataOut,
+    response_model_exclude_unset=True,
+)
 def fetch_item_metadata(item_id: str, conn: Db) -> dict:
     state, found = _resolve_current(conn, item_id)
     report = metadata_src.resolve(**_resolve_kwargs(state, found), current=state, conn=conn, use_ai=True)
@@ -44,7 +56,11 @@ def fetch_item_metadata(item_id: str, conn: Db) -> dict:
     return {"ok": True, "item": item, "report": report}
 
 
-@router.post("/api/items/{item_id}/metadata/refresh/preview")
+@router.post(
+    "/api/items/{item_id}/metadata/refresh/preview",
+    response_model=MetadataRefreshPreviewOut,
+    response_model_exclude_unset=True,
+)
 def preview_metadata_refresh(item_id: str, conn: Db) -> dict:
     state, found = _resolve_current(conn, item_id)
     report = metadata_src.resolve(**_resolve_kwargs(state, found), use_ai=False, refresh=True)
@@ -64,7 +80,7 @@ def preview_metadata_refresh(item_id: str, conn: Db) -> dict:
     }
 
 
-@router.patch("/api/items/{item_id}/metadata/refresh")
+@router.patch("/api/items/{item_id}/metadata/refresh", response_model=MetadataRefreshOut)
 def confirm_metadata_refresh(item_id: str, payload: MetadataRefreshIn, conn: Db) -> dict:
     with conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -79,7 +95,7 @@ def confirm_metadata_refresh(item_id: str, payload: MetadataRefreshIn, conn: Db)
     return {"updated": len(changes)}
 
 
-@router.post("/api/import/queue/fetch")
+@router.post("/api/import/queue/fetch", response_model=MetadataQueueFetchOut)
 def fetch_queue_metadata(payload: FetchQueueIn, conn: Db) -> dict:
     results: list[dict] = []
     item_filter = " AND id = ?" if payload.itemId is not None else ""

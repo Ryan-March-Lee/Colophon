@@ -1,5 +1,7 @@
-import {ApiError, apiClient} from './client.mjs';
+import {ApiError, apiClient, buildApiPath} from './client.mjs';
+/** @typedef {import('./generated/schema.d.ts').FSListOut} FSListOut */
 
+/** @param {unknown} error @returns {never} */
 function listFailure(error) {
   if (!(error instanceof ApiError)) throw error;
   if (error.kind === 'http') {
@@ -23,17 +25,24 @@ function listFailure(error) {
 export function createFilesApi({request = apiClient.request} = {}) {
   // Resource locator for PDF.js, which streams the response itself instead of
   // using the JSON client. Keep the URL construction at the API boundary.
+  /** @param {string} itemId @returns {string} */
   function itemFileUrl(itemId) {
-    return '/api/items/' + encodeURIComponent(itemId) + '/file';
+    return buildApiPath('/api/items/{item_id}/file', {item_id:itemId});
   }
 
+  /**
+   * @param {'pdf' | 'share'} kind
+   * @param {string} [path]
+   * @returns {Promise<FSListOut>}
+   */
   async function list(kind, path) {
-    const pathname = '/api/fs/list?kind=' + encodeURIComponent(kind) +
-      (path ? '&path=' + encodeURIComponent(path) : '');
+    const query = 'kind=' + encodeURIComponent(kind) + (path ? '&path=' + encodeURIComponent(path) : '');
+    const pathname = buildApiPath('/api/fs/list', {}, query);
     try {
-      return await request(pathname, {
+      const result = await request(pathname, {
         headers:{'X-Colophon-Import':'1'},
       });
+      return result;
     } catch (error) {
       listFailure(error);
     }

@@ -81,8 +81,10 @@ test('excluded tags are submittable alone, prune independently, and take precede
     {q:'', tagIds:['b'], excludeTagIds:['a']});
 });
 
-test('initial destination prioritizes offline, deep links, consumption, then library guidance', () => {
+test('initial destination prioritizes incompatibility, offline, deep links, consumption, then library guidance', () => {
   const online = {online:true, itemCount:3, taggedCount:2};
+  assert.equal(resolveInitialDestination({...online, incompatible:true, organize:true, startupConsumed:true}), 'incompatible');
+  assert.equal(resolveInitialDestination({incompatible:true}), 'incompatible');
   assert.equal(resolveInitialDestination(), 'offline');
   assert.equal(resolveInitialDestination({...online, online:false, organize:true, startupConsumed:true}), 'offline');
   assert.equal(resolveInitialDestination({...online, organize:true, startupConsumed:true}), 'workspace');

@@ -1,11 +1,24 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {ApiError, createApiClient} from '../web/api/client.mjs';
+import {ApiError, buildApiPath, createApiClient} from '../web/api/client.mjs';
 
 const response = (body, status = 200) => new Response(
   body === undefined ? null : JSON.stringify(body),
   {status, headers:{'Content-Type':'application/json'}},
 );
+
+test('buildApiPath encodes raw segments and appends query strings', () => {
+  assert.equal(
+    buildApiPath('/api/items/{item_id}/tags', {item_id:'a/b ?#'}, new URLSearchParams({facet:'topic', name:'x y'})),
+    '/api/items/a%2Fb%20%3F%23/tags?facet=topic&name=x+y',
+  );
+});
+
+test('buildApiPath rejects missing and unknown route parameters', () => {
+  assert.throws(() => buildApiPath('/api/items/{item_id}'), /Missing API route parameter/);
+  assert.throws(() => buildApiPath('/api/items/{item_id}', {other:'x'}), /Unknown API route parameter/);
+  assert.throws(() => buildApiPath('/api/items/{item_id}', {item_id:'x', other:'y'}), /Unknown API route parameter/);
+});
 
 test('JSON GET preserves the relative path and does not send credentials or a body', async () => {
   let call;

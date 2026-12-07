@@ -1,0 +1,12 @@
+{
+  "name": "colophon",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check:api": "tsc --noEmit -p web/api/tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

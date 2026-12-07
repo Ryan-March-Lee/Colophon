@@ -107,6 +107,27 @@ test('background reconnect to an already-consumed startup hides the entry withou
   assert.deepEqual(activeChanges, [true, false]);
 });
 
+test('incompatible startup stays visible through library updates and offers a retry', async t => {
+  let reconnects = 0;
+  const {entry, root, listeners} = controllerHarness(t, {hooks:{onReconnect:() => { reconnects++; }}});
+  assert.equal(entry.show({online:true, incompatible:true, startupConsumed:true}), true);
+  assert.equal(entry.mode(), 'incompatible');
+  assert.match(root.innerHTML, /本地服务版本与页面不匹配/);
+  assert.match(root.innerHTML, /请重启 Colophon 或刷新页面后重试/);
+  assert.match(root.innerHTML, /data-act="entry-retry"/);
+
+  listeners.get('library')();
+  assert.equal(entry.mode(), 'incompatible');
+
+  const button = {disabled:false, textContent:'', dataset:{act:'entry-retry'}};
+  let stopped = false;
+  await listeners.get('click')({
+    target:{closest:() => button}, dataset:{act:'entry-retry'}, stopPropagation() { stopped = true; },
+  });
+  assert.equal(reconnects, 1);
+  assert.equal(stopped, true);
+});
+
 test('keyword Enter leaves IME composition alone and submits a committed draft once', async t => {
   const submissions = [];
   const {entry, listeners} = controllerHarness(t, {hooks:{onSubmit:payload => submissions.push(payload)}});

@@ -6,18 +6,25 @@ from fastapi.responses import FileResponse
 from .. import repo
 from .deps import Db
 from .local import is_local_request
-from .schemas import FieldsIn, ItemPatch
+from .schemas import (
+    AttachPdfOut,
+    DeleteItemOut,
+    FieldsIn,
+    ItemListOut,
+    ItemOut,
+    ItemPatchIn,
+)
 
 router = APIRouter()
 
 
-@router.get("/api/items")
+@router.get("/api/items", response_model=ItemListOut)
 def list_items(conn: Db) -> dict:
     items = repo.list_items(conn)
     return {"items": items, "total": len(items)}
 
 
-@router.get("/api/items/{item_id}")
+@router.get("/api/items/{item_id}", response_model=ItemOut)
 def get_item(item_id: str, conn: Db) -> dict:
     item = repo.get_item(conn, item_id)
     if not item:
@@ -25,7 +32,7 @@ def get_item(item_id: str, conn: Db) -> dict:
     return item
 
 
-@router.delete("/api/items/{item_id}")
+@router.delete("/api/items/{item_id}", response_model=DeleteItemOut)
 def delete_item(item_id: str, request: Request, conn: Db) -> dict:
     # 旧页面的删除请求可能没有授权移除 PDF，必须重新打开新版确认框。
     if not is_local_request(request) or request.headers.get("x-colophon-delete") != "permanent":
@@ -54,7 +61,7 @@ def item_file(item_id: str, conn: Db) -> FileResponse:
     )
 
 
-@router.post("/api/items/{item_id}/file")
+@router.post("/api/items/{item_id}/file", response_model=AttachPdfOut)
 async def attach_item_file(item_id: str, conn: Db, file: UploadFile = File(...)) -> dict:
     data = await file.read()
     result = repo.attach_pdf(conn, item_id, file.filename or "paper.pdf", data)
@@ -65,14 +72,14 @@ async def attach_item_file(item_id: str, conn: Db, file: UploadFile = File(...))
     return result
 
 
-@router.get("/api/import/queue")
+@router.get("/api/import/queue", response_model=ItemListOut)
 def import_queue(conn: Db) -> dict:
     items = repo.import_queue(conn)
     return {"items": items, "total": len(items)}
 
 
-@router.patch("/api/items/{item_id}")
-def patch_item(item_id: str, payload: ItemPatch, conn: Db) -> dict:
+@router.patch("/api/items/{item_id}", response_model=ItemOut)
+def patch_item(item_id: str, payload: ItemPatchIn, conn: Db) -> dict:
     fields = payload.model_dump(exclude_unset=True)
     item = repo.patch_item(conn, item_id, fields)
     if not item:
@@ -80,7 +87,7 @@ def patch_item(item_id: str, payload: ItemPatch, conn: Db) -> dict:
     return item
 
 
-@router.patch("/api/items/{item_id}/fields")
+@router.patch("/api/items/{item_id}/fields", response_model=ItemOut)
 def patch_fields(item_id: str, payload: FieldsIn, conn: Db) -> dict:
     fields = payload.model_dump(exclude_unset=True)
     try:
