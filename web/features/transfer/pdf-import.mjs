@@ -1,4 +1,4 @@
-export function createPdfImport({browser, requestJSON, notify, refreshLibrary, onImported}){
+export function createPdfImport({browser, imports, notify, refreshLibrary, onImported}){
   function open(anchor){
     const submission = {busy:false, message:''};
     return browser.open(anchor, {
@@ -16,7 +16,7 @@ export function createPdfImport({browser, requestJSON, notify, refreshLibrary, o
     browser.render();
     let data;
     try{
-      data = await requestJSON('/api/import/paths', payload);
+      data = await imports.importPaths(payload);
     }catch(error){
       submission.message = '导入失败：' + error.message;
     }finally{

@@ -23,7 +23,7 @@
 | A01 | GET | `/api/items` | `app/api/items.py:list_items` | `web/library/store.mjs:refreshPapers` | 核心业务 | 可用 |
 | A02 | GET | `/api/items/{item_id}` | `app/api/items.py:get_item` | 无调用方（列表读取由 A01 承担） | 核心业务 | 可用 |
 | A03 | DELETE | `/api/items/{item_id}` | `app/api/items.py:delete_item` | `web/library/store.mjs:deletePaper` | 核心业务 | 可用〔本机+删除标头〕 |
-| A04 | GET | `/api/items/{item_id}/file` | `app/api/items.py:item_file` | `web/features/reader/pdf-document.mjs:load`；`web/features/clean/pdf-preview.mjs` 间接调用 | 核心业务 | 可用 |
+| A04 | GET | `/api/items/{item_id}/file` | `app/api/items.py:item_file` | `web/api/files.mjs:itemFileUrl` 提供 URL；`web/features/reader/pdf-document.mjs:load` 与 `web/features/clean/pdf-preview.mjs` 由 PDF.js 直接读取流 | 核心业务 | 可用 |
 | A05 | POST | `/api/items/{item_id}/file` | `app/api/items.py:attach_item_file` | `web/features/reader/reader.mjs:attachPdf` | 核心业务 | 可用 |
 | A06 | GET | `/api/import/queue` | `app/api/items.py:import_queue` | 无调用方（待补全队列由 A01 数据派生） | 核心业务 | 可用 |
 | A07 | PATCH | `/api/items/{item_id}` | `app/api/items.py:patch_item` | `web/library/writes.mjs:save` | 核心业务 | 可用 |
@@ -52,7 +52,7 @@
 | A30 | POST | `/api/share/export` | `app/api/share.py:share_export` | `web/features/transfer/share-export.mjs:downloadShare` | 核心业务 | 可用〔本机+标头〕 |
 | A31 | GET | `/api/clean/scan` | `app/api/clean.py:clean_scan` | `web/features/clean/panel.mjs:openClean` | 核心业务 | 可用 |
 | A32 | POST | `/api/clean/apply` | `app/api/clean.py:clean_apply` | `web/features/clean/panel.mjs:applyClean` | 核心业务 | 可用 |
-| A33 | GET | `/api/health` | `app/main.py:health` | `web/app.mjs:start`（当前只读取 `startupId`） | 核心业务 | 可用 |
+| A33 | GET | `/api/health` | `app/main.py:health` | `web/api/health.mjs:getHealth`；`web/app.mjs:start` 当前只读取 `startupId` | 核心业务 | 可用 |
 | A34 | GET | `/api/fs/list` | `app/api/fs.py:fs_list` | `web/features/transfer/file-browser.mjs:loadLocation` | 本地文件增强 | 可用〔本机+标头〕 |
 | A35 | POST | `/api/import/paths` | `app/api/imports.py:import_paths` | `web/features/transfer/pdf-import.mjs:run` | 本地文件增强 | 可用〔本机+标头〕 |
 | A36 | POST | `/api/share/import` | `app/api/share.py:share_import` | `web/features/transfer/share-import.mjs:previewFile`、`submitPreview` | 本地文件增强 | 可用〔本机+标头〕 |

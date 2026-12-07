@@ -1,4 +1,6 @@
-export function createWriteQueue({request, isDeleted, onSaveError}) {
+import {isItemsHttpError} from '../api/items.mjs';
+
+export function createWriteQueue({items, isDeleted, onSaveError}) {
   const timers = new Map();
   const pending = new Map();
   const active = new Map();
@@ -23,15 +25,12 @@ export function createWriteQueue({request, isDeleted, onSaveError}) {
     if (!body) return;
     pending.delete(itemId);
     activeBodies.set(itemId, body);
-    const operation = Promise.resolve().then(() => request('/api/items/' + encodeURIComponent(itemId), {
-      method: 'PATCH',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(body),
-    })).then((response) => {
-      if (!response.ok) throw new Error('保存失败，改动只在本页');
-    }).catch((error) => {
+    const operation = Promise.resolve().then(() => items.patchItem(itemId, body)).catch((error) => {
       if (!isDeleted(itemId)) {
         pending.set(itemId, {...body, ...pending.get(itemId)});
+      }
+      if (isItemsHttpError(error)) {
+        throw new Error('保存失败，改动只在本页', {cause:error});
       }
       throw error;
     }).finally(() => {

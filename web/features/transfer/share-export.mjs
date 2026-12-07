@@ -2,7 +2,7 @@ import * as Retrieval from '../../retrieval.mjs';
 import {transferIcon as importIcon} from './icons.mjs';
 import {parseFilterYearRange} from '../search/year-filter.mjs';
 
-export function createShareExport({dialog, request, escapeHTML:esc, isOnline, notify, getSnapshot, sortPapers, scopeLabels, savePendingPatch}){
+export function createShareExport({dialog, imports, escapeHTML:esc, isOnline, notify, getSnapshot, sortPapers, scopeLabels, savePendingPatch}){
   const {root:modal} = dialog;
   const $ = (selector, root = modal) => root.querySelector(selector);
   const $$ = (selector, root = modal) => [...root.querySelectorAll(selector)];
@@ -242,15 +242,10 @@ export function createShareExport({dialog, request, escapeHTML:esc, isOnline, no
     renderShareModal();
     try{
       if(shareView.notes) await Promise.all([...shareView.selected].map(savePendingPatch));
-      const response = await request('/api/share/export', {
-        method:'POST', headers:{'Content-Type':'application/json','X-Colophon-Import':'1'},
-        body:JSON.stringify({item_ids:[...shareView.selected],groups:shareView.groups,notes:shareView.notes})
+      const blob = await imports.exportShare({
+        item_ids:[...shareView.selected], groups:shareView.groups, notes:shareView.notes,
       });
-      if(!response.ok){
-        const data = await response.json().catch(() => null);
-        throw new Error(typeof data?.detail === 'string' ? data.detail : '请求失败（HTTP ' + response.status + '）');
-      }
-      const url = URL.createObjectURL(await response.blob());
+      const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       const timestamp = new Date().toISOString().replaceAll(':','-');

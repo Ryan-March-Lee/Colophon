@@ -12,8 +12,10 @@ const paper = (id, year, topicIds, needsReview = false) => ({
 async function fixture() {
   const items = [paper('new', 2025, ['a', 'b']), paper('old', 2010, ['b']),
     paper('unknown', null, ['a']), paper('review paper', null, [], true), paper('untagged paper', 2025, [])];
-  const library = createLibrary({request:async url => ({ok:true, json:async () => url === '/api/items'
-    ? {items} : {groups:[{id:'g', tags:[{id:'a'}, {id:'b'}]}]}})});
+  const library = createLibrary({
+    items:{listItems:async () => items},
+    tags:{getTagTree:async () => ({groups:[{id:'g', tags:[{id:'a'}, {id:'b'}]}]})},
+  });
   const search = createSearchModel({library});
   await library.refreshPapers();
   await library.refreshGroups();

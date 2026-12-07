@@ -1,6 +1,6 @@
 import {transferIcon} from './icons.mjs';
 
-export function createShareImport({dialog, browser, pdfImport, requestJSON, escapeHTML:esc, isOnline, notify, refreshLibrary, onImported}){
+export function createShareImport({dialog, browser, pdfImport, imports, escapeHTML:esc, isOnline, notify, refreshLibrary, onImported}){
   const {root} = dialog;
   const panel = {close};
   let view = null;
@@ -35,7 +35,7 @@ export function createShareImport({dialog, browser, pdfImport, requestJSON, esca
       browser.render();
       let preview;
       try{
-        preview = await requestJSON('/api/share/import', {path});
+        preview = await imports.importShare({path});
       }catch(error){
         submission.message = error.message;
       }finally{
@@ -59,7 +59,7 @@ export function createShareImport({dialog, browser, pdfImport, requestJSON, esca
     render();
     let data;
     try{
-      data = await requestJSON('/api/share/import', confirm ? {path, token:preview.token} : {path});
+      data = await imports.importShare(confirm ? {path, token:preview.token} : {path});
     }catch(error){
       view.message = error.message;
     }finally{

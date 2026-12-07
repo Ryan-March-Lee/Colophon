@@ -1,6 +1,6 @@
 import {createPdfDocument} from '../reader/pdf-document.mjs';
 
-export function createCleanPdfPreview({root, getPaper, escapeHTML:esc}) {
+export function createCleanPdfPreview({root, getPaper, files, escapeHTML:esc}) {
   const {ownerDocument:document} = root;
   const $ = (selector, element = document) => element.querySelector(selector);
   const {defaultView:window} = document;
@@ -9,7 +9,7 @@ export function createCleanPdfPreview({root, getPaper, escapeHTML:esc}) {
     if($('#cleanPdfPreview')) return;
     const paper = getPaper(id);
     if(!paper?.hasFile) return;
-    const pdf = createPdfDocument({getPdfJs:() => window.pdfjsLib});
+    const pdf = createPdfDocument({getPdfJs:() => window.pdfjsLib, getFileUrl:files.itemFileUrl});
     const dialog = document.createElement('dialog');
     dialog.id = 'cleanPdfPreview';
     dialog.className = 'modal-card clean-dialog clean-pdf-preview';

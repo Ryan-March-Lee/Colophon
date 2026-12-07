@@ -1,5 +1,5 @@
 // PDF.js owns the worker and page proxies through its loading task, even after it resolves.
-export function createPdfDocument({getPdfJs}) {
+export function createPdfDocument({getPdfJs, getFileUrl}) {
   let active = null;
 
   function release() {
@@ -16,7 +16,8 @@ export function createPdfDocument({getPdfJs}) {
       try {
         const pdfJs = getPdfJs();
         if (!pdfJs) return 'unavailable';
-        entry.task = pdfJs.getDocument({url:'/api/items/' + encodeURIComponent(itemId) + '/file'});
+        // PDF.js directly loads the file stream; only the URL comes from the API layer.
+        entry.task = pdfJs.getDocument({url:getFileUrl(itemId)});
         const doc = await entry.task.promise;
         if (!isCurrent()) return 'stale';
         entry.doc = doc;

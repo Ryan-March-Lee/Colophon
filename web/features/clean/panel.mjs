@@ -14,7 +14,7 @@ function cleanBatch(data){
   return {authors:ops(data.authors), orgs:ops(data.orgs)};
 }
 
-export function createCleanPanel({dialog:surface, library, request, trackWrite, escapeHTML:esc, notify:toast,
+export function createCleanPanel({dialog:surface, library, clean, trackWrite, escapeHTML:esc, notify:toast,
   refreshPapers, returnToTags, previewPdf}) {
   const modal = surface.root;
   const document = modal.ownerDocument;
@@ -117,9 +117,7 @@ export function createCleanPanel({dialog:surface, library, request, trackWrite, 
     surface.open(panel);
     $('[data-act="close-clean"]')?.focus({preventScroll:true});
     try{
-      const res = await request('/api/clean/scan', {cache:'no-store'});
-      if(!res.ok) throw new Error('http ' + res.status);
-      current.data = await res.json();
+      current.data = await clean.scan();
     }catch(err){
       current.error = '读取失败，请重试';
     }
@@ -201,15 +199,7 @@ export function createCleanPanel({dialog:surface, library, request, trackWrite, 
     renderCleanModal();
     $('.clean-card').focus({preventScroll:true});
     try{
-      const r = await trackWrite(async () => {
-        const res = await request('/api/clean/apply', {
-          method:'POST',
-          headers:{'Content-Type':'application/json'},
-          body: JSON.stringify(ops)
-        });
-        if(!res.ok) throw new Error('apply');
-        return res.json();
-      });
+      const r = await trackWrite(() => clean.apply(ops));
       for(const kind of ['authors', 'orgs']){
         const appliedIds = new Set(ops[kind].map(op => op.id));
         s.data[kind] = s.data[kind].filter(it => !appliedIds.has(it.id));

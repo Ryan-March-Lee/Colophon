@@ -4,7 +4,7 @@ import {createPdfNavigation} from './navigation.mjs';
 import {createReaderSidebar} from './sidebar.mjs';
 import {missingPdfHTML} from './missing-pdf.mjs';
 
-export function createReader({root, library, tags, storage, request, trackWrite, escapeHTML:esc, notify,
+export function createReader({root, library, tags, storage, imports, files, trackWrite, escapeHTML:esc, notify,
   refreshPapers, renderLibrary, focusWorkspaceTitle, openTagLibrary, editMetadata, previewMetadata,
   onItemChange, onVisibilityChange, closeAI, openAI, getNextUntagged, openOrganize}) {
   const document = root.ownerDocument;
@@ -12,7 +12,7 @@ export function createReader({root, library, tags, storage, request, trackWrite,
   const loading = root.querySelector('#readerLoading');
   const fileInput = root.querySelector('#attachInput');
   const pdfJs = () => document.defaultView.pdfjsLib;
-  const pdf = createPdfDocument({getPdfJs:pdfJs});
+  const pdf = createPdfDocument({getPdfJs:pdfJs, getFileUrl:files.itemFileUrl});
   const pages = createPdfPages({body, pdfJs});
   const navigation = createPdfNavigation({root, pages, storage});
   let itemId = null, opener = null, openerPanel = null;
@@ -165,11 +165,7 @@ export function createReader({root, library, tags, storage, request, trackWrite,
     const isCurrent = () => itemId === id && uploadRevision === revision;
     setLoading(true, '正在上传…');
     try {
-      const data = await trackWrite(async () => {
-        const res = await request('/api/items/' + encodeURIComponent(id) + '/file', {method:'POST', body:form});
-        if (!res.ok) throw new Error('http ' + res.status);
-        return res.json();
-      });
+      const data = await trackWrite(() => imports.attachPdf(id, form));
       const duplicate = data.status === 'duplicate' && data.item_id && data.item_id !== id;
       const targetId = duplicate ? data.item_id : id;
       if (!duplicate || !library.getPaper(targetId)?.hasFile) await refreshPapers();

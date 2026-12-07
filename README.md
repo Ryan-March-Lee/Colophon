@@ -72,7 +72,7 @@ node --test tests/*.test.mjs
 
 ```
 app/      FastAPI + SQLite，API 在 app/api/，元数据在 app/metadata.py，AI 在 app/ai.py
-web/      前端模块：app.mjs 装配，features/ 功能，检索内核 web/retrieval.mjs
+web/      前端模块：app.mjs 装配，api/ 通信边界，features/ 功能，检索内核 web/retrieval.mjs
 docs/     规格、检索模型、流程板与组件清单
 library/  运行时书库（自动创建，已 gitignore）
 run.py    唯一入口；build.ps1 / Colophon.spec / packaging/ 负责打包

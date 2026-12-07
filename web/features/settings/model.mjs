@@ -1,4 +1,4 @@
-export function createModelSettings({root, request, escapeHTML:esc, notify:toast, trackWrite, onChange, onSaved}) {
+export function createModelSettings({root, settings, escapeHTML:esc, notify:toast, trackWrite, onChange, onSaved}) {
   let ai = Object.freeze({baseUrl:'', model:'', hasKey:false, keyHint:''});
   let busy = false;
   let revision = 0;
@@ -63,15 +63,7 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
     ++revision;
     setBusyControls(section);
     try{
-      ai = Object.freeze(await trackWrite(async () => {
-        const res = await request('/api/settings/ai', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if(!res.ok) throw new Error('http ' + res.status);
-        return res.json();
-      }));
+      ai = Object.freeze(await trackWrite(() => settings.saveAISettings(payload)));
       onChange();
       const visible = originalView === view && section.isConnected && !section.hidden;
       if(visible && !clear) onSaved();
@@ -93,10 +85,8 @@ export function createModelSettings({root, request, escapeHTML:esc, notify:toast
   async function loadAISettings(){
     const sequence = ++revision;
     try{
-      const res = await request('/api/settings/ai', { cache: 'no-store' });
-      if(!res.ok) return;
-      const settings = await res.json();
-      if(sequence === revision && !busy) ai = Object.freeze(settings);
+      const loaded = await settings.getAISettings();
+      if(sequence === revision && !busy && loaded) ai = Object.freeze(loaded);
     }catch(err){
       /* 离线时保留默认值，界面会提示配置 */
     }

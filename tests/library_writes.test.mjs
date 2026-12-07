@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {ApiError} from '../web/api/client.mjs';
 import {createWriteQueue} from '../web/library/writes.mjs';
 import {createManagementWrites} from '../web/library/management-writes.mjs';
 import {createMetadataWrites} from '../web/features/metadata/writes.mjs';
@@ -18,11 +19,11 @@ function deferred() {
 test('flush waits for the active save and writes edits queued during that request', async () => {
   const requests = [];
   const queue = createWriteQueue({
-    request: (_url, options) => {
+    items: {patchItem: (_id, body) => {
       const result = deferred();
-      requests.push({body: JSON.parse(options.body), result});
+      requests.push({body, result});
       return result.promise;
-    },
+    }},
     isDeleted: () => false,
     onSaveError: () => {},
   });
@@ -49,11 +50,11 @@ test('failed writes restore their fields so a later flush can retry them', async
   let fail = true;
   const sent = [];
   const queue = createWriteQueue({
-    request: async (_url, options) => {
-      sent.push(JSON.parse(options.body));
+    items: {patchItem: async (_id, body) => {
+      sent.push(body);
       if (fail) throw new Error('offline');
       return {ok: true};
-    },
+    }},
     isDeleted: () => false,
     onSaveError: () => {},
   });
@@ -68,11 +69,25 @@ test('failed writes restore their fields so a later flush can retry them', async
   assert.equal(queue.hasPendingField('paper-2', 'note_md'), false);
 });
 
+test('HTTP save failures keep the existing user-facing message and restore pending fields', async () => {
+  const queue = createWriteQueue({
+    items:{patchItem:async () => {
+      throw new ApiError('HTTP 500', {kind:'http', status:500});
+    }},
+    isDeleted:() => false,
+    onSaveError:() => {},
+  });
+
+  queue.schedulePatch('paper-http', {note_md:'unsaved'});
+  await assert.rejects(queue.flushPendingWrites(), /保存失败，改动只在本页/);
+  assert.equal(queue.hasPendingField('paper-http', 'note_md'), true);
+});
+
 test('discarded items are not restored when an in-flight write fails', async () => {
   let deleted = false;
   const result = deferred();
   const queue = createWriteQueue({
-    request: () => result.promise,
+    items: {patchItem: () => result.promise},
     isDeleted: () => deleted,
     onSaveError: () => {},
   });
@@ -88,7 +103,7 @@ test('discarded items are not restored when an in-flight write fails', async () 
 
 test('read preservation keeps a newer field edit made after the read started', async () => {
   const queue = createWriteQueue({
-    request:async () => ({ok:true}),
+    items:{patchItem:async () => ({ok:true})},
     isDeleted:() => false,
     onSaveError:() => {},
   });
@@ -104,10 +119,10 @@ test('read preservation keeps a newer field edit made after the read started', a
 test('debounced edits merge before sending a single PATCH', async () => {
   const sent = deferred();
   const queue = createWriteQueue({
-    request:async (_url, options) => {
-      sent.resolve(JSON.parse(options.body));
+    items:{patchItem:async (_id, body) => {
+      sent.resolve(body);
       return {ok:true};
-    },
+    }},
     isDeleted:() => false,
     onSaveError:() => {},
   });
@@ -123,11 +138,11 @@ test('failed save blocks update install; retry drains edits made during flush', 
   let installs = 0;
   t.mock.method(globalThis, 'setTimeout');
   const queue = createWriteQueue({
-    request:() => {
+    items:{patchItem:() => {
       const request = deferred();
       requests.push(request);
       return request.promise;
-    },
+    }},
     isDeleted:() => false,
     onSaveError:() => {},
   });
@@ -137,7 +152,7 @@ test('failed save blocks update install; retry drains edits made during flush', 
   queue.schedulePatch('paper', {note_md:'first'});
   const first = update.handleAction('install');
   await new Promise(resolve => setImmediate(resolve));
-  requests[0].resolve({ok:false});
+  requests[0].reject(new Error('保存失败，改动只在本页'));
   await first;
   assert.equal(installs, 0);
 

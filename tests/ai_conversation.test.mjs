@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createAsk, createConversation} from '../web/features/ai/conversation.mjs';
+import {createAiApi} from '../web/api/ai.mjs';
+import {createApiClient} from '../web/api/client.mjs';
 
 test('malformed success responses preserve the last valid conversation in both modes', async () => {
   for (const includeCitations of [true, false]) {
@@ -13,11 +15,12 @@ test('malformed success responses preserve the last valid conversation in both m
     ];
     const requests = [];
     const saved = [];
-    const ask = createAsk({getSettings:() => ({hasKey:true}), request:async (url, options) => {
+    const client = createApiClient({fetchImpl:async (url, options) => {
       assert.equal(url, '/api/ai/ask');
       requests.push(JSON.parse(options.body));
       return replies.shift();
     }});
+    const ask = createAsk({getSettings:() => ({hasKey:true}), ai:createAiApi({request:client.request})});
     const session = createConversation();
     const itemIds = includeCitations ? ['a', 'b'] : ['a'];
     for (let index = 0; index < 5; index++) {
@@ -41,7 +44,7 @@ test('malformed success responses preserve the last valid conversation in both m
 
 test('an invalidated request removes only its own pending turn without updating the UI or storage', async () => {
   let resolveRequest;
-  const ask = createAsk({getSettings:() => ({hasKey:true}), request:() => new Promise(resolve => { resolveRequest = resolve; })});
+  const ask = createAsk({getSettings:() => ({hasKey:true}), ai:{ask:() => new Promise(resolve => { resolveRequest = resolve; })}});
   const session = createConversation();
   const history = {role:'ai', text:'Earlier answer'};
   session.chat.push(history);
@@ -53,7 +56,7 @@ test('an invalidated request removes only its own pending turn without updating 
     onSuccess:() => assert.fail('Stale response was persisted')});
   assert.equal(session.chat.at(-1).pending, true);
   current = false;
-  resolveRequest(Response.json({answer:'Stale answer', conversationId:'stale'}));
+  resolveRequest({answer:'Stale answer', conversationId:'stale'});
   await request;
   assert.deepEqual(session.chat, [history]);
   assert.deepEqual(changes, [false]);

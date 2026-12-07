@@ -5,9 +5,14 @@ import {createModelSettings} from './features/settings/model.mjs';
 import {createSettingsPanel, settingsIcon} from './features/settings/panel.mjs';
 import {createTagDialogs} from './features/tags/dialogs.mjs';
 import {renderTagSettings} from './features/tags/view.mjs';
+import {metadataApi} from './api/metadata.mjs';
+import {healthApi} from './api/health.mjs';
+import {aiApi} from './api/ai.mjs';
+import {settingsApi} from './api/settings.mjs';
 import {createMetadataEditor} from './features/metadata/single.mjs';
 import {createMetadataBatch} from './features/metadata/batch.mjs';
 import {createMetadataWrites} from './features/metadata/writes.mjs';
+import {cleanApi} from './api/clean.mjs';
 import {createCleanPanel} from './features/clean/panel.mjs';
 import {createCleanPdfPreview} from './features/clean/pdf-preview.mjs';
 import {createReader} from './features/reader/reader.mjs';
@@ -23,13 +28,14 @@ import {createSearchWorkspace} from './features/search/workspace.mjs';
 import {createSearchEntry} from './features/search/entry.mjs';
 import {createDetailPanel} from './features/detail/panel.mjs';
 import {createDeletePaperDialog} from './features/detail/delete-paper.mjs';
+import {filesApi} from './api/files.mjs';
+import {importsApi} from './api/imports.mjs';
 import {createFileBrowser} from './features/transfer/file-browser.mjs';
 import {createPdfImport} from './features/transfer/pdf-import.mjs';
 import {createShareImport} from './features/transfer/share-import.mjs';
 import {createImportNotice} from './features/transfer/import-notice.mjs';
 import {createShareExport} from './features/transfer/share-export.mjs';
 import {createTransferDialog} from './features/transfer/dialog.mjs';
-import {transferJSON} from './features/transfer/request.mjs';
 import {createModal} from './ui/modal.mjs';
 import {bindKeyboard} from './ui/keyboard.mjs';
 import {createToast, escapeHTML} from './ui/dom.mjs';
@@ -37,15 +43,14 @@ import {createToast, escapeHTML} from './ui/dom.mjs';
 const $ = selector => document.querySelector(selector);
 if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
 
-const request = window.fetch.bind(window);
 const notify = createToast($('#toast'));
 const readerRoot = $('#reader');
 const overlay = window.matchMedia('(max-width:960px)');
 const syncNotice = $('#library-sync');
 const dialog = createModal($('#modal'), {workspace:[$('.topbar'), $('#app'), $('#searchEntry')], reader:readerRoot, notice:syncNotice});
-const library = createLibrary({request, onSaveError:() => notify('保存失败，改动只在本页')});
+const library = createLibrary({onSaveError:() => notify('保存失败，改动只在本页')});
 const writes = createManagementWrites(library.flushPendingWrites);
-const tagLibrary = createTagLibrary({request, library});
+const tagLibrary = createTagLibrary({library});
 const search = createSearchModel({library});
 const focusWorkspaceTitle = () => entry.isActive() ? entry.focusTitle() : searchWorkspace.focusWorkspaceTitle();
 const renderReader = () => { if (reader.isOpen()) reader.renderSidebar(); };
@@ -98,7 +103,7 @@ const storage = {
     try { window.localStorage.removeItem(key); } catch (error) { /* Storage is optional. */ }
   },
 };
-const reader = createReader({root:readerRoot, library, tags:tagLibrary, request, storage, trackWrite:writes.track,
+const reader = createReader({root:readerRoot, library, tags:tagLibrary, imports:importsApi, files:filesApi, storage, trackWrite:writes.track,
   escapeHTML, notify, refreshPapers, renderLibrary:updateResults, focusWorkspaceTitle,
   openTagLibrary:opener => settings.open('tags', opener),
   editMetadata:(id, opener) => metadata.edit(id, true, opener),
@@ -118,8 +123,8 @@ const deletion = createDeletePaperDialog({dialog, library, escapeHTML, notify, t
   },
 });
 const getSettings = () => model.getSettings();
-const ask = createAsk({request, getSettings, missingKey() { notify('先配置模型 Key'); settings.open('model'); }});
-const listQuestions = createListQuestions({document, request, ask, storage, getSettings, escapeHTML, notify,
+const ask = createAsk({ai:aiApi, getSettings, missingKey() { notify('先配置模型 Key'); settings.open('model'); }});
+const listQuestions = createListQuestions({document, ai:aiApi, ask, storage, getSettings, escapeHTML, notify,
   getPaper:library.getPaper, getResults:search.matched, canFocus:() => !entry.isActive() && !dialog.isOpen() && !reader.isOpen(),
   beforeOpen:() => { if (detail.isOpen()) detail.close(); },
   onCitation(id, page) {
@@ -143,7 +148,7 @@ const workspace = createWorkspaceSettings({root:dialog.root, desktop, escapeHTML
 const update = createUpdateSettings({root:dialog.root, desktop, exit:writes.exit, notice:$('#update-notice'),
   onDefer() { if (reader.isOpen()) reader.focusBody(); else focusWorkspaceTitle(); },
 });
-const model = createModelSettings({root:dialog.root, request, escapeHTML, notify, trackWrite:writes.track,
+const model = createModelSettings({root:dialog.root, settings:settingsApi, escapeHTML, notify, trackWrite:writes.track,
   onChange() { updateResults(); if (readerQuestions.isOpen()) readerQuestions.render(); },
   onSaved:() => settings.close(),
 });
@@ -169,7 +174,7 @@ const management = {dialog, library, escapeHTML, notify, refreshPapers, renderLi
 const tags = createTagDialogs({...management, tags:tagLibrary, focusWorkspaceTitle,
   returnToTags:settings.returnToTags, replaceTagFilter:search.tagQuery.replace, rememberGroup:reader.rememberGroup,
 });
-const metadata = createMetadataEditor({...management, request, writes:metadataWrites,
+const metadata = createMetadataEditor({...management, metadata:metadataApi, writes:metadataWrites,
   focusMetadata(id, opener) {
     const replacement = opener?.dataset.act === 'edit-meta' &&
       $('#papers [data-act="edit-meta"][data-id="' + CSS.escape(id) + '"]');
@@ -180,19 +185,18 @@ const metadata = createMetadataEditor({...management, request, writes:metadataWr
     else focusWorkspaceTitle();
   },
 });
-const batch = createMetadataBatch({request, writes:metadataWrites, refreshPapers, notify, isOnline:library.isOnline,
+const batch = createMetadataBatch({metadata:metadataApi, writes:metadataWrites, refreshPapers, notify, isOnline:library.isOnline,
   getPapers:() => search.papersIn('review'), onProgress:searchWorkspace.updateBatchProgress,
 });
-const previewPdf = createCleanPdfPreview({root:dialog.root, getPaper:library.getPaper, escapeHTML});
-createCleanPanel({...management, request, trackWrite:writes.track, returnToTags:settings.returnToTags, previewPdf});
+const previewPdf = createCleanPdfPreview({root:dialog.root, getPaper:library.getPaper, files:filesApi, escapeHTML});
+createCleanPanel({...management, clean:cleanApi, trackWrite:writes.track, returnToTags:settings.returnToTags, previewPdf});
 
 const transfer = {...createTransferDialog(dialog, refreshPapers, {
   onRefreshed() { if (entry.isActive() && document.activeElement === document.body) entry.focusTitle(); },
 }), escapeHTML, isOnline:library.isOnline,
   notify:message => notify(escapeHTML(message)),
 };
-const requestJSON = (url, payload) => transferJSON(request, url, payload);
-const browser = createFileBrowser({...transfer, requestJSON});
+const browser = createFileBrowser({...transfer, files:filesApi});
 const importNotice = createImportNotice({root:$('#importNotice'), escapeHTML,
   getPendingCounts:() => search.pendingCounts(), isOrganizing:searchWorkspace.isOrganizing,
   openOrganize:() => searchWorkspace.openOrganize(),
@@ -200,9 +204,9 @@ const importNotice = createImportNotice({root:$('#importNotice'), escapeHTML,
   onDismiss:() => $('.organize-btn').focus({preventScroll:true}),
   storageWindow:window,
 });
-const pdfImport = createPdfImport({...transfer, browser, requestJSON, onImported:data => importNotice.show(data)});
-const shareImport = createShareImport({...transfer, browser, pdfImport, requestJSON, onImported:data => importNotice.show(data)});
-createShareExport({...transfer, request, savePendingPatch:library.savePendingPatch,
+const pdfImport = createPdfImport({...transfer, browser, imports:importsApi, onImported:data => importNotice.show(data)});
+const shareImport = createShareImport({...transfer, browser, pdfImport, imports:importsApi, onImported:data => importNotice.show(data)});
+createShareExport({...transfer, imports:importsApi, savePendingPatch:library.savePendingPatch,
   getSnapshot:search.exportSnapshot, scopeLabels:SCOPE_LABELS, sortPapers,
 });
 
@@ -309,7 +313,7 @@ async function start() {
     try { await library.refreshPapers(); } catch (error) { /* Keep the empty library and retry button. */ }
     if (library.isOnline()) await library.refreshGroups();
     try {
-      const response = await request('/api/health');
+      const response = await healthApi.getHealth();
       if (response.ok) startupId = (await response.json()).startupId || null;
     } catch (error) { startupId = null; }
     if (library.isOnline()) await model.load();

@@ -1,4 +1,4 @@
-export function createMetadataBatch({isOnline, getPapers, request, writes, notify:toast, refreshPapers, onProgress}) {
+export function createMetadataBatch({isOnline, getPapers, metadata, writes, notify:toast, refreshPapers, onProgress}) {
   let progress = null;
 
   async function fetchAllMissing(){
@@ -15,13 +15,7 @@ export function createMetadataBatch({isOnline, getPapers, request, writes, notif
     try{
       await writes.run(ids, async () => {
         for(const id of ids){
-          const res = await request('/api/import/queue/fetch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({itemId:id, limit:1})
-          });
-          if(!res.ok) throw new Error('http ' + res.status);
-          const data = await res.json();
+          const data = await metadata.fetchQueueMetadata(id, 1);
           completed += data.completed ?? data.results.filter(result => result.complete).length;
           attempted += data.total;
           batch.done++;

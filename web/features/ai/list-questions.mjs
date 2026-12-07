@@ -5,7 +5,7 @@ const STORAGE_KEY = 'colophon:conv';
 const scopeKey = ids => ids.slice().sort().join(',');
 const createListSession = () => ({...createConversation(), draft:''});
 
-export function createListQuestions({document, request, ask, storage, getSettings, getPaper, getResults,
+export function createListQuestions({document, ai, ask, storage, getSettings, getPaper, getResults,
   escapeHTML:esc, notify, beforeOpen, onCitation, canFocus}) {
   const launcher = document.querySelector('#multiAiLauncher');
   const panel = document.querySelector('#multiAiPanel');
@@ -80,9 +80,8 @@ export function createListQuestions({document, request, ask, storage, getSetting
       const saved = JSON.parse(storage.getItem(STORAGE_KEY) || 'null');
       if (!saved?.id || saved.ids !== key) return;
       const owner = session;
-      const res = await request('/api/conversations/' + encodeURIComponent(saved.id));
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await ai.getConversation(saved.id);
+      if (!data) return;
       if (owner !== session || owner.chat.length || owner.busy || saved.ids !== scopeKey(getResults().map(paper => paper.id))) return;
       const messages = (data.messages || []).filter(message => message.role !== 'system');
       if (!messages.length) return;

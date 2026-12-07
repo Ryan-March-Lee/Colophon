@@ -1,6 +1,6 @@
 import {transferIcon} from './icons.mjs';
 
-export function createFileBrowser({dialog, requestJSON, escapeHTML:esc}){
+export function createFileBrowser({dialog, files, escapeHTML:esc}){
   const {root} = dialog;
   const $ = selector => root.querySelector(selector);
   const $$ = selector => [...root.querySelectorAll(selector)];
@@ -40,7 +40,7 @@ export function createFileBrowser({dialog, requestJSON, escapeHTML:esc}){
     directoryError = '';
     render();
     const current = () => seq === sequence && dialog.isOpen(panel);
-    const list = path => requestJSON('/api/fs/list?kind=' + kind + (path ? '&path=' + encodeURIComponent(path) : ''));
+    const list = path => files.list(kind, path);
     try{
       const data = await list(path);
       if(!current()) return;

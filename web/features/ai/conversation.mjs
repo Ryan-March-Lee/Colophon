@@ -18,7 +18,7 @@ export function answerMessage(data, count, includeCitations) {
   return {role:'ai', text, cites, n:data.scopeCount || count, coverage:data.coverage, model:data.model || ''};
 }
 
-export function createAsk({request, getSettings, missingKey}) {
+export function createAsk({ai, getSettings, missingKey}) {
   return async function ask({text, itemIds, session, includeCitations, isCurrent = () => true,
     onChange, onSuccess = () => {}}) {
     if (session.busy || !itemIds.length || !text) return;
@@ -29,12 +29,9 @@ export function createAsk({request, getSettings, missingKey}) {
     let reply, conversationId;
     try {
       onChange(false);
-      const res = await request('/api/ai/ask', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({question:text, itemIds, conversationId:session.conversationId, includeCitations}),
+      const data = await ai.ask({
+        question:text, itemIds, conversationId:session.conversationId, includeCitations,
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : `请求失败（${res.status}）`);
       if (typeof data?.answer !== 'string' || !data.answer.trim() ||
           typeof data.conversationId !== 'string' || !data.conversationId.trim()) {
         throw new Error('问答服务返回了无效的回答，请重试。');

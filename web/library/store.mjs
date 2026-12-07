@@ -1,3 +1,5 @@
+import {itemsApi, isItemsHttpError} from '../api/items.mjs';
+import {tagsApi} from '../api/tags.mjs';
 import {UNFILED} from '../retrieval.mjs';
 import {createWriteQueue} from './writes.mjs';
 
@@ -23,7 +25,7 @@ function withPaperMetadata(paper, source) {
     tags:{...paper.tags, year:source.tags.year, author:source.tags.author, org:source.tags.org}};
 }
 
-export function createLibrary({request, onSaveError}) {
+export function createLibrary({items = itemsApi, tags = tagsApi, onSaveError}) {
   let online = false;
   let papers = Object.freeze([]);
   let byId = new Map();
@@ -33,7 +35,7 @@ export function createLibrary({request, onSaveError}) {
   const deletedItems = new Set();
   const deletedTags = new Set();
   const listeners = new Set();
-  const writes = createWriteQueue({request, onSaveError, isDeleted:id => deletedItems.has(id)});
+  const writes = createWriteQueue({items, onSaveError, isDeleted:id => deletedItems.has(id)});
 
   function publish(change) {
     for (const listener of listeners) listener(change);
@@ -66,13 +68,10 @@ export function createLibrary({request, onSaveError}) {
     const sequence = ++itemRead;
     const read = writes.preserveDuringRead();
     try {
-      const response = await request('/api/items', {cache:'no-store'});
-      if (!response.ok) throw new Error('http ' + response.status);
-      const {items} = await response.json();
-      if (!Array.isArray(items)) throw new Error('bad payload');
+      const freshItems = await items.listItems();
       if (sequence < appliedItemRead) return;
 
-      setPapers(items.filter(paper => !deletedItems.has(paper.id)).map(fresh => {
+      setPapers(freshItems.filter(paper => !deletedItems.has(paper.id)).map(fresh => {
         const paper = withoutDeletedTags(fresh);
         const local = byId.get(paper.id);
         if (!local) return paper;
@@ -95,9 +94,7 @@ export function createLibrary({request, onSaveError}) {
     if (!online) return false;
     const sequence = ++tagRead;
     try {
-      const response = await request('/api/tags', {cache:'no-store'});
-      if (!response.ok) return false;
-      const data = await response.json();
+      const data = await tags.getTagTree();
       if (sequence < appliedTagRead) return true;
       const keep = tag => !deletedTags.has(tag.id);
       const groups = (data.groups || []).map(group => {
@@ -214,20 +211,26 @@ export function createLibrary({request, onSaveError}) {
   }
 
   async function deletePaper(id) {
-    let response, data;
+    let data, alreadyAbsent = false;
     try {
-      response = await request('/api/items/' + encodeURIComponent(id), {
-        method:'DELETE', headers:{'X-Colophon-Delete':'permanent'},
-      });
-      data = await response.json();
+      data = await items.deleteItem(id);
     } catch (error) {
-      throw new Error('删除失败，请重试。', {cause:error});
+      if (isItemsHttpError(error)) {
+        if (error.status === 403) throw new Error('请重启 Colophon 后重新确认删除。');
+        if (error.status === 404 && error.data?.detail === 'item not found') {
+          // Deleting an already absent item is idempotent from the UI's perspective.
+          data = error.data;
+          alreadyAbsent = true;
+        } else if (error.status === 409 && typeof error.data?.detail === 'string') {
+          throw new Error(error.data.detail);
+        } else {
+          throw new Error('删除失败，请重试。', {cause:error});
+        }
+      } else {
+        throw new Error('删除失败，请重试。', {cause:error});
+      }
     }
-    if (!(response.ok && data?.ok === true) && !(response.status === 404 && data?.detail === 'item not found')) {
-      if (response.status === 403) throw new Error('请重启 Colophon 后重新确认删除。');
-      if (response.status === 409 && typeof data?.detail === 'string') throw new Error(data.detail);
-      throw new Error('删除失败，请重试。');
-    }
+    if (!alreadyAbsent && data?.ok !== true) throw new Error('删除失败，请重试。');
     deletedItems.add(id);
     writes.discardPending(id);
     setPapers(papers.filter(paper => paper.id !== id));

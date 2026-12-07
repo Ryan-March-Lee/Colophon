@@ -23,7 +23,7 @@ test('share import exposes an opener API and returns focus to the supplied contr
     open(panel) { opened = panel; },
     close(panel, anchor) { closed = {panel, anchor}; opened = null; },
   };
-  const api = createShareImport({dialog, browser:{}, pdfImport:{}, requestJSON:() => {},
+  const api = createShareImport({dialog, browser:{}, pdfImport:{}, imports:{},
     escapeHTML:String, isOnline:() => true, notify() {}, refreshLibrary:async () => {}, onImported() {}});
   const anchor = {focus() {}};
   assert.equal(typeof api.open, 'function');

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {ApiError} from '../web/api/client.mjs';
 import {createLibrary} from '../web/library/store.mjs';
 
 const json = (body, status = 200) => ({ok:status < 300, status, json:async () => structuredClone(body)});
@@ -10,7 +11,28 @@ const items = (...items) => json({items});
 async function fixture() {
   const held = [];
   let respond = () => items(paper);
-  const library = createLibrary({onSaveError:() => {}, request:(url, options) => respond(url, options)});
+  const send = async (url, options) => {
+    const response = await respond(url, options);
+    if (!response.ok) throw new Error('http ' + response.status);
+    return response.json();
+  };
+  const itemApi = {
+    listItems:async () => (await send('/api/items', {cache:'no-store'})).items,
+    patchItem:async (id, patch) => {
+      try {
+        return await send('/api/items/' + encodeURIComponent(id), {method:'PATCH', body:JSON.stringify(patch)});
+      } catch (error) {
+        throw new Error('保存失败，改动只在本页', {cause:error});
+      }
+    },
+    deleteItem:id => send('/api/items/' + encodeURIComponent(id), {method:'DELETE'}),
+  };
+  const tags = {getTagTree:async () => {
+    const response = await respond('/api/tags', {cache:'no-store'});
+    if (!response.ok) throw new Error('http ' + response.status);
+    return response.json();
+  }};
+  const library = createLibrary({items:itemApi, tags, onSaveError:() => {}});
   await library.refreshPapers();
   respond = (url, options) => new Promise(resolve => held.push({url, options, resolve}));
   return {library, held};
@@ -66,7 +88,6 @@ test('stale reads cannot resurrect a deleted paper or tag', async () => {
   const reading = library.refreshPapers();
   const readingGroups = library.refreshGroups();
   const deleting = library.deletePaper('p');
-  assert.equal(held[2].options.headers['X-Colophon-Delete'], 'permanent');
   held[2].resolve(json({ok:true}));
   await deleting;
   library.removeTag('t1');
@@ -117,6 +138,37 @@ test('confirmed topic updates keep all three topic arrays aligned through older 
   library.removeTag('t2');
   assertTopics(library.getPaper('p'), ['Three'], ['t3'], ['g4']);
   assertTopics(before, ['One', 'Two'], ['t1', 't2'], ['g1', null]);
+});
+
+test('delete keeps the existing HTTP error messages and idempotent 404 behavior', async () => {
+  const cases = [
+    {status:403, data:{detail:'forbidden'}, message:/请重启 Colophon/},
+    {status:409, data:{detail:'文件正在使用'}, message:/文件正在使用/},
+    {status:500, data:{detail:'failed'}, message:/删除失败/},
+  ];
+  for (const entry of cases) {
+    const library = createLibrary({
+      items:{listItems:async () => [paper], deleteItem:async () => {
+        throw new ApiError(`HTTP ${entry.status}`, {kind:'http', status:entry.status, data:entry.data});
+      }},
+      tags:{getTagTree:async () => { throw new Error('unexpected tag request'); }},
+      onSaveError:() => {},
+    });
+    await library.refreshPapers();
+    await assert.rejects(library.deletePaper('p'), entry.message);
+    assert.ok(library.getPaper('p'));
+  }
+
+  const library = createLibrary({
+    items:{listItems:async () => [paper], deleteItem:async () => {
+      throw new ApiError('HTTP 404', {kind:'http', status:404, data:{detail:'item not found'}});
+    }},
+    tags:{getTagTree:async () => { throw new Error('unexpected tag request'); }},
+    onSaveError:() => {},
+  });
+  await library.refreshPapers();
+  assert.deepEqual(await library.deletePaper('p'), {detail:'item not found'});
+  assert.equal(library.getPaper('p'), null);
 });
 
 test('a slower refresh cannot replace a newer snapshot', async () => {

@@ -1,6 +1,6 @@
 import {fieldLabel} from './fields.mjs';
 
-export function createMetadataEditor({dialog:surface, library, request, writes, escapeHTML:esc, notify:toast,
+export function createMetadataEditor({dialog:surface, library, metadata, writes, escapeHTML:esc, notify:toast,
   refreshPapers, renderLibrary, renderReader, focusMetadata}) {
   const modal = surface.root;
   const $ = selector => modal.querySelector(selector);
@@ -102,17 +102,7 @@ export function createMetadataEditor({dialog:surface, library, request, writes, 
     $('.meta-card').focus({preventScroll:true});
     try{
       await writes.run([p.id], async () => {
-        const res = await request('/api/items/' + encodeURIComponent(p.id) + '/fields', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if(res.status === 409){
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || '文献标识已经在另一条上');
-        }
-        if(!res.ok) throw new Error('保存失败，请重试');
-        library.applyPaperMetadata(await res.json());
+        library.applyPaperMetadata(await metadata.saveFields(p.id, payload));
       });
       renderLibrary();
       renderReader();
@@ -176,9 +166,7 @@ export function createMetadataEditor({dialog:surface, library, request, writes, 
     const dialog = preview = {itemId, opener, title:paper.title, loading:true};
     surface.open(previewPanel);
     try{
-      const res = await request('/api/items/' + encodeURIComponent(itemId) + '/metadata/refresh/preview', {method:'POST'});
-      if(!res.ok) throw new Error('preview metadata');
-      dialog.plan = await res.json();
+      dialog.plan = await metadata.previewMetadataRefresh(itemId);
     }catch(err){
       dialog.message = '重新抓取失败，请稍后重试。';
     }finally{
@@ -197,23 +185,19 @@ export function createMetadataEditor({dialog:surface, library, request, writes, 
     try{
       const {candidate, token} = dialog.plan;
       const updated = await writes.run([dialog.itemId], async () => {
-        const res = await request('/api/items/' + encodeURIComponent(dialog.itemId) + '/metadata/refresh', {
-          method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({candidate, token})
-        });
-        if(res.status === 409){
-          const {detail} = await res.json();
-          dialog.plan = {...dialog.plan, ...detail};
+        const result = await metadata.applyMetadataRefresh(dialog.itemId, candidate, token);
+        if(result.conflict){
+          dialog.plan = {...dialog.plan, ...result.conflict};
           dialog.message = '书库中的元数据有变化，请核对更新后的差异。';
           return;
         }
-        if(res.status === 404){
+        if(result.missing){
           dialog.plan = null;
           dialog.message = '这篇文献已不存在。';
           await refreshPapers();
           return;
         }
-        if(!res.ok) throw new Error('apply metadata');
-        return (await res.json()).updated;
+        return result.updated;
       });
       if(updated === undefined) return;
       const synced = await refreshPapers({committed:true});
@@ -237,13 +221,7 @@ export function createMetadataEditor({dialog:surface, library, request, writes, 
     renderReader();
     try{
       const data = await writes.run([itemId], async () => {
-        const res = await request('/api/items/' + encodeURIComponent(itemId) + '/metadata', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: '{}'
-        });
-        if(!res.ok) throw new Error('http ' + res.status);
-        const result = await res.json();
+        const result = await metadata.fetchMetadata(itemId);
         if(result.ok && result.item) library.applyPaperMetadata(result.item);
         return result;
       });

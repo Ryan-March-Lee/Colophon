@@ -587,12 +587,12 @@
 | 0.1 | 已完成 | 基线命令与浏览器阅读冒烟见下；无产品代码改动 | Python 113 项、Node 80 项通过；隔离书库经 `run.py --browser` 启动并完成 PDF 读取 |
 | 0.2 | 已完成 | 新增 `docs/api-desktop-capability-inventory.md` 与完整性测试 | 36 个 HTTP 路由、9 个桌面桥方法全部唯一归类；AST/OpenAPI 核对测试通过 |
 | 0.3 | 已完成 | 契约规则见阶段 0 补充节；新增 `tests/test_api_revision.py`，桌面健康检查增加严格整数类型校验 | 精确匹配、缺失/错误类型 revision、错误身份场景通过；浏览器 revision 校验差距明确记录到 2.6 |
-| 1.1 | 待执行 |  |  |
-| 1.2 | 待执行 |  |  |
-| 1.3 | 待执行 |  |  |
-| 1.4 | 待执行 |  |  |
-| 1.5 | 待执行 |  |  |
-| 1.6 | 待执行 |  |  |
+| 1.1 | 已完成 | 新增 `web/api/client.mjs` 与 `tests/api_client.test.mjs`；未迁移业务模块 | 审查修复后 16 项 Client 测试通过；完整回归 Python 120 项、Node 159 项通过 |
+| 1.2 | 已完成 | 新增 `web/api/items.mjs`，文献列表、PATCH 与永久删除迁入统一 API 层 | 文献相关 Node 测试 39 项通过；完整回归 Python 120 项、Node 98 项通过 |
+| 1.3 | 已完成 | 新增 `web/api/tags.mjs`，标签树、分组、文献标签、定义、指派、更名/合并与删除请求迁入统一 API 层 | 新增 19 项 Node 测试；完整回归 Python 120 项、Node 117 项通过 |
+| 1.4 | 已完成 | 分两个逻辑批次完成：元数据 API；PDF/分享导入导出、文件浏览、PDF 上传与整理 API | 新增 23 项 Node API/Client 测试；完整回归 Python 120 项、Node 140 项通过 |
+| 1.5 | 已完成 | 新增 `web/api/ai.mjs` 与 `web/api/settings.mjs`，AI 问答、会话恢复与模型设置读写迁入统一 API 层 | 新增 12 项 Node 测试；完整回归 Python 120 项、Node 152 项通过；浏览器 AI 与设置回归通过 |
+| 1.6 | 已完成 | 健康检查与 PDF 文件 URL 收敛到 API 层；新增 `tests/test_frontend_communication_boundary.py` 静态边界检查 | 业务模块无直接 fetch、API URL、特殊协议头或 Client 导入；审查修复后完整回归 Python 123 项、Node 159 项通过 |
 | 2.1 | 待执行 |  |  |
 | 2.2 | 待执行 |  |  |
 | 2.3 | 待执行 |  |  |
@@ -632,6 +632,52 @@
 **审查修复与收尾（2026-12-07）**：审查发现桌面健康检查原先只做数值相等比较，会接受与整数 revision 数值相同的浮点数；已在 `run._health` 中要求 `apiRevision` 为内置 `int`（排除 `bool`）后精确匹配，并补充相同数值的错误类型回归测试。能力清单测试原先只核对分类总数，现逐项检查分类合法且唯一。上述改动只收紧密切契约保护，不改变正常启动或业务行为。
 
 **阶段 0 结论**：测试基线可复现，浏览器文献读取通过，API 与桌面能力无遗漏，revision 规则已有文档和回归测试。加入 7 项保护测试后完整回归为 Python 120 项、Node 80 项，全部通过；`git diff --check` 通过。浏览器启动时的 revision 提示属于步骤 2.6，本阶段未提前修改前端行为。实际桌面窗口仍未启动，不记为桌面手工验收通过。
+
+### 8.2 阶段 1 执行详情（2026-12-07）
+
+**步骤 1.1：新增最小 HTTP Client**。新增 `web/api/client.mjs`，提供 `createApiClient({fetchImpl, timeoutMs})` 与默认 `apiClient`，本步骤没有任何业务模块改为使用它。路径按调用方传入值原样请求，默认 `/api/...` 相对路径由后续 API 模块负责；默认 `credentials: 'omit'`，不自动重试。JSON 请求体统一序列化，204 响应返回 `null`，错误统一抛出带 `kind`、`status`、可选取到的错误响应体和 `cause` 的 `ApiError`。默认超时 30 秒，超时仅中断客户端等待，错误信息明确说明服务端操作可能仍在继续；调用方取消信号也会转发。
+
+**验证**：实施前基线为 Python 120 项、Node 80 项全部通过。新增 11 项 Node 测试覆盖 GET 默认行为、JSON 写入与自定义头、204、JSON/非 JSON HTTP 错误、网络错误、超时与计时器清理、调用方取消、非 JSON 成功响应及不自动重试。`node --test tests/api_client.test.mjs` 与完整 Node 回归均通过；`git diff --check` 通过。本步骤无用户可见行为变化，不需要浏览器手工验收。
+
+**步骤 1.2：迁移文献读取与写入**。新增 `web/api/items.mjs`，封装文献列表读取、单篇 PATCH 与永久删除；`web/library/store.mjs` 和 `web/library/writes.mjs` 改为依赖该 API，不再拼装文献 URL 或感知 `X-Colophon-Delete` 协议头。`createWriteQueue`、乐观更新、删除集合、读写乱序保护及删除错误映射均保留；列表仍使用 `cache: no-store`，PATCH 的 JSON 请求体与路径编码不变，永久删除仍发送 `X-Colophon-Delete: permanent`。标签与分组请求仍留在原模块，属于步骤 1.3。
+
+**验证**：新增 5 项 items API 测试，并补充删除 HTTP 错误映射、404 幂等与 PATCH HTTP 错误提示回归。文献相关定向测试 39 项通过；完整回归 `python -m unittest discover -s tests -q` 为 120 项通过，`node --test tests/*.test.mjs` 为 98 项通过。本步骤未修改后端协议或数据结构，不涉及数据迁移。
+
+**步骤 1.3：迁移标签与分组 API**。新增 `web/api/tags.mjs`，封装标签树读取、分组创建/删除、文献标签添加/移除、标签定义保存、分组指派、更名预览/确认合并与标签删除。`web/library/tags.mjs` 改为依赖该 API，不再拼装 URL、序列化请求体或读取 HTTP 状态；`web/library/store.mjs` 的标签树读取也通过 `tagsApi.getTagTree()` 完成，`web/app.mjs` 使用默认 API 实例装配。共享写队列、乐观更新、乱序响应保护、SQLite NOCASE 重名检查、标签更名冲突确认、`expected_group_id`、指派冲突刷新及删除后文献/标签树过滤均保持不变。预期冲突由 API 转成语义化结果，业务层继续决定刷新、提示和本地状态更新。
+
+**验证**：实施前定向基线 26 项通过。新增 15 项标签 API 测试，覆盖路径编码、方法、查询参数、JSON payload、409 冲突、指派 400/404/409、更名预览/确认、删除计数冲突和缺失接口；补充 4 项业务回归，覆盖指派冲突、合并契约、删除本地过滤、定义与分组删除。标签相关定向测试 52 项通过；完整回归 `python -m unittest discover -s tests -q` 为 120 项通过，`node --test tests/*.test.mjs` 为 117 项通过，`git diff --check` 通过。本步骤没有用户可见行为或后端协议变化，不涉及数据迁移。
+
+### 8.3 步骤 1.4 执行详情（2026-12-07）
+
+**批次一：元数据 API**。新增 `web/api/metadata.mjs`，封装单篇元数据抓取、刷新预览、刷新确认、字段保存与待补全队列批量抓取。`web/features/metadata/single.mjs` 与 `batch.mjs` 改为依赖该 API，不再拼装 URL、序列化 JSON 或读取 HTTP 状态。409 标识冲突、刷新计划冲突、404 文献丢失及批量补全进度处理保持原有语义；共享忙碌标记、写队列、刷新和提示流程不变。
+
+**批次二：导入导出、文件浏览与整理 API**。新增 `web/api/imports.mjs`、`files.mjs` 与 `clean.mjs`，封装 PDF 路径/文件夹导入、分享包预览与确认导入、分享包导出、阅读器 PDF 上传、本地文件列表和整理扫描/应用。`web/features/transfer/`、阅读器上传及整理面板改为依赖对应 API，删除临时 `transfer/request.mjs`。`X-Colophon-Import` 请求头由 API 层封装；文件浏览仍只调用现有受控 `/api/fs/list`，未开放远程路径；PDF 上传继续传 FormData，分享导出继续按 Blob 下载。为支持这两种现有流程，统一 Client 增加显式 `bodyType: 'form-data'` 与 `responseType: 'blob'`，默认 JSON 行为不变。
+
+**验证**：新增 23 项 Node 测试，覆盖元数据、导入导出、文件浏览、整理 API 的成功与失败路径，以及 Client 的 FormData/Blob 分支；定向测试 35 项通过。完整回归 `python -m unittest discover -s tests -q` 为 120 项通过，`node --test tests/*.test.mjs` 为 140 项通过，`git diff --check` 通过。本步骤没有修改后端路由、请求契约或数据库结构，不涉及数据迁移。
+
+### 8.4 步骤 1.5 执行详情（2026-12-07）
+
+**AI、会话与设置 API**。新增 `web/api/ai.mjs` 与 `web/api/settings.mjs`，封装 AI 问答、会话历史读取、模型设置读取与保存。`web/features/ai/conversation.mjs`、`list-questions.mjs` 和 `web/features/settings/model.mjs` 改为依赖语义化 API，不再拼装 URL、序列化 JSON、读取 HTTP 状态或直接访问 `fetch`；`web/app.mjs` 使用默认 API 实例装配。问答仍发送原有 `question`、`itemIds`、`conversationId`、`includeCitations` 字段，设置仍通过同一 `/api/settings/ai` 保存或清除 Key，后端路由与数据库结构未改动。
+
+**行为与安全保持**：API Key 仅存在于发往本地书库的设置保存请求体中，不写入日志、本地存储或前端状态；设置失败只显示原有通用提示，不暴露请求详情。问答沿用服务端错误详情与无效回答提示，不自动重试；无效会话历史仍不阻止开始新对话，离线设置读取仍保留默认值。为保持长问答原有行为，统一 Client 支持单请求 `timeoutMs` 覆盖，AI 问答设为 `0`，不使用通用 30 秒等待超时；超时仍只表示停止等待，不代表服务端操作已取消。
+
+**验证**：新增 6 项 AI API、5 项设置 API 与 1 项 Client 超时覆盖测试；原有问答测试改为经过真实 API/Client 注入，继续覆盖两种引用模式、无效成功响应、乱序请求与存储保护。定向测试 27 项通过；完整回归 `python -m unittest discover -s tests -q` 为 120 项通过，`node --test tests/*.test.mjs` 为 152 项通过。使用隔离临时书库和本机 Chrome 运行 `tests/phase4_reader_browser.py` 与 `tests/phase5_management_browser.py`，单篇/列表问答、真实会话恢复、模型保存/清除 Key、失败与焦点路径全部通过。本步骤无用户可见协议变化，不涉及数据迁移。
+
+### 8.5 步骤 1.6 执行详情（2026-12-07）
+
+**检索与迁移结论**：`web/api/` 是唯一允许出现 `fetch`、`/api/` URL、`X-Colophon-*` 协议头和 `api/client.mjs` 导入的前端目录。业务模块剩余的直接通信只有启动健康检查与 PDF.js 文件流：健康检查迁入 `web/api/health.mjs`，保持独立轻量 GET、原始响应对象和原有尽力获取失败语义，不引入 JSON Client 的超时或错误转换；PDF 文件 URL 迁入 `web/api/files.mjs:itemFileUrl`，由阅读器和整理预览注入 `createPdfDocument`。PDF.js 仍通过 `getDocument` 直接读取文件流，因此明确保留为资源加载例外，并在代码中注释说明。静态资源路径（PDF.js Worker 等）与 Blob 下载保持原有资源定位方式。
+
+**错误边界**：`web/library/store.mjs` 与 `writes.mjs` 不再直接导入 HTTP Client 的 `ApiError`，改由 `web/api/items.mjs` 导出的 `isItemsHttpError` 判断文献请求失败；原有 403/404/409 删除提示、404 幂等和保存失败恢复语义不变。
+
+**保护网**：新增 `tests/test_frontend_communication_boundary.py`，扫描 `web/api/` 外的 `.mjs` 可执行代码，禁止直接 `fetch`、API URL、特殊协议头、`XMLHttpRequest` 和 Client 导入，同时固定健康检查轻量实现与 PDF.js 直接流加载例外。新增健康检查、PDF 文档 URL 注入、文件 URL 编码和文献错误谓词的 Node 回归测试。
+
+**验证**：完整回归 `python -m unittest discover -s tests -q` 为 123 项通过，`node --test tests/*.test.mjs` 为 157 项通过。使用隔离临时书库和本机 Chrome 运行 `tests/phase4_reader_browser.py` 与 `tests/phase5_management_browser.py`，PDF 页面/文本/缩放/旋转、缺失与损坏文件、阅读器 AI、整理扫描/预览/批量应用、设置与退出流程全部通过。本步骤不改变后端路由、请求契约或数据库结构，不涉及数据迁移。
+
+### 8.6 阶段 1 审查修复（2026-12-07）
+
+**问题与修复**：审查发现 Blob 分支原先直接返回 `response.blob()`，异步函数会先执行 `finally` 清除超时计时器，导致响应体读取不受等待超时约束，读取失败也绕过统一错误分类。现改为 `return await response.blob()`，让 Blob 读取完整纳入 Client 的超时、取消与异常分类边界；不改动任何请求路径、方法、payload 或业务处理。
+
+**回归验证**：新增 Blob 读取失败分类、Blob 读取超时两项测试；Client 定向测试 16 项通过，完整 Node 回归 159 项通过，Python 回归 123 项通过，`git diff --check` 通过。阶段 1 审查问题已全部修复，无剩余阻塞项。
 
 ## 9. 完成定义
 
