@@ -272,6 +272,8 @@ def check_homepage_defaults(page, controller):
 
 
 def check_transition_and_focus(page, controller):
+    # Each block below spends the one-time startup entry, so each needs its own
+    # fresh server process to see the entry again.
     controller['restart']()
     page.goto('/')
     ready(page)
@@ -280,21 +282,65 @@ def check_transition_and_focus(page, controller):
       window.transitionSamples = [];
       const original = Element.prototype.animate;
       Element.prototype.animate = function(...args) {
-        window.transitionSamples.push({id:this.id, inert:this.inert});
+        const entry = document.querySelector('#searchEntry');
+        window.transitionSamples.push({
+          id:this.id || this.className,
+          entryInert:entry.inert,
+          entryHidden:entry.hidden,
+        });
         return original.apply(this, args);
       };
-      if (document.startViewTransition) {
-        const start = document.startViewTransition.bind(document);
-        document.startViewTransition = (...args) => {
-          window.transitionSamples.push({id:'searchEntry', inert:document.querySelector('#searchEntry').inert});
-          return start(...args);
-        };
-      }
     }''')
     page.locator('.entry-submit').click()
     expect(page.locator('#resultsTitle')).to_be_focused()
     samples = page.evaluate('window.transitionSamples')
-    assert any(sample['id'] == 'searchEntry' and sample['inert'] for sample in samples), samples
+    # Every animation starts while the entry is inert and still mounted, so the
+    # handoff cannot be interrupted and no focus lands in a half-moved page.
+    assert len(samples) > 0, samples
+    assert all(sample['entryInert'] for sample in samples), samples
+    assert page.evaluate("document.querySelector('#searchEntry').inert") is False
+    assert page.locator('#searchEntry').is_hidden()
+
+    # The entry surface stays fully opaque while its pieces leave, so the
+    # rendered workspace behind it can never show through and double-expose.
+    # A fresh server process is needed because the startup entry is one-time.
+    controller['restart']()
+    page.goto('/')
+    ready(page)
+    page.locator('#entryKeyword').fill('Alpha')
+    page.evaluate('''() => {
+      window.opacitySamples = [];
+      const entry = document.querySelector('#searchEntry');
+      const sidebar = document.querySelector('#sidebar');
+      const papers = document.querySelector('#papers');
+      const t0 = performance.now();
+      const tick = () => {
+        window.opacitySamples.push({
+          t:performance.now() - t0,
+          entry:+getComputedStyle(entry).opacity,
+          entryHidden:entry.hidden,
+          sidebar:+getComputedStyle(sidebar).opacity,
+          papers:+getComputedStyle(papers).opacity,
+        });
+        if (window.opacitySamples.length < 120) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }''')
+    page.locator('.entry-submit').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    opacity_samples = page.evaluate('window.opacitySamples')
+    # The entry never turns translucent: a cross-fade would put its text over the
+    # workspace text and double-expose it.
+    moving = [s for s in opacity_samples if 40 < s['t'] < 340]
+    assert moving, opacity_samples
+    assert all(s['entry'] == 1 for s in moving), moving
+    # At the cut the workspace must already be well on its way in, otherwise the
+    # switch reveals a bare paper page for a few frames.
+    cut_frames = [s for s in opacity_samples if s['entryHidden']]
+    assert cut_frames, opacity_samples
+    first_cut = cut_frames[0]
+    assert first_cut['sidebar'] > 0.6, first_cut
+    assert first_cut['papers'] > 0.6, first_cut
 
     controller = page.context.browser.new_context(base_url=page.url, reduced_motion='reduce')
     try:
@@ -304,7 +350,7 @@ def check_transition_and_focus(page, controller):
           window.transitionSamples = [];
           const nativeAnimate = Element.prototype.animate;
           Element.prototype.animate = function(...args) {
-            window.transitionSamples.push(this.id);
+            window.transitionSamples.push(this.id || this.className);
             return nativeAnimate.apply(this, args);
           };
         }''')
@@ -320,7 +366,7 @@ def check_transition_and_focus(page, controller):
     page.keyboard.press('Escape')
     expect(opener).to_be_focused()
     expect(page.locator('#resultsTitle')).to_be_visible()
-    print('Entry: inert handoff, reduced motion and settings focus passed')
+    print('Entry: inert handoff, opaque surface, reduced motion and settings focus passed')
 
 
 def check_responsive(page, controller):

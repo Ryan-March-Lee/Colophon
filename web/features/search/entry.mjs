@@ -32,13 +32,130 @@ export function filterEntryTags(groups, query) {
     .filter(group => group.tags.length);
 }
 
-// The destination is already rendered. Until the animation settles both regions
-// stay inert, including the View Transition callback paint.
+// The handoff is choreographed on the live DOM rather than on View Transition
+// snapshots: snapshots put the whole entry and the whole workspace on screen at
+// the same time, which double-exposes text and blurs the motion. Moving the
+// real pieces keeps one copy of everything and lets the entry dock into the
+// topbar by its measured distance.
+function transitionPieces(entryRoot, viewDocument) {
+  const find = (root, selector) => {
+    try { return root?.querySelector?.(selector) || null; } catch (error) { return null; }
+  };
+  return {
+    entrySurface:find(entryRoot, '.search-entry'),
+    entrySearch:find(entryRoot, '.entry-keyword-row'),
+    entryHint:find(entryRoot, '#entryKeywordHint'),
+    entryTags:find(entryRoot, '.entry-tags'),
+    entryHeading:find(entryRoot, '.entry-heading'),
+    entryActions:find(entryRoot, '.entry-guidance-actions'),
+    workspaceSearch:find(viewDocument, '.topbar .search'),
+    workspaceTags:find(viewDocument, '#sidebar'),
+    workspacePapers:find(viewDocument, '#papers'),
+  };
+}
+
+// Distance from the entry keyword row to the topbar field, so the row lands
+// where the workspace field already sits instead of sliding to a guessed value.
+function searchLift(pieces) {
+  const from = pieces.entrySearch?.getBoundingClientRect?.();
+  const to = pieces.workspaceSearch?.getBoundingClientRect?.();
+  if (!from || !to || !from.width || !to.width) return {x:0, y:-220, scale:1};
+  return {
+    x:to.left - from.left,
+    y:to.top - from.top,
+    scale:to.width / from.width,
+  };
+}
+
+function runPiece(animations, element, frames, options) {
+  if (typeof element?.animate !== 'function') return null;
+  const animation = element.animate(frames, options);
+  animations.push(animation);
+  return animation;
+}
+
+// Two beats joined by an invisible cut, never a cross-fade.
+//
+//   exit   Everything visible on the entry leaves, in a deliberate order: the
+//          heading and hint fade first (so the flying field never crosses
+//          readable text), the tag area slides left while fading, and the
+//          keyword row flies up and shrinks to land on the topbar field, fading
+//          out as it arrives. The entry surface itself stays fully opaque the
+//          whole time, so the rendered workspace behind it can never show
+//          through and double-expose.
+//   cut    The entry is switched off at the moment its own pieces finish
+//          leaving, so there is no window where the page is blank paper. Both
+//          sides paint the same paper colour, so the switch is invisible.
+//   enter  The sidebar slides in from the left, the result list rises from the
+//          bottom, and the topbar field fades in where the row just landed.
+//          The arrivals start well before the cut while the opaque entry still
+//          covers them, so the cut lands on a workspace that is already mostly
+//          assembled rather than a bare page.
+const EXIT_MS = 300;
+const ENTER_MS = 280;
+const ENTER_LEAD = 200;
+
+function exitChoreography(pieces) {
+  const animations = [];
+  const ease = 'cubic-bezier(.22,.8,.28,1)';
+  const lift = searchLift(pieces);
+  // The heading and hint clear first, so the flying field never crosses
+  // readable text; every piece ends exactly on the cut.
+  runPiece(animations, pieces.entryHeading, [
+    {opacity:1, transform:'translateY(0)'},
+    {opacity:0, transform:'translateY(-14px)'},
+  ], {duration:EXIT_MS - 70, easing:'ease-out', fill:'both'});
+  runPiece(animations, pieces.entryHint, [{opacity:1}, {opacity:0}],
+    {duration:EXIT_MS - 70, easing:'ease-out', fill:'both'});
+  runPiece(animations, pieces.entryTags, [
+    {opacity:1, transform:'translateX(0)'},
+    {opacity:0, transform:'translateX(-96px)'},
+  ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
+  // Guidance modes (import / organize) have buttons instead of a form; they
+  // leave to the left with the same timing so no mode hard-cuts.
+  runPiece(animations, pieces.entryActions, [
+    {opacity:1, transform:'translateX(0)'},
+    {opacity:0, transform:'translateX(-96px)'},
+  ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
+  // The field lifts once the heading has started leaving, and dissolves
+  // exactly as it arrives at the topbar, so it reads as docking into the field
+  // that is already there rather than sliding over the title.
+  runPiece(animations, pieces.entrySearch, [
+    {opacity:1, transform:'translate(0, 0) scale(1)', transformOrigin:'top left', offset:0},
+    {opacity:1, offset:.5},
+    {opacity:0, transform:'translate(' + lift.x + 'px, ' + lift.y + 'px) scale(' + lift.scale + ')', transformOrigin:'top left', offset:1},
+  ], {duration:EXIT_MS - 40, delay:40, easing:ease, fill:'both'});
+  return animations;
+}
+
+// Arrivals start before the cut while the opaque entry still covers them. At
+// the cut they are already well in, so the switch reveals motion rather than a
+// bare page, and they settle over the following ~80ms.
+function enterChoreography(pieces) {
+  const animations = [];
+  const ease = 'cubic-bezier(.22,.8,.28,1)';
+  runPiece(animations, pieces.workspaceTags, [
+    {opacity:0, transform:'translateX(-36px)'},
+    {opacity:1, transform:'translateX(0)'},
+  ], {duration:ENTER_MS, delay:EXIT_MS - ENTER_LEAD, easing:ease, fill:'both'});
+  runPiece(animations, pieces.workspacePapers, [
+    {opacity:0, transform:'translateY(72px)'},
+    {opacity:1, transform:'translateY(0)'},
+  ], {duration:ENTER_MS + 20, delay:EXIT_MS - ENTER_LEAD, easing:ease, fill:'both'});
+  runPiece(animations, pieces.workspaceSearch, [{opacity:0}, {opacity:1}],
+    {duration:140, delay:EXIT_MS - 60, easing:'ease-out', fill:'both'});
+  return animations;
+}
+
+// The destination is already rendered underneath. Until the motion settles both
+// regions stay inert so a repeated submit or a stray focus cannot land in a
+// half-moved page.
 export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide, viewDocument = {},
   prepareWorkspace, reducedMotion = false} = {}) {
   entryRoot.inert = workspaceRoot.inert = true;
   entryRoot.classList?.add('entry-transitioning');
   workspaceRoot?.classList?.add('entry-transition-target');
+  const pieces = transitionPieces(entryRoot, viewDocument);
   let animations = [];
   let switched = false;
   let prepared = false;
@@ -54,29 +171,28 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
     hide();
   };
   try {
-    if (reducedMotion || typeof entryRoot.animate !== 'function') {
+    // The guard uses the surface, which exists in every entry mode. A guard on
+    // the search row alone would hard-cut the import / organize guidance pages.
+    if (reducedMotion || typeof pieces.entrySurface?.animate !== 'function') {
       finish();
       return;
     }
-    if (typeof viewDocument.startViewTransition === 'function') {
-      try {
-        const transition = viewDocument.startViewTransition(finish);
-        await transition.finished;
-        return;
-      } catch (error) { /* Fall back when the browser rejects the transition. */ }
-    }
-    // WAAPI cannot snapshot a node that hide() has already removed. Reveal the
-    // rendered workspace underneath and overlap the still-visible entry first.
-    if (!switched) {
-      showWorkspace();
-      animations = [
-        entryRoot.animate([{opacity:1, transform:'translateY(0)'}, {opacity:0, transform:'translateY(-8px)'}],
-          {duration:200, easing:'ease-out', fill:'forwards'}),
-        workspaceRoot.animate([{opacity:0}, {opacity:1}], {duration:220, easing:'ease-out', fill:'forwards'}),
-      ];
-    }
-    await Promise.all(animations.map(animation => animation.finished));
+    // Beat 1: every visible entry piece leaves; the surface stays fully opaque,
+    // so the workspace behind can never show through. The cut is driven by the
+    // clock, not by the last animation promise, so it lands exactly when the
+    // entry content reaches zero and no blank-paper frame is left between.
+    showWorkspace();
+    const exit = exitChoreography(pieces);
+    const enter = enterChoreography(pieces);
+    animations = exit.concat(enter);
+    await Promise.race([
+      new Promise(resolve => setTimeout(resolve, EXIT_MS)),
+      Promise.all(exit.map(animation => animation.finished.catch(() => {}))),
+    ]);
     finish();
+    for (const animation of exit) animation.cancel();
+    animations = enter;
+    await Promise.all(enter.map(animation => animation.finished.catch(() => {})));
   } finally {
     for (const animation of animations) animation.cancel();
     entryRoot.classList?.remove('entry-transitioning');
@@ -285,9 +401,6 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     limit = PAGE_SIZE;
     const wasActive = active;
     active = true;
-    if (root.style) root.style.viewTransitionName = 'search-entry';
-    const workspaceRoot = (root.ownerDocument || document).querySelector?.('#app');
-    if (workspaceRoot?.style) workspaceRoot.style.viewTransitionName = 'search-workspace';
     render();
     if (!wasActive) hooks.onActiveChange?.(true);
     if (!wasActive && !root.contains(document.activeElement)) focusTitle();
@@ -313,12 +426,15 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       hooks.beforeTransition?.();
       await commit?.();
       const viewDocument = root.ownerDocument || document;
+      const viewWindow = viewDocument.defaultView || window;
       const workspaceRoot = viewDocument.querySelector('#app');
       await transitionEntryToWorkspace({entryRoot:root, workspaceRoot, hide, viewDocument,
         prepareWorkspace() {
           if (workspaceRoot) workspaceRoot.hidden = false;
         },
-        reducedMotion:viewDocument.matchMedia?.('(prefers-reduced-motion: reduce)').matches});
+        // matchMedia lives on Window, not Document; reading it off the document
+        // silently made reduced-motion never apply.
+        reducedMotion:Boolean(viewWindow.matchMedia?.('(prefers-reduced-motion: reduce)').matches)});
       hooks.afterTransition?.();
       // Focus is part of the visual handoff; AI history catches up independently.
       viewDocument.querySelector(titleSelector)?.focus({preventScroll:true});
