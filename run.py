@@ -74,6 +74,7 @@ def _health(port: int, timeout: float = 0.5) -> bool:
             return isinstance(data, dict) and (
                 data.get("ok") is True
                 and data.get("app") == TITLE
+                and type(data.get("apiRevision")) is int
                 and data.get("apiRevision") == API_REVISION
             )
     except (OSError, ValueError):
