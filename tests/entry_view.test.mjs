@@ -127,7 +127,7 @@ test('keyword Enter leaves IME composition alone and submits a committed draft o
   keydown(event);
   await new Promise(setImmediate);
   assert.equal(event.defaultPrevented, true);
-  assert.deepEqual(submissions, [{q:'needle', tagIds:[]}]);
+  assert.deepEqual(submissions, [{q:'needle', tagIds:[], excludeTagIds:[]}]);
 });
 
 test('submission renders before handoff, then focuses the results title after reduced-motion switch', async t => {
@@ -142,7 +142,7 @@ test('submission renders before handoff, then focuses the results title after re
   entry.show({online:true});
   listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
   await entry.submit();
-  assert.deepEqual(calls, [['submit', {q:'needle', tagIds:[]}], 'complete']);
+  assert.deepEqual(calls, [['submit', {q:'needle', tagIds:[], excludeTagIds:[]}], 'complete']);
   assert.equal(entry.isActive(), false);
   assert.equal(root.hidden, true);
   assert.equal(workspace.inert, false);

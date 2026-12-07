@@ -112,7 +112,7 @@ test('start search atomically replaces all tagged conditions and preserves queue
   search.setQuery('untagged draft');
   search.setYearDraft('yearFrom', '2024');
 
-  const payload = Object.freeze({q:'  new  ', tagIds:Object.freeze(['a', 'deleted', 'a'])});
+  const payload = Object.freeze({q:'  new  ', tagIds:Object.freeze(['a', 'deleted', 'a']), excludeTagIds:Object.freeze([])});
   assert.equal(search.applyStartSearch(payload), true);
   assert.deepEqual(search.tagQuery.get(), {op:'and', include:['a'], exclude:[]});
   assert.deepEqual(ids(), ['new']);
@@ -131,6 +131,17 @@ test('start search atomically replaces all tagged conditions and preserves queue
   search.setScope('untagged');
   assert.equal(search.getQuery(), 'untagged draft');
   assert.deepEqual(search.yearDraft(), {yearFrom:'2024', yearTo:'', yearSingle:'', adding:false});
+});
+
+test('start search carries entry exclusions into the same tagged query as the workspace', async () => {
+  const {search, ids} = await fixture();
+  search.tagQuery.toggle('a', false);
+  assert.equal(search.applyStartSearch({q:'', tagIds:[], excludeTagIds:['b']}), true);
+  assert.deepEqual(search.tagQuery.get(), {op:'and', include:[], exclude:['b']});
+  assert.deepEqual(ids(), ['unknown']);
+  assert.equal(search.applyStartSearch({q:'', tagIds:['a'], excludeTagIds:['a']}), true);
+  assert.deepEqual(search.tagQuery.get(), {op:'and', include:[], exclude:['a']});
+  assert.deepEqual(ids(), ['old']);
 });
 
 test('start search clears previous entry conditions and rejects an empty effective draft', async () => {

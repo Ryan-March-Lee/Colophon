@@ -190,7 +190,7 @@ export function createSearchModel({library}) {
       scope = 'tagged';
       drafts.tagged = emptyDraft();
       drafts.tagged.q = submission.q;
-      tagQuery.replace({op:'and', include:submission.tagIds, exclude:[]});
+      tagQuery.replace({op:'and', include:submission.tagIds, exclude:submission.excludeTagIds});
       return true;
     },
     clear() {

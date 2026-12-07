@@ -31,11 +31,13 @@ def open_entry(page, path='/'):
     expect(page.locator('#app')).to_be_hidden()
 
 
-def submit_entry(page, keyword='', tags=()):
+def submit_entry(page, keyword='', tags=(), exclude_tags=()):
     if keyword:
         page.locator('#entryKeyword').fill(keyword)
     for tag_id in tags:
         page.locator(f'#entryTagResults [data-act="entry-tag"][data-id="{tag_id}"]').click()
+    for tag_id in exclude_tags:
+        page.locator(f'#entryTagResults [data-act="entry-exclude-tag"][data-id="{tag_id}"]').click()
     expect(page.locator('.entry-submit')).to_be_enabled()
     page.locator('.entry-submit').click()
     expect(page.locator('#resultsTitle')).to_be_focused()
@@ -126,6 +128,15 @@ def check_search_ui(page):
     page.locator('[data-act="entry-remove-tag"]').filter(has_text='Shared tag').click()
     expect(page.locator('#entryTray')).to_be_hidden()
     page.locator('#entryTagFilter').fill('')
+    beta_id = tag_id(page, 'Beta tag')
+    beta_exclude = page.locator(f'[data-act="entry-exclude-tag"][data-id="{beta_id}"]')
+    beta_exclude.click()
+    expect(beta_exclude).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#entryTray')).to_contain_text('排除')
+    expect(page.locator('#entryTray')).to_contain_text('− Beta tag')
+    beta_exclude.click()
+    expect(beta_exclude).to_have_attribute('aria-pressed', 'false')
+    expect(page.locator('#entryTray')).to_be_hidden()
 
     expect(page.locator('#entryTagResults .entry-tag-option')).to_have_count(80)
     more = action(page, 'entry-more')
@@ -205,15 +216,19 @@ def check_submissions(browser, base_url):
         ('keyword', 'Alpha', (), {'Alpha paper', 'Alpha Beta paper'}),
         ('tag', '', ('Alpha tag',), {'Alpha paper', 'Alpha Beta paper'}),
         ('and', 'Beta', ('Alpha tag',), {'Alpha Beta paper'}),
+        ('exclude', '', (), {'Alpha paper'}, ('Beta tag',)),
     ]
-    for name, keyword, tags, expected in cases:
+    for case in cases:
+        name, keyword, tags, expected = case[:4]
+        exclude_tags = case[4] if len(case) > 4 else ()
         with browser.new_context(base_url=base_url) as context:
             page = context.new_page()
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             open_entry(page)
             ids = [tag_id(page, name) for name in tags]
-            submit_entry(page, keyword, ids)
+            exclude_ids = [tag_id(page, tag) for tag in exclude_tags]
+            submit_entry(page, keyword, ids, exclude_ids)
             titles = {paper['id']: paper['title'] for paper in items(page)}
             actual = {titles[paper_id] for paper_id in page.locator('#papers .paper').evaluate_all(
                 'els => els.map(el => el.dataset.id)')}
@@ -222,10 +237,17 @@ def check_submissions(browser, base_url):
             alpha_id = tag_id(page, 'Alpha tag')
             expect(page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{alpha_id}"]')).to_have_attribute(
                 'aria-pressed', str('Alpha tag' in tags).lower())
+            for excluded_id in exclude_ids:
+                expect(page.locator(f'#filterzone [data-act="tag-exclude"][data-id="{excluded_id}"]')).to_have_attribute(
+                    'aria-pressed', 'true')
             # Empty conditions remain legal inside the established homepage.
             page.locator('#search').fill('')
             for selected_id in ids:
                 toggle = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{selected_id}"]')
+                if toggle.get_attribute('aria-pressed') == 'true':
+                    toggle.click()
+            for excluded_id in exclude_ids:
+                toggle = page.locator(f'#filterzone [data-act="tag-exclude"][data-id="{excluded_id}"]')
                 if toggle.get_attribute('aria-pressed') == 'true':
                     toggle.click()
             expect(page.locator('#papers .paper')).to_have_count(3)

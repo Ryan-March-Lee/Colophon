@@ -6,7 +6,7 @@ const MODE_COPY = {
   offline:{eyebrow:'连接中断', title:'暂时连不上本地服务', description:'请确认 Colophon 的本地服务仍在运行，再重新连接。'},
   import:{eyebrow:'开始使用', title:'把文献带进 Colophon', description:'书库还是空的。先导入 PDF 或分享包，再开始检索与整理。'},
   organize:{eyebrow:'先整理书库', title:'文献已导入，还没有可检索内容', description:'先补全元数据并打上标签。整理完成后，这里会出现标签与关键词检索。'},
-  search:{eyebrow:'检索起点', title:'从关心的标签开始', description:'选择一个或多个标签，或输入关键词。多个标签之间按 AND 组合。'},
+  search:{eyebrow:'检索起点', title:'从关心的标签开始', description:'选择一个或多个标签，或输入关键词。多个标签之间按 AND 组合，点标签旁的「−」可排除。'},
 };
 const PAGE_SIZE = 80;
 
@@ -145,7 +145,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
         '<div class="entry-keyword-row"><label class="entry-visually-hidden" for="entryKeyword">关键词</label>' +
           '<input id="entryKeyword" data-entry-focus="keyword" type="search" autocomplete="off" placeholder="标题、摘要、作者…（可选）" aria-describedby="entryKeywordHint" value="' + esc(draft.get().q) + '">' +
           '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button></div>' +
-        '<p id="entryKeywordHint" class="entry-hint">只输入关键词也可以检索；关键词与标签需同时满足。</p></form>' +
+        '<p id="entryKeywordHint" class="entry-hint">只输入关键词也可以检索；关键词、包含标签与排除标签需同时满足。</p></form>' +
         '<section class="entry-tags" aria-label="标签选择">' +
           '<div class="entry-section-head"><h2>标签</h2><span class="entry-hint">可多选，固定 AND</span></div>' +
           '<div class="entry-tray" id="entryTray" aria-label="已选标签"></div>' +
@@ -164,22 +164,27 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   function renderTray() {
     const tray = root.querySelector('#entryTray');
     if (!tray) return;
-    const ids = draft.get().tagIds;
-    tray.hidden = !ids.length;
-    tray.innerHTML = '<span class="entry-tray-label">已选</span>' + ids.map(id => {
+    const {tagIds, excludeTagIds} = draft.get();
+    tray.hidden = !tagIds.length && !excludeTagIds.length;
+    const chip = (id, field) => {
       const hit = findTag(id);
       const tag = hit?.tag;
-      return '<button class="tag entry-selected-tag" type="button" data-act="entry-remove-tag" data-id="' + esc(id) + '"' +
-        ' style="--c:' + tagColor(hit?.group, tag) + '" data-entry-focus="remove-' + esc(id) + '"' +
-        ' aria-label="移除标签「' + esc(tag?.name || id) + '」" title="移除标签"><span>' + esc(tag?.name || id) + '</span><span aria-hidden="true">×</span></button>';
-    }).join('');
+      const excluded = field === 'exclude';
+      return '<button class="tag entry-selected-tag' + (excluded ? ' is-excluded' : '') + '" type="button" data-act="entry-remove-tag" data-field="' + field + '" data-id="' + esc(id) + '"' +
+        ' style="--c:' + tagColor(hit?.group, tag) + '" data-entry-focus="remove-' + field + '-' + esc(id) + '"' +
+        ' aria-label="' + (excluded ? '取消排除标签「' : '移除标签「') + esc(tag?.name || id) + '」" title="' + (excluded ? '取消排除' : '移除标签') + '"><span>' + (excluded ? '− ' : '') + esc(tag?.name || id) + '</span><span aria-hidden="true">×</span></button>';
+    };
+    tray.innerHTML = (tagIds.length ? '<span class="entry-tray-label">包含</span>' + tagIds.map(id => chip(id, 'include')).join('') : '') +
+      (excludeTagIds.length ? '<span class="entry-tray-label entry-tray-exclude-label">排除</span>' + excludeTagIds.map(id => chip(id, 'exclude')).join('') : '');
   }
 
   function renderTagOptions() {
     const container = root.querySelector('#entryTagResults');
     if (!container) return;
     const groups = tagGroups();
-    const selected = new Set(draft.get().tagIds);
+    const {tagIds, excludeTagIds} = draft.get();
+    const selected = new Set(tagIds);
+    const excluded = new Set(excludeTagIds);
     let remaining = limit;
     let total = 0;
     const rendered = groups.map(group => {
@@ -193,10 +198,12 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       return '<section class="entry-tag-group" style="--gc:' + color + '"><h3 title="' + esc(group.name) + '">' + esc(group.name) + '</h3>' +
         '<div class="entry-tag-options">' + tags.map(tag => {
           const id = esc(tag.id);
-          const pressed = selected.has(tag.id);
-          return '<button class="entry-tag-option" type="button" data-act="entry-tag" data-id="' + id + '"' +
-            ' data-entry-focus="tag-' + id + '" aria-pressed="' + pressed + '" title="' + esc(tag.name + ' · ' + tag.count + ' 篇') + '">' +
-            '<span class="entry-tag-name">' + esc(tag.name) + '</span><span class="entry-tag-count">' + tag.count + '</span></button>';
+          const selection = excluded.has(tag.id) ? 'exclude' : selected.has(tag.id) ? 'include' : '';
+          return '<span class="entry-tag-controls"><button class="entry-tag-option" type="button" data-act="entry-tag" data-id="' + id + '"' +
+            ' data-entry-focus="tag-' + id + '" data-selection="' + selection + '" aria-pressed="' + (selection === 'include') + '" title="' + esc(tag.name + ' · ' + tag.count + ' 篇') + '">' +
+            '<span class="entry-tag-name">' + esc(tag.name) + '</span><span class="entry-tag-count">' + tag.count + '</span></button>' +
+            '<button class="tag-exclude-toggle entry-tag-exclude" type="button" data-act="entry-exclude-tag" data-id="' + id + '"' +
+            ' data-entry-focus="exclude-' + id + '" aria-pressed="' + (selection === 'exclude') + '" aria-label="' + (selection === 'exclude' ? '取消排除标签「' : '排除标签「') + esc(tag.name) + '」" title="' + (selection === 'exclude' ? '取消排除' : '排除包含此标签的文献') + '">−</button></span>';
         }).join('') + '</div></section>';
     }).join('') : '<p class="entry-no-tags">没有匹配的标签。</p>';
     const status = root.querySelector('#entryTagStatus');
@@ -209,6 +216,23 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   function updateSubmit() {
     const button = root.querySelector('.entry-submit');
     if (button) button.disabled = submitting || !draft.canSubmit();
+  }
+
+  function syncTagControls(id) {
+    const selection = draft.get().excludeTagIds.includes(id) ? 'exclude' : draft.get().tagIds.includes(id) ? 'include' : '';
+    const include = root.querySelector('[data-act="entry-tag"][data-id="' + CSS.escape(id) + '"]');
+    const exclude = root.querySelector('[data-act="entry-exclude-tag"][data-id="' + CSS.escape(id) + '"]');
+    if (include) {
+      include.dataset.selection = selection;
+      include.setAttribute('aria-pressed', String(selection === 'include'));
+    }
+    if (exclude) {
+      const name = findTag(id)?.tag?.name || id;
+      const pressed = selection === 'exclude';
+      exclude.setAttribute('aria-pressed', String(pressed));
+      exclude.setAttribute('aria-label', (pressed ? '取消排除标签「' : '排除标签「') + name + '」');
+      exclude.title = pressed ? '取消排除' : '排除包含此标签的文献';
+    }
   }
 
   function render() {
@@ -376,16 +400,16 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       button.disabled = true;
       button.textContent = '正在连接…';
       try { await hooks.onReconnect?.(); } finally { refresh(); }
-    } else if (act === 'entry-tag') {
-      draft.toggleTag(button.dataset.id);
-      button.setAttribute('aria-pressed', String(draft.get().tagIds.includes(button.dataset.id)));
+    } else if (act === 'entry-tag' || act === 'entry-exclude-tag') {
+      draft.toggleTag(button.dataset.id, act === 'entry-exclude-tag');
+      syncTagControls(button.dataset.id);
       renderTray();
       updateSubmit();
     } else if (act === 'entry-remove-tag') {
       const id = button.dataset.id;
-      draft.removeTag(id);
+      draft.removeTag(id, button.dataset.field);
       renderTray();
-      root.querySelector('[data-act="entry-tag"][data-id="' + CSS.escape(id) + '"]')?.setAttribute('aria-pressed', 'false');
+      syncTagControls(id);
       updateSubmit();
       const option = root.querySelector('[data-act="entry-tag"][data-id="' + CSS.escape(id) + '"]');
       if (option) option.focus({preventScroll:true});

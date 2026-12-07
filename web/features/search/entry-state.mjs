@@ -12,46 +12,64 @@ export function pruneTagIds(ids, validIds) {
   return [...new Set((Array.isArray(ids) ? ids : []).filter(id => valid.has(id)))];
 }
 
-export function buildEntrySubmission({q = '', tagIds = []} = {}, validIds) {
+export function buildEntrySubmission({q = '', tagIds = [], excludeTagIds = []} = {}, validIds) {
   const keyword = normalizeKeyword(q);
-  const tags = pruneTagIds(tagIds, validIds);
-  if (!keyword && !tags.length) return null;
-  return {q:keyword, tagIds:tags};
+  const excluded = pruneTagIds(excludeTagIds, validIds);
+  const tags = pruneTagIds(tagIds, validIds).filter(id => !excluded.includes(id));
+  if (!keyword && !tags.length && !excluded.length) return null;
+  return {q:keyword, tagIds:tags, excludeTagIds:excluded};
 }
 
 export function createEntryState(initial = {}) {
   const tagIdSet = validIds => validIds instanceof Set ? new Set(validIds) : new Set(validIds || []);
   let validIds = tagIdSet(initial.validTagIds);
+  const excluded = pruneTagIds(initial.excludeTagIds, validIds);
   let draft = {
     q:normalizeKeyword(initial.q),
-    tagIds:pruneTagIds(initial.tagIds, validIds),
+    tagIds:pruneTagIds(initial.tagIds, validIds).filter(id => !excluded.includes(id)),
+    excludeTagIds:excluded,
   };
 
-  const snapshot = () => Object.freeze({q:draft.q, tagIds:Object.freeze(draft.tagIds.slice())});
+  const snapshot = () => Object.freeze({q:draft.q,
+    tagIds:Object.freeze(draft.tagIds.slice()), excludeTagIds:Object.freeze(draft.excludeTagIds.slice())});
   const submission = () => buildEntrySubmission(draft, validIds);
   const api = {
     get:snapshot,
     setKeyword(q) { draft.q = normalizeKeyword(q); return snapshot(); },
     addTag(id) {
-      if (validIds.has(id) && !draft.tagIds.includes(id)) draft.tagIds.push(id);
+      if (validIds.has(id) && !draft.tagIds.includes(id)) {
+        draft.tagIds.push(id);
+        draft.excludeTagIds = draft.excludeTagIds.filter(tagId => tagId !== id);
+      }
       return snapshot();
     },
-    removeTag(id) {
-      draft.tagIds = draft.tagIds.filter(tagId => tagId !== id);
+    excludeTag(id) {
+      if (validIds.has(id) && !draft.excludeTagIds.includes(id)) {
+        draft.excludeTagIds.push(id);
+        draft.tagIds = draft.tagIds.filter(tagId => tagId !== id);
+      }
       return snapshot();
     },
-    toggleTag(id) {
-      return draft.tagIds.includes(id) ? api.removeTag(id) : api.addTag(id);
+    removeTag(id, field = 'include') {
+      const key = field === 'exclude' ? 'excludeTagIds' : 'tagIds';
+      draft[key] = draft[key].filter(tagId => tagId !== id);
+      return snapshot();
+    },
+    toggleTag(id, exclude = false) {
+      const field = exclude ? 'exclude' : 'include';
+      const selected = exclude ? draft.excludeTagIds : draft.tagIds;
+      return selected.includes(id) ? api.removeTag(id, field) : (exclude ? api.excludeTag(id) : api.addTag(id));
     },
     prune(nextValidIds) {
       validIds = tagIdSet(nextValidIds);
       draft.tagIds = pruneTagIds(draft.tagIds, validIds);
+      draft.excludeTagIds = pruneTagIds(draft.excludeTagIds, validIds);
       return snapshot();
     },
     canSubmit:() => submission() !== null,
     submit() { return submission(); },
     clear() {
-      draft = {q:'', tagIds:[]};
+      draft = {q:'', tagIds:[], excludeTagIds:[]};
       return snapshot();
     },
   };
