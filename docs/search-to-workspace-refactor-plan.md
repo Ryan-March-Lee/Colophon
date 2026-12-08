@@ -602,7 +602,7 @@ finishSharedTransition()
 - reduced-motion 下无缩放、平移和视差。
 - WebView2 中动画完成状态与浏览器一致。
 
-> 已完成（2026-12-08）：新增 `tests/phase5_workspace_acceptance.py`，在真实起点页提交链路中覆盖两页卡片与搜索字段的 1440/960/620/320px、浅色/深色、普通动画与 reduced-motion 共 16 个组合。脚本冻结 WAAPI 首帧核对共享层颜色；深色下断言覆盖层不使用浅色卡片背景；断言 960px 及以下关闭抽屉不生成跨屏分组克隆；reduced-motion 下不调用 `Element.animate`、不创建覆盖层、无残留动画且焦点落到 `#resultsTitle`。Edge/Chromium（Edg/158.0.4370.45）与真实 WebView2 Runtime（Edg/158.0.4370.61，隔离 pywebview EdgeChromium 宿主）均全部通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。本机未安装 Colophon.exe，因此 WebView2 验收验证的是同一前端与真实 Runtime，不冒充已安装桌面包的端到端验收。Phase 7、Node 252 项、Python 190 项与静态构建 check 通过；Phase 6 独立运行发现的“消费启动入口后重载，`#app` 保持 hidden”问题已在 5.3 修复，并补充页面可见性断言后重跑通过。
+> 已完成（2026-12-08，含审查收尾）：新增 `tests/phase5_workspace_acceptance.py`，在真实起点页提交链路中覆盖两页卡片与搜索字段的 1440/960/620/320px、浅色/深色、普通动画与 reduced-motion 共 16 个组合。脚本冻结 WAAPI 首帧核对字段、分组与已选标签克隆颜色，随后恢复播放并等待真实 `finished` 自然完成，不强制 `finish()`；深色用例同时选择包含/排除标签，检查外壳、边框、阴影与文字对比度，并以主题 token 提高深色已选标签文字亮度。断言 960px 及以下关闭抽屉不生成跨屏分组克隆；reduced-motion 下不调用 `Element.animate`、不创建覆盖层、无有意义空间动画且焦点落到 `#resultsTitle`，允许既有 `.01ms` 非空间 CSS 微过渡。Edge/Chromium（Edg/158.0.4370.45）与真实 WebView2 Runtime（Edg/158.0.4370.61，隔离 pywebview EdgeChromium 宿主）均 16/16 通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。报告自动记录源码 commit、dirty 状态、源码 diff 哈希、脚本哈希、API revision、执行时间、命令、环境、实际浏览器与 viewport 模式；失败时继续执行剩余用例并写出失败报告。WebView2 的原生窗口固定为 1280×900，四种宽度通过 CDP viewport 模拟，不冒充原生窗口缩放或已安装 Colophon.exe 的端到端验收。Phase 7、Node 252 项、Python 190 项与静态构建 check 通过；Phase 6 独立运行发现的“消费启动入口后重载，`#app` 保持 hidden”问题已在 5.3 修复，并补充页面可见性断言后重跑通过。
 
 ### 5.2 补齐自动化测试与异常路径
 
@@ -629,7 +629,7 @@ finishSharedTransition()
 - 无分组、单分组、超量分组均有明确回退。
 - Python、Node 与浏览器回归全部通过。
 
-> 已完成（2026-12-08）：共享组件与配对纯函数测试补充了改名后稳定 ID、分组重排、零/单/超量分组、无效几何与畸形捕获数据的明确回退；入口控制器测试覆盖动画退出期间后台刷新延后、失败后刷新、DOM submit/Enter 重复提交、准备异常、草稿与焦点恢复及重试。修复成功转场重复调用 `afterTransition` 导致解锁钩子执行两次的问题，并修复 WAAPI 动画在创建后、登记前立即取消时 `finished` 可能永久 pending 的竞态；取消 idle 动画后统一清理覆盖层、恢复可见性/`inert` 并完成焦点交接。Phase 7 真实入口浏览器回归新增标签改名、空 filed 组、单未分组、无分组整理回退、重复提交、WAAPI 取消、动画抛错后恢复与重试，并验证大量分组只为滚动容器内可见卡片创建克隆、覆盖层清理、`inert` 与结果标题焦点。Node 252 项、Python 190 项、独立 Chromium 共享层/分组/标签回归、API 类型检查与静态构建 88 文件 check 通过。
+> 已完成（2026-12-08）：共享组件与配对纯函数测试补充了改名后稳定 ID、分组重排、零/单/超量分组、无效几何与畸形捕获数据的明确回退；入口控制器测试覆盖动画退出期间后台刷新延后、失败后刷新、DOM submit/Enter 重复提交、准备异常、草稿与焦点恢复及重试。修复成功转场重复调用 `afterTransition` 导致解锁钩子执行两次的问题，并修复 WAAPI 动画在创建后、登记前立即取消时 `finished` 可能永久 pending 的竞态；取消 idle 动画后统一清理覆盖层、恢复可见性/`inert` 并完成焦点交接。Phase 7 真实入口浏览器回归新增标签改名、空 filed 组、单未分组、无分组整理回退、重复提交、WAAPI 取消、动画抛错后恢复与重试，并在提交前采集入口可见分组与托盘标签身份，断言大量分组场景的克隆只来自可见源集合、遵守 6+1 预算且标签克隆只来自已选集合，继续验证覆盖层清理、`inert` 与结果标题焦点。Node 252 项、Python 190 项、独立 Chromium 共享层/分组/标签回归、API 类型检查与静态构建 88 文件 check 通过。
 
 ### 5.3 更新文档、清理旧样式并发布验收
 
@@ -656,7 +656,7 @@ finishSharedTransition()
 - `npm run check:api`、`npm run build:web`、`npm run check:web` 通过。
 - 现有 Python、Node、Playwright 回归通过。
 
-> 已完成（2026-12-08）：`docs/retrieval-model.md` 同步字段、分组卡片与已选标签的稳定 ID 配对、280/320ms 时序、6+1/8 转场预算、窄屏回退和中断清理约定；`docs/ui-inventory.md` 更新 `SearchField`、`TagOption`、`TagChip`、`GroupCard`、`SharedTransitionLayer` 清单及实际断点。清理 `web/styles/base.css` 中 2 项重复字段默认值、1 组被组件样式完整覆盖的分组外壳规则，以及 `.count b`、`.paper-meta .tag`、`.paper-meta-more .tag` 3 处无引用旧列表样式；未改动仍有引用的高级筛选、阅读器与标签样式。发布回归修复已消费启动资格后刷新 `#app` 仍隐藏的问题，并修正 Phase 2 过时的 transfer 模块清单。`npm.cmd run check:api`、`npm.cmd run build:web`、`npm.cmd run check:web` 通过（88 个静态文件）；Node 252 项、Python 190 项、独立 Chromium 共享层/分组/标签回归、Phase 2–7 Edge/Chromium 浏览器回归全部通过。最终 CSS 清理后，Edge/Chromium 与隔离 WebView2 Runtime 的 16 组响应式/主题/reduced-motion 验收均再次通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。未修改 API revision；未安装 Colophon.exe，WebView2 结果仍代表同一前端与真实 Runtime，不冒充已安装桌面包验收。
+> 已完成（2026-12-08）：`docs/retrieval-model.md` 同步字段、分组卡片与已选标签的稳定 ID 配对、280/320ms 时序、6+1/8 转场预算、窄屏回退和中断清理约定；`docs/ui-inventory.md` 更新 `SearchField`、`TagOption`、`TagChip`、`GroupCard`、`SharedTransitionLayer` 清单及实际断点。清理 `web/styles/base.css` 中 2 项重复字段默认值、1 组被组件样式完整覆盖的分组外壳规则，以及 `.count b`、`.paper-meta .tag`、`.paper-meta-more .tag` 3 处无引用旧列表样式；未改动仍有引用的高级筛选、阅读器与标签样式。发布回归修复已消费启动资格后刷新 `#app` 仍隐藏的问题，并修正 Phase 2 过时的 transfer 模块清单。`npm.cmd run check:api`、`npm.cmd run build:web`、`npm.cmd run check:web` 通过（88 个静态文件）；Node 252 项、Python 190 项、独立 Chromium 共享层/分组/标签回归、Phase 2–7 Edge/Chromium 浏览器回归全部通过。审查收尾进一步修复 reduced-motion 验收对 `.01ms` CSS 微过渡的误判，普通动画改由恢复播放后的真实 `finished` 完成交接；深色主题新增 `--tag-ink` 主题 token，提高已选标签文字对比度。失败安全的报告写入与 commit 级溯源、浏览器模式派生、WebView2 CDP viewport 声明、深色包含/排除标签颜色/对比度断言，以及 Phase 7 可见源身份与标签克隆子集断言均已补齐。最终 CSS 清理后，Edge/Chromium 与隔离 WebView2 Runtime 的 16 组响应式/主题/reduced-motion 验收均再次通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。未修改 API revision；未安装 Colophon.exe，WebView2 结果仍代表同一前端与真实 Runtime，不冒充已安装桌面包验收。
 
 ---
 
