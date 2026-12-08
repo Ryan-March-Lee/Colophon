@@ -14,6 +14,8 @@
 | ≤ 1080 | 两栏：左栏变抽屉，列表 + 详情 |
 | ≤ 880 | 单栏：详情全屏覆盖，带返回 |
 
+> **阶段 0 待同步（2026-12-08）**：上表是旧设计值。当前检索工作区主栅格为 `258px minmax(0, 1fr)`，`≤960px` 左栏改为抽屉；详见 [`search-to-workspace-baseline.md`](search-to-workspace-baseline.md#42-分组布局)。阶段 5 按最终实现统一改写，其他断点与详情栏宽度不在本次范围内。
+
 **全局状态（任何屏都可能遇到）**
 
 - 首次启动：选择书库根目录。
@@ -78,7 +80,7 @@
 
 起点页标签显示已打标绝对计数，不使用 `/api/tags` 的全库 count。激活期间隐藏首页和顶栏搜索框、禁用导出；转场时两个区域均 `inert`，防止重复提交。
 
-转场在真实 DOM 上分块编排，不用 View Transition 快照：起点页在退场全程不透明、首页各块延迟到硬切之后入场，因此不会出现两页文字叠在一起的重影。退场时标题先淡出、标签左移、关键词框飞向顶栏；硬切后左侧标签栏自左滑入、文献列表自下向上拉起。`prefers-reduced-motion: reduce` 直接切换。
+转场在真实 DOM 上分块编排，不用 View Transition 快照：起点页在退场全程不透明；首页入场动画在硬切前开始、最后约 500ms 完成，因此不会出现两页正文交叉淡入的重影。退场时标题先淡出、标签左移、包含输入框和检索按钮的关键词整行飞向顶栏；侧栏与文献列表在硬切前后继续入场。**当前** `prefers-reduced-motion: reduce` 使用 90ms + 110ms 的纯透明度动画，并非直接切换。阶段 3–5 将改为只移动字段外壳，并以 reduced-motion 直接切换为目标；详见 [`search-to-workspace-baseline.md`](search-to-workspace-baseline.md#3-当前转场时序) 与 [`search-to-workspace-refactor-plan.md`](search-to-workspace-refactor-plan.md#24-转场技术决定)。
 
 ### 导入
 
