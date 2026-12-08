@@ -1,0 +1,54 @@
+/* Shared search field geometry. Page shells only place the field and keep
+   their own actions beside it; both variants use the same icon and focus ring. */
+.search-field {
+  --field-height:38px;
+  --field-padding-inline:44px;
+  --field-font-size:13px;
+  --field-radius:var(--radius-pill);
+  --field-icon-inset:12px;
+  --field-bg:transparent;
+  flex:1;
+  min-width:0;
+}
+.search-field-control { position:relative; min-width:0; }
+.search-field input {
+  display:block;
+  padding-inline:var(--field-padding-inline);
+  border-radius:var(--field-radius);
+}
+.search-field-icon {
+  position:absolute;
+  z-index:1;
+  left:var(--field-icon-inset);
+  top:50%;
+  display:flex;
+  color:var(--muted);
+  pointer-events:none;
+  transform:translateY(-50%);
+}
+.search-field-shortcut {
+  position:absolute;
+  right:9px;
+  top:50%;
+  min-width:21px;
+  height:22px;
+  padding:2px 4px;
+  border:1px solid var(--field-border);
+  border-radius:var(--radius-xs);
+  background:var(--field-bg);
+  color:var(--muted);
+  font:inherit;
+  font-size:11px;
+  line-height:16px;
+  text-align:center;
+  pointer-events:none;
+  transform:translateY(-50%);
+}
+.search-field[data-variant="hero"] {
+  --field-height:44px;
+  --field-padding-inline:40px;
+  --field-font-size:14px;
+  --field-radius:9px;
+  --field-icon-inset:14px;
+  --field-bg:var(--panel);
+}

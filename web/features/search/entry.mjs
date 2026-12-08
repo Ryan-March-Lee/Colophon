@@ -1,6 +1,9 @@
 import {UNFILED} from '../../retrieval.mjs';
 import {tagColor} from '../../library/tag-color.mjs';
 import {createEntryState, resolveInitialDestination, validTagIds} from './entry-state.mjs';
+import {renderSearchField} from '../../ui/search-field.mjs';
+import {renderTagOption} from '../../ui/tag-option.mjs';
+import {renderTagChip} from '../../ui/tag-chip.mjs';
 
 const MODE_COPY = {
   incompatible:{eyebrow:'版本不匹配', title:'本地服务版本与页面不匹配', description:'请重启 Colophon 或刷新页面后重试。'},
@@ -284,8 +287,10 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
         '<p class="entry-description">' + copy.description + '</p>' +
         (searchable ? '<p class="entry-total">' + esc(data.taggedCount) + ' 篇已打标文献可供检索</p>' : '') + '</header>' +
       (searchable ? '<form class="entry-search-form" data-entry-form>' +
-        '<div class="entry-keyword-row"><label class="entry-visually-hidden" for="entryKeyword">关键词</label>' +
-          '<input id="entryKeyword" data-entry-focus="keyword" type="search" autocomplete="off" placeholder="标题、摘要、作者…（可选）" aria-describedby="entryKeywordHint" value="' + esc(draft.get().q) + '">' +
+        '<div class="entry-keyword-row">' +
+          renderSearchField({variant:'hero', id:'entryKeyword', value:draft.get().q,
+            placeholder:'标题、摘要、作者…（可选）', label:'关键词', describedBy:'entryKeywordHint',
+            attributes:'data-entry-focus="keyword"'}) +
           '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button></div>' +
         '<p id="entryKeywordHint" class="entry-hint">只输入关键词也可以检索；关键词、包含标签与排除标签需同时满足。</p></form>' +
         '<section class="entry-tags" aria-label="标签选择">' +
@@ -312,9 +317,9 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       const hit = findTag(id);
       const tag = hit?.tag;
       const excluded = field === 'exclude';
-      return '<button class="tag entry-selected-tag' + (excluded ? ' is-excluded' : '') + '" type="button" data-act="entry-remove-tag" data-field="' + field + '" data-id="' + esc(id) + '"' +
-        ' style="--c:' + tagColor(hit?.group, tag) + '" data-entry-focus="remove-' + field + '-' + esc(id) + '"' +
-        ' aria-label="' + (excluded ? '取消排除标签「' : '移除标签「') + esc(tag?.name || id) + '」" title="' + (excluded ? '取消排除' : '移除标签') + '"><span>' + (excluded ? '− ' : '') + esc(tag?.name || id) + '</span><span aria-hidden="true">×</span></button>';
+      return renderTagChip({tag:{id, name:tag?.name || id, definition:tag?.definition}, selection:field,
+        color:tagColor(hit?.group, tag), action:'entry-remove-tag', className:'entry-selected-tag',
+        attributes:'data-entry-focus="remove-' + field + '-' + esc(id) + '"'});
     };
     tray.innerHTML = (tagIds.length ? '<span class="entry-tray-label">包含</span>' + tagIds.map(id => chip(id, 'include')).join('') : '') +
       (excludeTagIds.length ? '<span class="entry-tray-label entry-tray-exclude-label">排除</span>' + excludeTagIds.map(id => chip(id, 'exclude')).join('') : '');
@@ -341,11 +346,10 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
         '<div class="entry-tag-options">' + tags.map(tag => {
           const id = esc(tag.id);
           const selection = excluded.has(tag.id) ? 'exclude' : selected.has(tag.id) ? 'include' : '';
-          return '<span class="entry-tag-controls"><button class="entry-tag-option" type="button" data-act="entry-tag" data-id="' + id + '"' +
-            ' data-entry-focus="tag-' + id + '" data-selection="' + selection + '" aria-pressed="' + (selection === 'include') + '" title="' + esc(tag.name + ' · ' + tag.count + ' 篇') + '">' +
-            '<span class="entry-tag-name">' + esc(tag.name) + '</span><span class="entry-tag-count">' + tag.count + '</span></button>' +
-            '<button class="tag-exclude-toggle entry-tag-exclude" type="button" data-act="entry-exclude-tag" data-id="' + id + '"' +
-            ' data-entry-focus="exclude-' + id + '" aria-pressed="' + (selection === 'exclude') + '" aria-label="' + (selection === 'exclude' ? '取消排除标签「' : '排除标签「') + esc(tag.name) + '」" title="' + (selection === 'exclude' ? '取消排除' : '排除包含此标签的文献') + '">−</button></span>';
+          return renderTagOption({tag, color, selection:selection || null, variant:'wide', showExclude:true,
+            action:'entry-tag', excludeAction:'entry-exclude-tag', className:'entry-tag-option',
+            attributes:'data-entry-focus="tag-' + id + '"',
+            excludeAttributes:'data-entry-focus="exclude-' + id + '"'});
         }).join('') + '</div></section>';
     }).join('') : '<p class="entry-no-tags">没有匹配的标签。</p>';
     const status = root.querySelector('#entryTagStatus');

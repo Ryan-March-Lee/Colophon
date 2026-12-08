@@ -22,6 +22,50 @@
     --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
     --serif:"Iowan Old Style","Palatino Linotype","Songti SC","Source Han Serif SC",Georgia,serif;
     --shadow:0 1px 2px rgba(20,24,20,.04),0 12px 28px -20px rgba(20,24,20,.35);
+
+    /* Shared geometry and motion. Component CSS composes these tokens rather
+       than carrying page-specific measurements or animation definitions. */
+    --radius-xs:4px;
+    --radius-sm:6px;
+    --radius-md:8px;
+    --radius-lg:10px;
+    --radius-xl:14px;
+    --radius-pill:999px;
+    --space-1:4px;
+    --space-2:6px;
+    --space-3:8px;
+    --space-4:12px;
+    --space-5:16px;
+    --space-6:24px;
+    --motion-fast:120ms;
+    --motion-normal:160ms;
+    --motion-entrance:220ms;
+    --motion-slow:280ms;
+    --ease-out:cubic-bezier(.2,.8,.2,1);
+    --ease-in-out:cubic-bezier(.4,0,.2,1);
+    --focus-ring-width:3px;
+    --focus-ring-color:var(--accent-soft);
+
+    /* Semantic aliases keep shared controls theme-aware without duplicating
+       the light/dark palette or replacing the existing surface colors. */
+    --field-bg:var(--panel);
+    --field-bg-muted:var(--panel-2);
+    --field-border:var(--line);
+    --field-border-hover:var(--line-2);
+    --field-focus-border:var(--accent);
+    --field-placeholder:var(--muted-2);
+    --option-bg:var(--panel);
+    --option-bg-hover:var(--hover);
+    --option-border:var(--line);
+    --option-border-hover:var(--line-2);
+    --option-selected-bg:var(--accent-soft);
+    --option-selected-border:color-mix(in srgb,var(--accent) 40%,var(--line));
+    --option-selected-ink:var(--accent-2);
+    --option-excluded-bg:color-mix(in srgb,var(--warn) 10%,var(--panel));
+    --option-excluded-border:color-mix(in srgb,var(--warn) 45%,var(--line));
+    --option-excluded-ink:var(--warn);
+    --card-bg:var(--panel-2);
+    --card-border:var(--line);
   }
   :root[data-theme="dark"]{
     --bg:#141613;
@@ -44,6 +88,27 @@
     --c-venue:#77b6ae;
     --c-topic:#5cb8a5;
     --shadow:0 1px 2px rgba(0,0,0,.3),0 14px 34px -22px rgba(0,0,0,.9);
+
+    /* Custom properties resolve var() references where they are declared;
+       restate the semantic aliases so they follow the dark palette as well. */
+    --field-bg:var(--panel);
+    --field-bg-muted:var(--panel-2);
+    --field-border:var(--line);
+    --field-border-hover:var(--line-2);
+    --field-focus-border:var(--accent);
+    --field-placeholder:var(--muted-2);
+    --option-bg:var(--panel);
+    --option-bg-hover:var(--hover);
+    --option-border:var(--line);
+    --option-border-hover:var(--line-2);
+    --option-selected-bg:var(--accent-soft);
+    --option-selected-border:color-mix(in srgb,var(--accent) 40%,var(--line));
+    --option-selected-ink:var(--accent-2);
+    --option-excluded-bg:color-mix(in srgb,var(--warn) 10%,var(--panel));
+    --option-excluded-border:color-mix(in srgb,var(--warn) 45%,var(--line));
+    --option-excluded-ink:var(--warn);
+    --card-bg:var(--panel-2);
+    --card-border:var(--line);
   }
   *{box-sizing:border-box}
   html,body{height:100%}
@@ -76,15 +141,6 @@
   :root[data-theme="dark"] .mark{color:#0f1714}
   .brand-text{line-height:1.1}
   .search{flex:1;min-width:0;max-width:560px;position:relative;margin-left:4px}
-  .search svg{position:absolute;left:12px;top:11px;color:var(--muted);pointer-events:none}
-  .search input{
-    width:100%;min-width:0;height:38px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel-2) 70%,transparent);
-    border-radius:20px;padding:0 44px 0 35px;font-size:13px;outline:none;
-    transition:background .18s,border-color .18s,box-shadow .18s;
-  }
-  .search input:hover{border-color:var(--line-2);background:var(--panel)}
-  .search input:focus{border-color:var(--accent);background:var(--panel);box-shadow:0 0 0 3px var(--accent-soft)}
-  .search input::placeholder{color:var(--muted-2)}
   .topacts{margin-left:auto;display:flex;align-items:center;gap:7px}
   .btn{
     height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;
@@ -106,6 +162,36 @@
   .linkbtn{font-size:11.5px;color:var(--accent);text-decoration:none;border-radius:4px;padding:2px 3px;transition:background .15s}
   .linkbtn:hover{background:var(--accent-soft);text-decoration:none}
 
+  /* ---------- shared control foundations ----------
+     Opt-in markers keep these rules independent of the entry/workspace page
+     shells. Variants may override the local custom properties in component CSS. */
+  [data-shared="search-field"]{
+    --field-height:38px;
+    --field-padding:10px 12px;
+    --field-font-size:13px;
+    display:flex;align-items:center;gap:var(--space-2);min-width:0;
+  }
+  [data-shared="search-field"] :where(input){
+    width:100%;min-width:0;height:var(--field-height);padding:var(--field-padding);
+    border:1px solid var(--field-border);border-radius:var(--radius-md);
+    background:var(--field-bg);color:var(--ink);font-size:var(--field-font-size);outline:none;
+    transition:background var(--motion-normal),border-color var(--motion-normal),box-shadow var(--motion-normal);
+  }
+  [data-shared="search-field"] :where(input):hover{border-color:var(--field-border-hover)}
+  [data-shared="search-field"] :where(input):focus{
+    border-color:var(--field-focus-border);
+    box-shadow:0 0 0 var(--focus-ring-width) var(--focus-ring-color);
+  }
+  [data-shared="search-field"] :where(input)::placeholder{color:var(--field-placeholder)}
+  [data-shared="search-field"] :where(svg){flex:none;color:var(--muted);pointer-events:none}
+
+  [data-shared="tag-group"]{
+    /* Resolve --gc here, where the group color is actually supplied. */
+    --group-accent:var(--gc,var(--c-topic));
+    min-width:0;padding:var(--space-2);border:1px solid var(--card-border);border-top:2px solid var(--group-accent);
+    border-radius:var(--radius-sm);background:var(--card-bg);
+  }
+
   /* ---------- layout ---------- */
   .app{
     display:grid;
@@ -124,9 +210,6 @@
   .tag-join button{height:20px;padding:0 7px;border-radius:3px;font-size:9.5px;color:var(--muted-2)}
   .tag-join button[aria-pressed="true"]{background:var(--panel);color:var(--ink);font-weight:650;box-shadow:0 1px 2px rgba(20,24,20,.08)}
   .tag-excluded{margin-left:auto;font-size:9.5px;color:var(--warn);white-space:nowrap}
-  .tag-exclude-toggle{width:22px;height:22px;flex:none;border-radius:4px;color:var(--muted-2);font-size:11px}
-  .tag-exclude-toggle:hover{background:var(--hover);color:var(--ink)}
-  .tag-exclude-toggle[aria-pressed="true"]{background:color-mix(in srgb,var(--warn) 12%,var(--panel));color:var(--warn)}
   .year-controls{display:flex;align-items:center;flex-wrap:wrap;gap:7px;min-width:0}
   .attr-label{font-size:10.5px;color:var(--muted);flex:none}
   .metadata-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:4px 8px;margin:0 0 5px}
@@ -146,7 +229,6 @@
   .filter-option{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 7px;border:1px solid var(--line);border-radius:5px;background:var(--panel);font-size:10.5px;color:var(--muted);white-space:nowrap;flex:none}
   .filter-option:hover{border-color:var(--line-2);background:var(--hover);color:var(--ink)}
   .filter-option[aria-pressed="true"]{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));color:var(--accent-2);font-weight:600}
-  .tag-option[data-selection="exclude"]{background:color-mix(in srgb,var(--warn) 10%,var(--panel));border-color:color-mix(in srgb,var(--warn) 45%,var(--line));color:var(--warn);font-weight:600}
   .filter-option:disabled{opacity:.42;cursor:default}
   .filter-option .fcount,.filter-check .fcount{font-size:9.5px;color:var(--muted-2);font-variant-numeric:tabular-nums}
   .group-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:5px}
@@ -162,10 +244,6 @@
   .query-group.expanded .qg-options{flex-wrap:wrap;max-height:84px}
   .qg-more{height:22px;font-size:9.5px;color:var(--accent);white-space:nowrap;flex:none;padding:2px}
   .qg-more:hover{text-decoration:underline}
-  .tag-controls{display:inline-flex;align-items:center;gap:2px;flex:none;max-width:100%}
-  .tag-option{--tc:var(--gc);height:22px;padding:0 6px;min-width:0;flex:0 1 auto;font-size:10px}
-  .tag-option .tname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-  .tag-option .fcount{color:color-mix(in srgb,var(--tc) 78%,var(--muted))}
   .group-overflow{display:flex;justify-content:center;margin-top:3px}
   .group-overflow button{font-size:10px;color:var(--muted);padding:2px 6px}
   .group-overflow button:hover{color:var(--accent);text-decoration:underline}

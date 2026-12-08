@@ -436,6 +436,17 @@ test('AI restoration cannot delay focus and duplicate submissions are ignored', 
   finishAI();
 });
 
+test('entry renders the shared hero field with the submit action outside its shell', t => {
+  const {entry, root} = controllerHarness(t);
+  entry.show({online:true});
+  assert.match(root.innerHTML, /data-shared="search-field" data-variant="hero"/);
+  assert.match(root.innerHTML, /id="entryKeyword"/);
+  const field = root.innerHTML.match(/<div class="search-field"[\s\S]*?<\/div><\/div>/)?.[0];
+  assert.ok(field);
+  assert.doesNotMatch(field, /<button/);
+  assert.match(root.innerHTML, /<\/div><button class="btn primary entry-submit" type="submit"/);
+});
+
 test('entry keyboard owns slash and suppresses hidden workspace shortcuts', () => {
   const listeners = new Map();
   const document = {activeElement:null, addEventListener(type, listener) { listeners.set(type, listener); }};

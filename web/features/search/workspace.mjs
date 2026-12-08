@@ -3,6 +3,8 @@ import {tagColor} from '../../library/tag-color.mjs';
 import {transferIcon as importIcon} from '../transfer/icons.mjs';
 import {METADATA_FACETS, SCOPE_LABELS as LABEL_STATE_LABELS, labelOf, metadataValues} from './model.mjs';
 import {fieldLabel} from '../metadata/fields.mjs';
+import {renderSearchField} from '../../ui/search-field.mjs';
+import {renderTagOption} from '../../ui/tag-option.mjs';
 
 const ORGANIZE_HASH = '#organize';
 
@@ -109,12 +111,9 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const options = visible.map(function(t){
       const option = result && result.options.find(o => o.key === t.id);
       const selection = tagSelection(t.id);
-      const definition = t.definition ? ' · ' + t.definition : '';
-      const id = esc(t.id);
-      return '<span class="tag-controls"><button id="tag-toggle-' + id + '" class="filter-option tag-option" style="--tc:' + color + '" data-act="tag-toggle" data-group="' + esc(groupId) + '" data-id="' + id + '"' +
-        ' aria-pressed="' + (selection === 'include') + '" data-selection="' + selection + '"' +
-        ' title="' + esc(t.name + ' · ' + (option ? option.count : 0) + ' 篇' + definition) + '"><span class="tname">' + esc(t.name) + '</span><span class="fcount">' + (option ? option.count : 0) + '</span></button>' +
-        '<button id="tag-exclude-' + id + '" class="tag-exclude-toggle" data-act="tag-exclude" data-id="' + id + '" aria-pressed="' + (selection === 'exclude') + '" aria-label="排除标签「' + esc(t.name) + '」" title="' + (selection === 'exclude' ? '取消排除' : '排除包含此标签的文献') + '">−</button></span>';
+      return renderTagOption({tag:{...t, count:option ? option.count : 0}, color,
+        selection:selection || null, showExclude:true, groupId,
+        includeId:'tag-toggle-' + t.id, excludeId:'tag-exclude-' + t.id});
     }).join('');
     const more = tags.length > 4 ? '<button class="qg-more" data-act="group-expand" data-group="' + esc(groupId) + '">' + (expanded ? '收起' : '+' + (tags.length - 4)) + '</button>' : '';
     const foot = result && result.foot !== null ? result.foot : '';
@@ -636,6 +635,10 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     }
     return false;
   }
+
+  // The topbar field is rendered once. Scope changes and live typing only
+  // update its value/placeholder, never replace the focused input instance.
+  $('.topbar .search').innerHTML = renderSearchField({id:'search', placeholder:'搜索文献', shortcut:true});
 
   searchModel.tagQuery.bindEvents($('#app'), {onChange:renderFilterChange});
 

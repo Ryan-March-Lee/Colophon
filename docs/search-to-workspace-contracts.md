@@ -1,8 +1,8 @@
 # 检索起点页 → 文献工作区：共享组件与身份契约
 
 > 日期：2026-12-08  
-> 阶段：0.2  
-> 状态：实施契约，阶段 1–4 按此实现。当前运行时代码尚未抽取这些组件。
+> 阶段：0.2（2026-12-08 同步阶段 1 实现）
+> 状态：实施契约，阶段 1–4 按此实现。SearchField、TagOption 与 TagChip 已抽取；GroupCard 与转场层尚未实现。
 
 ## 1. 总原则
 
@@ -12,7 +12,7 @@
 - 计数口径、草稿/正式状态、AND/OR、展开策略均由适配层负责。
 - 交互通过页面级 `data-act` 事件委托映射到各自动作；组件不直接调用检索模型。
 - 转场身份只使用稳定 ID，**禁止使用标签名、分组名、DOM 顺序或索引作为身份**。
-- 所有来自数据模型的字符串在写入 HTML 属性或文本前均由适配层使用现有 `escapeHTML` 转义；稳定 ID 同样必须属性转义。
+- 适配层向组件传递原始视图模型，不预先 HTML 转义；展示组件在写入 HTML 属性或文本时使用现有 `escapeHTML` 统一转义。稳定 ID 同样必须属性转义，派生元素 ID（如 `tag-toggle-${id}`）也只转义一次。`attributes` / `excludeAttributes` 是可信的页面适配 markup，由适配层自行保证安全，不接收数据模型原文。
 
 ## 2. 共享视图模型
 
@@ -56,13 +56,16 @@ GroupVM = {
 ```js
 SearchField({
   id,                    // string，输入框 DOM id，两页分别唯一
-  value,                 // string，已转义后渲染
-  placeholder,           // string
+  value,                 // string，原始值；组件统一转义
+  placeholder,           // string，原始值
   variant,               // 'hero' | 'compact'
   describedBy,           // string | undefined
   autoFocus,             // boolean，默认 false；由页面决定是否使用
   name,                  // string，可选
-  inputMode              // string，可选
+  inputMode,             // string，可选
+  label,                 // string，可选；无障碍名称，默认使用 placeholder
+  shortcut,              // boolean，默认 false；compact 的 `/` 提示与 aria-keyshortcuts
+  attributes             // string，可选；可信的页面适配 markup，如 data-entry-focus
 })
 ```
 
@@ -82,10 +85,16 @@ TagOption({
   tag,                    // TagVM
   selection,              // 'include' | 'exclude' | null
   variant,                // 'wide' | 'compact'
-  countMode,              // 'absolute' | 'contextual'，仅用于数据语义/提示
+  color,                  // string，已由 tagColor() 解析的 CSS 颜色值
+  countMode,              // 'absolute' | 'contextual'，仅用于数据语义/提示；阶段 1 不读取
   showExclude,            // boolean，是否渲染同组排除按钮
   action,                 // string，包含切换的 data-act，如 'entry-tag' / 'tag-toggle'
-  excludeAction           // string，排除切换的 data-act
+  excludeAction,          // string，排除切换的 data-act
+  includeId, excludeId,   // string，可选；由原始 tag.id 派生，组件只转义一次
+  groupId,                // string，可选；工作区事件委托需要的分组 ID
+  className,              // string，可选；页面适配类
+  attributes,             // string，可选；可信的页面适配 markup
+  excludeAttributes       // string，可选；可信的页面适配 markup
 })
 ```
 
@@ -105,7 +114,11 @@ TagChip({
   tag,                    // TagVM
   selection,              // 'include' | 'exclude'
   action,                 // string，移除动作的 data-act，如 'entry-remove-tag'
-  field                   // 'include' | 'exclude'，页面事件需要的字段名
+  field,                  // 'include' | 'exclude'，页面事件需要的字段名；默认取 selection
+  color,                  // string，已由 tagColor() 解析的 CSS 颜色值
+  disabled,               // boolean，可选
+  className,              // string，可选；页面适配类
+  attributes              // string，可选；可信的页面适配 markup
 })
 ```
 

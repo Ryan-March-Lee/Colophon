@@ -134,6 +134,11 @@ def check_revision_mismatch(page):
 def check_search_ui(page):
     open_entry(page)
     expect(page.locator('#entryTitle')).to_have_text('从关心的标签开始')
+    hero = page.locator('#searchEntry [data-shared="search-field"]')
+    expect(hero).to_have_attribute('data-variant', 'hero')
+    expect(hero.locator('.search-field-icon svg')).to_have_count(1)
+    expect(hero.locator('button')).to_have_count(0)
+    expect(page.locator('.entry-keyword-row > [data-shared="search-field"] + .entry-submit')).to_have_count(1)
     expect(page.locator('.entry-total')).to_have_text('3 篇已打标文献可供检索')
     submit = page.locator('.entry-submit')
     expect(submit).to_be_disabled()
@@ -145,13 +150,31 @@ def check_search_ui(page):
 
     page.locator('#entryTagFilter').fill('Shared')
     shared = page.locator('[data-act="entry-tag"]').filter(has_text='Shared tag')
+    shared_id = tag_id(page, 'Shared tag')
     expect(shared).to_contain_text('Shared tag')
-    expect(shared.locator('.entry-tag-count')).to_have_text('3')
+    expect(shared.locator('.tag-count')).to_have_text('3')
+    expect(shared).to_have_attribute('data-shared', 'tag')
+    expect(shared).to_have_attribute('data-shared-id', shared_id)
+    expect(shared).to_have_css('height', '34px')
+    exclude = page.locator(
+        f'.entry-tag-options .tag-controls:has([data-id="{shared_id}"]) [data-act="entry-exclude-tag"]')
+    expect(exclude).to_have_css('height', '34px')
+    expect(exclude).to_have_css('width', '30px')
+    expect(shared).to_have_attribute('data-variant', 'wide')
     shared.click()
     expect(page.locator('#entryTray')).to_contain_text('Shared tag')
+    expect(page.locator('#entryTray .tag-chip')).to_have_attribute('data-shared-id', shared_id)
+    expect(shared).to_have_attribute('aria-pressed', 'true')
+    exclude.click()
+    expect(exclude).to_have_attribute('aria-pressed', 'true')
+    expect(shared).to_have_attribute('data-selection', 'exclude')
+    exclude.click()
+    expect(exclude).to_have_attribute('aria-pressed', 'false')
+    expect(shared).to_have_attribute('data-selection', '')
+    shared.click()
     expect(shared).to_have_attribute('aria-pressed', 'true')
     page.locator('#entryTagFilter').fill('')
-    expect(page.locator('[data-act="entry-tag"]').filter(has_text='Alpha tag').locator('.entry-tag-count')).to_have_text('2')
+    expect(page.locator('[data-act="entry-tag"]').filter(has_text='Alpha tag').locator('.tag-count')).to_have_text('2')
     page.locator('#entryTagFilter').fill('Alpha')
     expect(page.locator('#entryTagResults .entry-tag-option')).to_have_count(1)
     expect(page.locator('#entryTray')).to_contain_text('Shared tag')
@@ -189,6 +212,18 @@ def check_search_ui(page):
     page.locator('#entryKeyword').press('Enter')
     expect(page.locator('#resultsTitle')).to_be_focused()
     expect(page.locator('#searchEntry')).to_be_hidden()
+    compact = page.locator('.topbar [data-shared="search-field"]')
+    expect(compact).to_have_attribute('data-variant', 'compact')
+    expect(compact.locator('.search-field-icon svg')).to_have_count(1)
+    expect(compact.locator('button')).to_have_count(0)
+    expect(compact.locator('.search-field-shortcut')).to_have_text('/')
+    page.locator('#search').evaluate("el => el.dataset.instance = 'original'")
+    page.locator('#search').fill('Beta')
+    expect(page.locator('#papers .paper')).to_have_count(2)
+    expect(page.locator('#search')).to_have_attribute('data-instance', 'original')
+    page.locator('#resultsTitle').focus()
+    page.keyboard.press('/')
+    expect(page.locator('#search')).to_be_focused()
     print('Entry: draft isolation, counts, tag filter/tray, render limit, shortcuts and IME passed')
 
 
@@ -270,6 +305,23 @@ def check_submissions(browser, base_url):
             for excluded_id in exclude_ids:
                 expect(page.locator(f'#filterzone [data-act="tag-exclude"][data-id="{excluded_id}"]')).to_have_attribute(
                     'aria-pressed', 'true')
+            expect(page.locator('#tagTray')).to_have_count(0)
+            selected_ids = [*ids, *exclude_ids]
+            for selected_id in selected_ids:
+                workspace_option = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{selected_id}"]')
+                expect(workspace_option).to_have_attribute('data-shared-id', selected_id)
+                expect(workspace_option).to_have_css('height', '30px')
+            if selected_ids:
+                first_id = selected_ids[0]
+                toggle = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{first_id}"]')
+                toggle.click()
+                expect(toggle).to_be_focused()
+                # Clicking an excluded option moves it to include; clicking an
+                # included option clears it. Both paths must restore focus.
+                expect(toggle).to_have_attribute('aria-pressed', str(first_id in exclude_ids).lower())
+                toggle.click()
+                expect(toggle).to_be_focused()
+                expect(toggle).to_have_attribute('aria-pressed', str(first_id not in exclude_ids).lower())
             # Empty conditions remain legal inside the established homepage.
             page.locator('#search').fill('')
             for selected_id in ids:
@@ -428,7 +480,9 @@ def check_responsive(page, controller):
 
 
 def check_resources(page, resources):
-    for path in ('features/search/entry.mjs', 'features/search/entry-state.mjs', 'features/search/entry.css'):
+    for path in ('features/search/entry.mjs', 'features/search/entry-state.mjs', 'features/search/entry.css',
+                 'features/search/workspace.mjs', 'ui/search-field.mjs', 'ui/search-field.css',
+                 'ui/tag-option.mjs', 'ui/tag-option.css', 'ui/tag-chip.mjs', 'ui/tag-chip.css'):
         assert path in resources, path
         status, mime = resources[path]
         assert status == 200, (path, status)

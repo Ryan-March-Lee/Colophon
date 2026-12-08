@@ -1,0 +1,63 @@
+/* Shared tag option. Geometry tokens let the entry grid and compact workspace
+   rail use the same states without duplicating their interaction rules. */
+.tag-controls { display:inline-flex; align-items:center; gap:2px; min-width:0; max-width:100%; }
+[data-shared="tag"]:where([data-variant="wide"],[data-variant="compact"]) {
+  --tag-option-height:24px;
+  --tag-option-padding:0 6px;
+  --tag-option-radius:var(--radius-sm);
+  --tag-option-font-size:11px;
+  --option-color:var(--muted);
+  --option-selected-bg:color-mix(in srgb,var(--tc) 12%,var(--panel));
+  --option-selected-border:color-mix(in srgb,var(--tc) 55%,var(--line));
+  --option-selected-ink:var(--ink);
+  display:inline-flex;
+  align-items:center;
+  gap:var(--space-1);
+  min-width:0;
+  height:var(--tag-option-height);
+  padding:var(--tag-option-padding);
+  flex:0 1 auto;
+  border:1px solid var(--option-border);
+  border-radius:var(--tag-option-radius);
+  background:var(--option-bg);
+  color:var(--option-color);
+  font-size:var(--tag-option-font-size);
+  text-align:left;
+  white-space:nowrap;
+  transition:background var(--motion-fast),border-color var(--motion-fast),color var(--motion-fast);
+}
+[data-shared="tag"]:is([data-variant="wide"],[data-variant="compact"]):hover:not(:disabled) {
+  border-color:var(--option-border-hover);
+  background:var(--option-bg-hover);
+  color:var(--ink);
+}
+[data-shared="tag"]:is([data-variant="wide"],[data-variant="compact"])[aria-pressed="true"] {
+  border-color:var(--option-selected-border);
+  background:var(--option-selected-bg);
+  color:var(--option-selected-ink);
+  font-weight:600;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tc) 25%,transparent);
+}
+[data-shared="tag"]:is([data-variant="wide"],[data-variant="compact"])[data-selection="exclude"] {
+  border-color:var(--option-excluded-border);
+  background:var(--option-excluded-bg);
+  color:var(--option-excluded-ink);
+  font-weight:600;
+  box-shadow:none;
+}
+[data-shared="tag"]:is([data-variant="wide"],[data-variant="compact"]):disabled { opacity:.42; cursor:default; }
+[data-shared="tag"] :where(.tag-name) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+[data-shared="tag"] :where(.tag-count) { flex:none; color:var(--muted-2); font-size:10px; font-variant-numeric:tabular-nums; }
+[data-shared="tag"]:is([data-variant="wide"],[data-variant="compact"])[aria-pressed="true"] .tag-count { color:inherit; opacity:.75; }
+.tag-exclude-toggle {
+  width:22px;
+  height:22px;
+  flex:none;
+  border-radius:var(--radius-xs);
+  color:var(--muted-2);
+  font-size:11px;
+  transition:background var(--motion-fast),color var(--motion-fast);
+}
+.tag-exclude-toggle:hover:not(:disabled) { background:var(--hover); color:var(--ink); }
+.tag-exclude-toggle[aria-pressed="true"] { background:var(--option-excluded-bg); color:var(--option-excluded-ink); }
+.tag-exclude-toggle:disabled { opacity:.42; cursor:default; }
