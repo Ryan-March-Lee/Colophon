@@ -166,9 +166,7 @@
      Opt-in markers keep these rules independent of the entry/workspace page
      shells. Variants may override the local custom properties in component CSS. */
   [data-shared="search-field"]{
-    --field-height:38px;
     --field-padding:10px 12px;
-    --field-font-size:13px;
     display:flex;align-items:center;gap:var(--space-2);min-width:0;
   }
   [data-shared="search-field"] :where(input){
@@ -184,13 +182,6 @@
   }
   [data-shared="search-field"] :where(input)::placeholder{color:var(--field-placeholder)}
   [data-shared="search-field"] :where(svg){flex:none;color:var(--muted);pointer-events:none}
-
-  [data-shared="tag-group"]{
-    /* Resolve --gc here, where the group color is actually supplied. */
-    --group-accent:var(--gc,var(--c-topic));
-    min-width:0;padding:var(--space-2);border:1px solid var(--card-border);border-top:2px solid var(--group-accent);
-    border-radius:var(--radius-sm);background:var(--card-bg);
-  }
 
   /* ---------- layout ---------- */
   .app{
@@ -248,7 +239,6 @@
   .listbar{padding:7px 14px 6px;border-bottom:1px solid var(--line);flex:none;background:var(--panel-2)}
   .countrow{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;row-gap:6px}
   .count{font-size:11.5px;color:var(--muted);min-width:0}
-  .count b{color:var(--ink);font-weight:650}
   .countacts{display:flex;align-items:center;gap:6px;margin-left:auto}
   .batch-progress{font-size:11.5px;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
   .sel{
@@ -266,11 +256,10 @@
   .paper-actions .btn{height:23px;justify-content:center;font-size:11px;white-space:nowrap}
   .paper-meta,.ptags{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
   .paper-meta{margin-bottom:4px}
-  .paper-meta .tag,.ptags .tag{height:auto;min-height:19px;max-width:100%;padding:2px 5px;font-size:10.5px;line-height:1.25;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  .ptags .tag{height:auto;min-height:19px;max-width:100%;padding:2px 5px;font-size:10.5px;line-height:1.25;white-space:normal;overflow-wrap:anywhere;text-align:left}
   .paper button.tag:hover,.paper button.tag[aria-pressed="true"]{border-color:var(--c);text-decoration:underline}
   .paper-meta .missing-meta{border-style:dashed;color:var(--muted)}
   .paper-meta-more{max-width:100%;font-size:10.5px;color:var(--muted);cursor:pointer}
-  .paper-meta-more .tag{margin:3px 4px 0 0}
   .ptitle{flex:1;min-width:0;font-family:var(--serif);font-size:15px;line-height:1.4;font-weight:600;margin:0;overflow-wrap:anywhere}
   .ptitle button{display:block;width:100%;text-align:left}
   .ptags{margin-top:5px}
