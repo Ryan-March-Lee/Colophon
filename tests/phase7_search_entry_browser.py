@@ -380,14 +380,22 @@ def check_transition_and_focus(page, controller):
           window.transitionSamples = [];
           const nativeAnimate = Element.prototype.animate;
           Element.prototype.animate = function(...args) {
-            window.transitionSamples.push(this.id || this.className);
+            window.transitionSamples.push({
+              id:this.id || this.className,
+              frames:args[0],
+              options:args[1],
+            });
             return nativeAnimate.apply(this, args);
           };
         }''')
         reduced.locator('#entryKeyword').fill('Alpha')
         reduced.locator('.entry-submit').click()
         expect(reduced.locator('#resultsTitle')).to_be_focused()
-        assert reduced.evaluate('window.transitionSamples') == []
+        samples = reduced.evaluate('window.transitionSamples')
+        assert len(samples) == 2 and samples[0]['id'].startswith('search-entry') and samples[1]['id'] == 'app', samples
+        assert all('transform' not in frame for sample in samples for frame in sample['frames']), samples
+        assert samples[0]['options']['duration'] == 90, samples
+        assert samples[1]['options']['delay'] == 90, samples
     finally:
         controller.close()
 

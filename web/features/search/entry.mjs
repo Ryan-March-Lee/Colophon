@@ -95,6 +95,8 @@ function runPiece(animations, element, frames, options) {
 const EXIT_MS = 300;
 const ENTER_MS = 280;
 const ENTER_LEAD = 200;
+const REDUCED_EXIT_MS = 90;
+const REDUCED_ENTER_MS = 110;
 
 function exitChoreography(pieces) {
   const animations = [];
@@ -174,8 +176,31 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
   try {
     // The guard uses the surface, which exists in every entry mode. A guard on
     // the search row alone would hard-cut the import / organize guidance pages.
-    if (reducedMotion || typeof pieces.entrySurface?.animate !== 'function') {
+    if (typeof pieces.entrySurface?.animate !== 'function') {
       finish();
+      return;
+    }
+    // WebView can report reduced motion when Windows animation effects are off.
+    // Keep that preference free of spatial movement, but do not hard-cut: a
+    // short sequential fade still makes the destination change perceptible.
+    if (reducedMotion) {
+      showWorkspace();
+      const exit = runPiece(animations, pieces.entrySurface, [
+        {opacity:1},
+        {opacity:0},
+      ], {duration:REDUCED_EXIT_MS, easing:'ease-out', fill:'both'});
+      const enter = runPiece(animations, workspaceRoot, [
+        {opacity:0},
+        {opacity:1},
+      ], {duration:REDUCED_ENTER_MS, delay:REDUCED_EXIT_MS, easing:'ease-out', fill:'both'});
+      await Promise.race([
+        exit?.finished.catch(() => {}),
+        new Promise(resolve => setTimeout(resolve, REDUCED_EXIT_MS)),
+      ]);
+      finish();
+      exit?.cancel();
+      animations = enter ? [enter] : [];
+      if (enter) await enter.finished.catch(() => {});
       return;
     }
     // Beat 1: every visible entry piece leaves; the surface stays fully opaque,

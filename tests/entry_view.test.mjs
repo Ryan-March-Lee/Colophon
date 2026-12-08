@@ -183,6 +183,34 @@ test('reduced motion is read from the window, not the document', async t => {
   assert.equal(entry.isActive(), false);
 });
 
+test('reduced motion uses a short opacity-only fade instead of a hard cut', async () => {
+  const calls = [];
+  const makePiece = name => ({
+    animate(frames, options) {
+      calls.push({name, frames, options});
+      return {finished:Promise.resolve(), cancel() {}};
+    },
+  });
+  const surface = makePiece('entry');
+  const workspace = makePiece('workspace');
+  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
+    querySelector:selector => selector === '.search-entry' ? surface : null};
+  const workspaceRoot = {...workspace, inert:false, classList:{add() {}, remove() {}}};
+  let hidden = false;
+  await transitionEntryToWorkspace({entryRoot, workspaceRoot,
+    viewDocument:{querySelector:() => null}, reducedMotion:true,
+    prepareWorkspace() {},
+    hide() { hidden = true; },
+  });
+  assert.equal(hidden, true);
+  assert.deepEqual(calls.map(call => call.name), ['entry', 'workspace']);
+  assert.deepEqual(calls[0].frames, [{opacity:1}, {opacity:0}]);
+  assert.deepEqual(calls[1].frames, [{opacity:0}, {opacity:1}]);
+  assert.equal(calls[0].options.duration, 90);
+  assert.equal(calls[1].options.delay, 90);
+  assert.equal(calls.every(call => call.frames.every(frame => !('transform' in frame))), true);
+});
+
 test('explicit organize uses the same handoff and focuses the organize title', async t => {
   let organized = 0;
   let completed = 0;

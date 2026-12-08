@@ -23,6 +23,10 @@ class ResourceReferences(HTMLParser):
 
 
 class FrontendResourceConfigTests(unittest.TestCase):
+    def test_workspace_starts_hidden_so_it_cannot_flash_before_entry_routing(self):
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(page, r'<main\b[^>]*\bid="app"[^>]*\bhidden(?:\s|>)')
+
     def test_entry_resources_are_document_relative_and_exist(self):
         parser = ResourceReferences()
         parser.feed((WEB / "index.html").read_text(encoding="utf-8"))
