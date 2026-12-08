@@ -352,7 +352,7 @@ def run(page, files):
     expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
     enter_workspace(page, allow_empty=True)
     assert set(modules) == {'dialog.mjs', 'file-browser.mjs', 'pdf-import.mjs', 'share-import.mjs',
-                            'share-export.mjs', 'icons.mjs', 'request.mjs', 'import-notice.mjs'}
+                            'share-export.mjs', 'icons.mjs', 'import-notice.mjs'}, modules
     assert all(status == 200 and 'javascript' in mime for status, mime in modules.values())
     assert 'no-store' in page.request.get('/static/features/reader/reader.mjs').headers.get('cache-control', '')
     opener = page.locator('header [data-act="import"]')
