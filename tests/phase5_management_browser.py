@@ -412,10 +412,21 @@ def settings_checks(page):
     held_model[0].fulfill(response=held_model[0].fetch())
     expect(page.locator('#setModel')).to_have_value('reopened-model')
     expect(action(page, 'save-settings')).to_be_enabled()
-    section(page, 'workspace')
+    workspace_nav = page.locator('.settings-nav [data-section="workspace"]')
+    workspace_nav.focus()
+    page.keyboard.press('Enter')
+    expect(workspace_nav).to_have_attribute('aria-current', 'true')
     expect(page.locator('#settings-workspace')).to_contain_text('Windows 桌面版')
+    expect(action(page, 'workspace-open')).to_be_disabled()
+    expect(action(page, 'workspace-choose')).to_be_disabled()
     section(page, 'update')
-    expect(page.locator('#update-status')).to_contain_text('Windows 安装版')
+    expect(page.locator('#update-status')).to_have_text('仅桌面安装版提供。')
+    expect(action(page, 'software-update')).to_be_disabled()
+    page.keyboard.press('Escape')
+    expect(opener).to_be_focused()
+    opener.click()
+    workspace_nav.focus()
+    page.keyboard.press('Enter')
 
     page.evaluate('''() => {
       window.calls = {ready:0, status:0, start:0};
@@ -427,13 +438,23 @@ def settings_checks(page):
         workspace_start:async () => { window.calls.start++; return {error:'Fixture migration stopped'}; },
         update_status:async () => ({version:'0.1.0', ...(++window.calls.status < 2 ?
           {state:'downloading', received:50, size:100} : {state:'ready'})}),
+        update_check:async () => ({}),
+        update_download:async () => ({}),
+        update_install:async () => ({}),
       }};
-      window.dispatchEvent(new Event('pywebviewready'));
     }''')
+    section(page, 'workspace')
+    expect(page.locator('#settings-workspace [role="status"]')).to_have_text('正在等待桌面桥就绪…')
+    expect(action(page, 'workspace-choose')).to_be_disabled()
+    section(page, 'update')
+    expect(page.locator('#update-status')).to_have_text('正在等待桌面桥就绪…')
+    expect(action(page, 'software-update')).to_be_disabled()
+    page.evaluate("window.dispatchEvent(new Event('pywebviewready'))")
     expect(action(page, 'software-update')).to_have_text('重启并更新')
     assert page.evaluate('window.calls.ready') == 1
     section(page, 'workspace')
     expect(page.locator('#settings-workspace')).to_contain_text('fixture/library')
+    expect(action(page, 'workspace-open')).to_be_disabled()
     action(page, 'workspace-choose').click()
     expect(action(page, 'workspace-start')).to_be_focused()
     action(page, 'workspace-cancel').click()
@@ -459,12 +480,21 @@ def desktop_exit_checks(page, ids):
         workspace_info:async () => ({path:'fixture/library'}),
         workspace_choose:async () => ({target:'fixture/new', bytes:1024, files:1, free:2048}),
         workspace_start:async () => { window.calls.start++; return {}; },
+        workspace_ready:async () => ({}),
         update_status:async () => {
-          if(++window.calls.status === 1) throw new Error('fixture status request failed');
+          window.calls.status++;
+          const visible = document.querySelector('#settings-update')?.checkVisibility();
+          if(window.calls.start > 0 && visible && !window.calls.statusFailed) {
+            window.calls.statusFailed = true;
+            throw new Error('fixture status request failed');
+          }
           return {version:'0.1.0', state:'ready'};
         },
+        update_check:async () => ({}),
+        update_download:async () => ({}),
         update_install:async () => { window.calls.install++; return {error:'Fixture install did not exit'}; },
       }};
+      window.dispatchEvent(new Event('pywebviewready'));
     }''')
     open_pdf(page, ids, 'Alpha')
     note = page.locator('#readerNote')

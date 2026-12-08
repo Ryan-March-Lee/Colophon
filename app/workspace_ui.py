@@ -200,7 +200,14 @@ def show_error(title, text):
 
 
 class WorkspaceBridge:
-    """Desktop-only operations, exposed to the application's own WebView."""
+    """Desktop-only operations exposed by run.py to the application's own WebView.
+
+    The nine public methods take no arguments and return JSON-serializable objects.
+    Expected workspace, OS, database and update failures become ``{"error": text}``;
+    successful actions without data return ``{}``. See docs/desktop-bridge-contract.md
+    for per-method results and the app/api boundary. No ordinary library HTTP
+    operations belong on this bridge.
+    """
 
     def __init__(self, store, path, url, reason, stop, updater):
         self._store = store
@@ -229,15 +236,19 @@ class WorkspaceBridge:
             return {"error": readable_error(exc)}
 
     def update_status(self):
+        """Return the updater status object, or {error} for a bridge failure."""
         return self._call(self._updater.status)
 
     def update_check(self):
+        """Start a background update check when allowed and return its status."""
         return self._call(self._updater.check)
 
     def update_download(self):
+        """Start a background download when allowed and return its status."""
         return self._call(self._updater.download)
 
     def update_install(self):
+        """Validate a ready installer, request window close, and return {}."""
         def install():
             if not self._busy.acquire(blocking=False):
                 raise UpdateError("工作区正在处理其他操作，请稍后重试。")
@@ -259,6 +270,7 @@ class WorkspaceBridge:
         return self._call(install)
 
     def workspace_info(self):
+        """Return {path, notice, disabled}, or {error} for a bridge failure."""
         def info():
             state = self._store.load() if not self._reason else {}
             notice = self._cleanup_error or state.get("notice", "")
@@ -270,6 +282,7 @@ class WorkspaceBridge:
         return self._call(info)
 
     def workspace_open(self):
+        """Open the current workspace folder on Windows and return {}."""
         def open_folder():
             if os.name != "nt":
                 raise WorkspaceError("此操作目前仅在 Windows 桌面版提供。")
@@ -279,6 +292,7 @@ class WorkspaceBridge:
         return self._call(open_folder)
 
     def workspace_choose(self):
+        """Return a migration preview; cancellation or busy returns {}."""
         def choose():
             import webview
 
@@ -299,6 +313,7 @@ class WorkspaceBridge:
         return self._call(choose)
 
     def workspace_start(self):
+        """Save the previewed migration, request window close, and return {}."""
         def start():
             if not self._busy.acquire(blocking=False):
                 raise WorkspaceError("正在检查工作区，请稍后重试。")
@@ -318,6 +333,7 @@ class WorkspaceBridge:
         return self._call(start)
 
     def workspace_ready(self):
+        """Confirm the new workspace, start background cleanup, and return {}."""
         def ready():
             with self._busy:
                 if self._reason or self._stop.is_set() or self._cleanup_thread is not None:

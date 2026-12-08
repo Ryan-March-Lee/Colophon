@@ -67,21 +67,21 @@
 
 ## 3. WorkspaceBridge 桌面能力清单
 
-实现位于 `app/workspace_ui.py:WorkspaceBridge`，由 `run.py:run_window` 通过 `js_api=bridge` 暴露。9 个方法均无参数，先校验当前 WebView 主 URL；业务失败返回 `{"error": "可读错误信息"}`。
+实现位于 `app/workspace_ui.py:WorkspaceBridge`，由 `run.py:run_window` 通过 `js_api=bridge` 暴露。9 个方法均无参数，先校验当前 WebView 主 URL；业务失败返回 `{"error": "可读错误信息"}`。逐方法参数、返回字段、副作用及后端边界见 [WorkspaceBridge 桌面桥契约](desktop-bridge-contract.md)。
 
 | ID | 方法 | 作用与成功返回 | 前端调用位置 | 分类 | 浏览器 |
 | --- | --- | --- | --- | --- | --- |
-| D01 | `update_status` | 委托 `updater.status()`，返回版本、状态、禁用原因、下载进度等 | `web/features/settings/update.mjs:refreshStatus` | 桌面专属 | 不可用；设置页降级说明 |
-| D02 | `update_check` | 委托 `updater.check()`，启动后台检查 | `web/features/settings/update.mjs:checkInBackground` | 桌面专属 | 不可用；不启动后台检查 |
-| D03 | `update_download` | 委托 `updater.download()`，返回下载状态 | `web/features/settings/update.mjs:handleAction` | 桌面专属 | 不可用 |
-| D04 | `update_install` | 准备安装包并关闭窗口，返回 `{}`；后续由入口完成安装 | `web/features/settings/update.mjs:handleAction` | 桌面专属 | 不可用 |
-| D05 | `workspace_info` | 返回 `path`、`notice`、`disabled` | `web/features/settings/workspace.mjs:loadWorkspaceSettings` | 桌面专属 | 不可用；显示 Windows 桌面版说明 |
-| D06 | `workspace_open` | Windows 下打开书库文件夹，返回 `{}` | `web/features/settings/workspace.mjs:workspaceAction('open')` | 桌面专属 | 不可用 |
-| D07 | `workspace_choose` | 原生文件夹对话框；取消返回 `{}`，选择后返回迁移预览 | `web/features/settings/workspace.mjs:workspaceAction('choose')` | 桌面专属 | 不可用 |
-| D08 | `workspace_start` | 创建迁移任务并关闭窗口，返回 `{}` | `web/features/settings/workspace.mjs:workspaceAction('start')` | 桌面专属 | 不可用 |
-| D09 | `workspace_ready` | 确认新工作区并启动旧副本异步清理，返回 `{}` | `web/app.mjs:confirmWorkspaceStarted` | 桌面专属 | 不可用；先检查方法存在性 |
+| D01 | `update_status` | 委托 `updater.status()`，返回版本、状态、禁用原因、下载进度等 | `desktop.mjs:updateStatus` → `update.mjs:refreshStatus` | 桌面专属 | 不可用；统一显示「仅桌面安装版提供。」 |
+| D02 | `update_check` | 委托 `updater.check()`，启动后台检查 | `desktop.mjs:checkForUpdates` → `update.mjs:checkInBackground` | 桌面专属 | 不可用；不启动后台检查 |
+| D03 | `update_download` | 委托 `updater.download()`，返回下载状态 | `desktop.mjs:downloadUpdate` → `update.mjs:handleAction` | 桌面专属 | 不可用 |
+| D04 | `update_install` | 准备安装包并关闭窗口，返回 `{}`；后续由入口完成安装 | `desktop.mjs:installUpdate` → `update.mjs:handleAction` | 桌面专属 | 不可用 |
+| D05 | `workspace_info` | 返回 `path`、`notice`、`disabled` | `desktop.mjs:workspaceInfo` → `workspace.mjs:loadWorkspaceSettings` | 桌面专属 | 不可用；显示 Windows 桌面版说明 |
+| D06 | `workspace_open` | Windows 下打开书库文件夹，返回 `{}` | `desktop.mjs:openWorkspaceFolder` → `workspace.mjs:workspaceAction('open')` | 桌面专属 | 不可用 |
+| D07 | `workspace_choose` | 原生文件夹对话框；取消返回 `{}`，选择后返回迁移预览 | `desktop.mjs:chooseWorkspace` → `workspace.mjs:workspaceAction('choose')` | 桌面专属 | 不可用 |
+| D08 | `workspace_start` | 创建迁移任务并关闭窗口，返回 `{}` | `desktop.mjs:startWorkspaceMigration` → `workspace.mjs:workspaceAction('start')` | 桌面专属 | 不可用 |
+| D09 | `workspace_ready` | 确认新工作区并启动旧副本异步清理，返回 `{}` | `desktop.mjs:confirmWorkspaceStarted` → `app.mjs:confirmWorkspaceStarted` | 桌面专属 | 不可用；先检查 `workspace` 能力 |
 
-前端统一适配器为 `web/features/settings/desktop.mjs` 的 `has`、`call`、`onReady`、`onWorkspaceUpdated`。工作区设置使用动态名 `workspace_` + 动作，更新设置使用 `update_` + 动作；阶段 4 将改为语义化能力调用。
+前端统一适配器为 `web/features/settings/desktop.mjs`。步骤 4.1 起，`capability(name)` / `capabilities()` 提供 `workspace`、`updates`、`openFolder` 三类能力描述：未检测到 `window.pywebview` 时为 `unavailable`，已检测到桌面桥但尚未收到 `pywebviewready` 时为 `pending`，就绪后按所需方法是否均为函数解析为 `available` 或带 `missingMethods` 的 `unavailable`。`workspace` 覆盖工作区信息、选择、启动与启动确认，`openFolder` 单独覆盖打开书库文件夹，`updates` 覆盖状态、检查、下载与安装。步骤 4.2 起，工作区调用通过 `workspaceInfo()`、`openWorkspaceFolder()`、`chooseWorkspace()`、`startWorkspaceMigration()`、`confirmWorkspaceStarted()` 语义方法进入适配层，能力失败与原生异常统一返回 `{error}`。步骤 4.3 起，更新调用通过 `updateStatus()`、`checkForUpdates()`、`downloadUpdate()`、`installUpdate()` 进入适配层，能力失败与原生异常统一返回 `{error}`；设置模块按能力状态降级，不再拼接 `update_` 方法名。步骤 4.4 起，工作区与更新区域在渲染及动作分发前读取能力：pending 显示加载态并禁用操作，浏览器或部分桥显示带说明的禁用控件，桌面就绪后恢复原有流程；`openFolder` 独立决定「打开文件夹」是否可用。迁移期仍保留 `has`、`call`、`onReady`、`onWorkspaceUpdated` 兼容入口。
 
 ## 4. 阶段 0 核对结果
 

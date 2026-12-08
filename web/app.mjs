@@ -291,8 +291,8 @@ bindKeyboard({document, modal:dialog, reader, readerQuestions, search:searchWork
 
 let workspaceConfirmation;
 function confirmWorkspaceStarted() {
-  if (workspaceConfirmation || !library.isOnline() || !desktop.has('workspace_ready')) return;
-  workspaceConfirmation = desktop.call('workspace_ready').then(result => {
+  if (workspaceConfirmation || !library.isOnline() || !desktop.capability('workspace').available) return;
+  workspaceConfirmation = desktop.confirmWorkspaceStarted().then(result => {
     if (result.error) notify(escapeHTML(result.error));
   }, () => notify('未能确认工作区启动，旧副本已保留。')).finally(() => { workspaceConfirmation = null; });
 }

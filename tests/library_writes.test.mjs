@@ -147,7 +147,7 @@ test('failed save blocks update install; retry drains edits made during flush', 
     onSaveError:() => {},
   });
   const root = {querySelector:() => null, addEventListener() {}};
-  const desktop = {async call(method) { assert.equal(method, 'update_install'); installs++; return {}; }};
+  const desktop = {capability:() => ({available:true, status:'available', reason:''}), async installUpdate() { installs++; return {}; }};
   const update = createUpdateSettings({root, desktop, exit:createManagementWrites(queue.flushPendingWrites).exit});
   queue.schedulePatch('paper', {note_md:'first'});
   const first = update.handleAction('install');
@@ -180,14 +180,13 @@ test('background checks notify without downloading and respect deferral per vers
   let state = 'idle';
   let checks = 0;
   const desktop = {
-    has:() => true,
-    async call(method) {
-      if (method === 'update_check') {
-        checks++;
-        state = 'checking';
-        setTimeout(() => { state = 'available'; }, 100);
-      } else assert.equal(method, 'update_status');
-      return {state, latest:state === 'available' ? latest : null};
+    capability:() => ({available:true, status:'available'}),
+    async updateStatus() { return {state, latest:state === 'available' ? latest : null}; },
+    async checkForUpdates() {
+      checks++;
+      state = 'checking';
+      setTimeout(() => { state = 'available'; }, 100);
+      return {state, latest:null};
     },
   };
   const update = createUpdateSettings({root, notice, desktop});
@@ -226,7 +225,9 @@ test('disabled desktop builds never request a release check', async t => {
   t.mock.timers.enable({apis:['setTimeout']});
   const root = {querySelector:() => null, addEventListener() {}};
   const calls = [];
-  const desktop = {has:() => true, async call(method) { calls.push(method); return {state:'disabled'}; }};
+  const desktop = {capability:() => ({available:true, status:'available'}), async updateStatus() {
+    calls.push('update_status'); return {state:'disabled'};
+  }};
   const update = createUpdateSettings({root, desktop});
 
   update.startBackgroundChecks();

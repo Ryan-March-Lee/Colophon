@@ -506,11 +506,11 @@
 | 3.4 | 已完成（审查修复见 8.19） | `app/main.py` 集中解析 `COLOPHON_WEB_DIR`；默认 `web/` / `_internal/web/` 不变，拒绝远程 URL，目录无效时启动失败；README 记录用法 | Python 184 项、Node 188 项、API 类型检查与发布产物检查通过；实际 `dist/web/` 启动冒烟覆盖首页、静态文件、favicon 与健康检查 |
 | 3.5 | 已完成（审查修复见 8.19） | 新增 `packaging/nginx/colophon.conf.example`、`packaging/caddy/Caddyfile.example` 与 `docs/same-origin-reverse-proxy.md`；README 增加入口 | Nginx 1.28.0 配置校验与本地同源冒烟通过；静态首页、`.mjs` MIME、favicon、健康检查、文献列表、分组写入/删除及浏览器启动均通过；Caddy 模板未在本机执行验证 |
 | 3.6 | 已完成（审查修复见 8.19） | README 增加三种开发/构建模式速查、进程与端口、前置条件、生成物/配置和回退说明；补齐安装包构建依赖与独立代理启动/回滚流程；反向代理文档与当前命令对齐 | 按文档生成并校验 79 个静态文件；隔离书库启动真实 FastAPI 与 Node 开发服务器，首页、入口模块、revision 和经代理健康检查均返回 200；`git diff --check` 通过 |
-| 4.1 | 待执行 |  |  |
-| 4.2 | 待执行 |  |  |
-| 4.3 | 待执行 |  |  |
-| 4.4 | 待执行 |  |  |
-| 4.5 | 待执行 |  |  |
+| 4.1 | 已完成（审查修复见 8.25） | 在现有桌面适配层新增 `workspace`、`updates`、`openFolder` 能力描述与就绪/方法解析；保留 `has()` / `call()` 兼容入口 | 桌面就绪前后、延迟注入、部分桥、无桥浏览器和未知能力场景通过；审查修复后完整 Node 回归 219 项通过 |
+| 4.2 | 已完成（审查修复见 8.25） | 工作区信息、打开文件夹、选择、迁移与启动确认改为 `desktop.mjs` 语义化能力方法；统一不可用与异常返回，保留退出锁、迁移确认及旧副本清理流程 | 语义适配、独立 `openFolder` 能力与异常文案回归通过；真实 WebView2 工作区迁移及旧副本清理验收通过，详见 8.25 |
+| 4.3 | 已完成（审查修复见 8.25） | 更新状态、检查、下载与安装改为 `desktop.mjs` 语义化能力方法；保留轮询、后台检查、退出锁与安装前保存流程 | 更新适配、轮询、动作与退出保存回归通过；真实桌面开发构建降级已验证，签名安装包下载/安装因无可用安装包未执行，详见 8.25 |
+| 4.4 | 已完成（审查修复见 8.25） | 工作区与更新区域按 `workspace`、`openFolder`、`updates` 能力状态渲染；pending 显示加载态并禁用操作，浏览器与部分桥显示带说明的禁用控件，桌面就绪后恢复原有流程 | 审查修复后 Python 189 项、Node 219 项及阶段 5 浏览器回归通过；真实桌面设置渲染通过，详见 8.25 |
+| 4.5 | 已完成（审查修复见 8.25） | 新增 `docs/desktop-bridge-contract.md` 与 `tests/test_desktop_boundary.py`；补齐桥方法说明，固定入口装配和 API 导入方向 | 架构检查覆盖普通模块与包初始化文件的相对导入；Python 189 项、Node 219 项通过，详见 8.25 |
 
 ### 8.1 阶段 0 执行详情（2026-12-07）
 
@@ -719,6 +719,70 @@
 **持续集成**：CI 与 release 回归步骤在 API 类型检查后增加 `build:web` 和 `check:web`，防止发布产物校验未进入自动检查。
 
 **验证**：完整回归 `python -m unittest discover -s tests -q` 为 184 项通过，`node --test tests/*.test.mjs` 为 191 项通过；`npm run check:api`、`python scripts/generate_api_types.py --check`、`npm run build:web`、`npm run check:web` 与 `git diff --check` 均通过。使用隔离书库同时启动真实 FastAPI 与 Node 开发服务器，首页、favicon、静态模块、健康检查和文献列表返回 200，根文件与目录路径返回 404，健康检查 `apiRevision=2`。Nginx 本地配置校验和公开路径冒烟通过，包含无尾斜杠目录 404；Caddy 已完成静态语法与路由审查，但本机二进制下载超时，仍未完成 `caddy validate` 与运行验证，不将其记为已验证。未运行完整 Inno Setup 安装包构建。本步骤不改变 API 契约、数据库或桌面默认行为，不涉及数据迁移。
+
+### 8.20 步骤 4.1 执行详情（2026-12-08）
+
+**能力描述**：在现有平台适配层 `web/features/settings/desktop.mjs` 新增 `DESKTOP_CAPABILITIES` 与 `capability(name)` / `capabilities()`。`workspace` 映射工作区信息、选择、启动和启动确认方法，`updates` 映射状态、检查、下载和安装方法，`openFolder` 单独映射打开书库文件夹方法；业务组件无需自行拼接 `workspace_`、`update_` 前缀即可查询语义化能力。
+
+**解析规则**：未检测到 `window.pywebview` 时返回 `unavailable` 并说明仅桌面安装版提供；检测到桌面桥但尚未收到 `pywebviewready` 时返回 `pending`；就绪后要求声明方法全部为函数，否则返回 `unavailable` 并列出 `missingMethods`，完整时返回 `available`。未知能力名称一律失败关闭。就绪事件只表示桥已注入，不替代实际方法存在性检查。
+
+**兼容边界**：保留 `has()`、`call()`、`onReady()`、`onWorkspaceUpdated()` 的原有签名和行为，工作区与更新设置仍使用旧动态调用，分别留待步骤 4.2、4.3 迁移。本步骤不修改后端桥、HTTP API、数据库或用户可见行为。
+
+**保护网与验证**：新增 `tests/desktop_capabilities.test.mjs` 9 项测试，覆盖能力分组、浏览器无桥、桌面就绪前等待、桥延迟注入、就绪后可用、部分桥独立能力与缺失方法、就绪事件但无 API、未知能力和旧入口兼容。完整回归 `python -m unittest discover -s tests -q` 为 184 项通过，`node --test tests/*.test.mjs` 为 200 项通过；`npm.cmd run check:api`、`python scripts/generate_api_types.py --check`、`npm.cmd run build:web` 与 `npm.cmd run check:web` 均通过（79 个静态文件）。本步骤无用户可见变化，未启动实际桌面窗口；回滚时保留旧适配器函数并移除新增能力描述与测试即可。
+
+### 8.21 步骤 4.2 执行详情（2026-12-08）
+
+**语义化适配**：在 `web/features/settings/desktop.mjs` 新增 `workspaceInfo()`、`openWorkspaceFolder()`、`chooseWorkspace()`、`startWorkspaceMigration()` 和 `confirmWorkspaceStarted()`。方法按 `workspace` / `openFolder` 能力描述先检查桌面桥就绪状态和所需方法存在性，再调用对应 `WorkspaceBridge` 方法；业务模块不再拼接 `workspace_` 方法名。`web/features/settings/workspace.mjs` 与 `web/app.mjs` 的启动确认逻辑已迁移到这些入口。
+
+**错误与流程边界**：能力不可用或桥未就绪时返回统一 `{error}` 对象，不调用原生方法；原生 Promise 异常转换为可读 `{error}`，空结果归一为 `{}`。浏览器工作区说明、选择预览、取消、迁移前退出锁、启动确认和旧副本异步清理流程保持不变。适配层仍只调用桌面桥，未向 HTTP API 增加迁移操作。
+
+**验证**：`tests/desktop_capabilities.test.mjs` 增至 13 项，新增语义方法映射、部分桥失败关闭、浏览器与 pending 状态、异常和空结果归一化覆盖。完整回归 `python -m unittest discover -s tests -q` 为 184 项通过，`node --test tests/*.test.mjs` 为 204 项通过；使用系统 Chrome 和仓库外临时书库运行 `tests/phase5_management_browser.py`，设置降级、桥事件、迁移确认、退出锁及更新等待回归通过。`npm.cmd run check:api`、`python scripts/generate_api_types.py --check` 和 `npm.cmd run build:web` 均通过（79 个静态文件）。未启动实际桌面窗口，不将模拟桥回归记为桌面手工验收。回滚时恢复设置模块和启动确认的直接调用，并保留后端桥不变。
+
+### 8.22 步骤 4.3 执行详情（2026-12-08）
+
+**语义化适配**：在 `web/features/settings/desktop.mjs` 新增 `updateStatus()`、`checkForUpdates()`、`downloadUpdate()`、`installUpdate()`，统一通过 `updates` 能力描述检查桥就绪状态和所需方法，再调用对应 `WorkspaceBridge` 方法。`web/features/settings/update.mjs` 的状态刷新与动作分发改为这些语义入口，不再拼接 `update_` 方法名；更新仍不进入业务 HTTP API。
+
+**流程与降级**：保留 3 秒首次后台检查、每小时检查间隔、检查中/下载中 500ms 状态轮询、更新提示延迟、忙碌按钮、安装前退出锁与写入队列等待。无桌面桥或桥缺少更新方法时统一返回并显示「仅桌面安装版提供。」；桥未就绪时显示等待说明且不启动后台检查，就绪后由现有 `onReady` 流程刷新并启动检查。能力失败与原生异常统一返回 `{error}`，空结果归一为 `{}`，不暴露额外本地路径信息。
+
+**保护网与验证**：`tests/desktop_capabilities.test.mjs` 新增 4 项更新适配测试，`tests/update_settings.test.mjs` 新增 5 项设置回归，覆盖语义方法映射、浏览器/pending/部分桥降级、异常与空结果、状态轮询、动作映射及错误恢复；原有写入队列测试改用语义 mock，浏览器管理回归补齐完整更新桥并断言统一降级文案。完整回归 `python -m unittest discover -s tests -q` 为 184 项通过，`node --test tests/*.test.mjs` 为 213 项通过；系统 Chrome 与仓库外临时书库运行 `tests/phase5_management_browser.py`，设置降级、桥事件、更新轮询、退出锁、批量写入等待与状态恢复均通过，无页面未处理异常。`npm.cmd run check:api`、`python scripts/generate_api_types.py --check`、`npm.cmd run build:web`、`npm.cmd run check:web`（79 个静态文件）与 `git diff --check` 通过。未启动实际桌面窗口，不将模拟桥回归记为桌面手工验收。回滚时恢复更新设置模块的直接调用并保留后端桥不变即可。
+
+### 8.23 步骤 4.4 执行详情（2026-12-08）
+
+**能力驱动渲染**：`web/features/settings/workspace.mjs` 与 `web/features/settings/update.mjs` 在渲染和动作分发前查询统一能力描述，不依赖 User-Agent。`workspace` 为 `pending` 时显示等待说明、设置 `aria-busy="true"` 并禁用工作区按钮；浏览器或部分桥不可用时保留带说明的禁用控件，不调用原生方法。桌面 `workspace` 可用后，`openFolder` 仍独立解析，缺少该方法时只禁用「打开文件夹」并在按钮上保留原因，不妨碍选择与迁移。
+
+**更新区域**：`updates` 为 `pending` 时显示等待文案和禁用的检查按钮；浏览器模式显示「仅桌面安装版提供。」、开发版 / 浏览器版本说明及禁用的检查按钮；部分桥显示能力描述中的缺失原因。能力可用后保留原有版本信息、状态轮询、检查、下载、安装和忙碌状态。不可用与 pending 状态均不查询状态、不启动后台检查，也不响应动作；桌面桥就绪后仍由现有 `onReady` 流程刷新并恢复操作。
+
+**保护网与验证**：新增 `tests/workspace_settings.test.mjs` 3 项测试，覆盖浏览器无桥禁用与零调用、pending 到 available、部分桥独立渲染；扩展 `tests/update_settings.test.mjs`，覆盖浏览器与 pending 禁用控件、部分桥禁用与零调用。阶段 5 浏览器回归补充键盘 Enter 切换设置、Escape 焦点恢复、桥注入前后状态、完整桌面桥恢复迁移与更新流程，并断言无页面未处理异常。完整回归 `python -m unittest discover -s tests -q` 为 184 项通过，`node --test tests/*.test.mjs` 为 217 项通过；系统 Chrome 与仓库外临时书库运行 `tests/phase5_management_browser.py` 全部通过。`npm.cmd run check:api`、`python scripts/generate_api_types.py --check`、`npm.cmd run build:web`、`npm.cmd run check:web`（79 个静态文件）与 `git diff --check` 通过。未启动实际桌面窗口，不将模拟桥回归记为桌面手工验收。回滚时恢复工作区与更新设置模块的渲染和动作入口即可，不影响原生桥。
+
+### 8.24 步骤 4.5 执行详情（2026-12-08）
+
+**桥契约**：新增 `docs/desktop-bridge-contract.md`，逐项记录 9 个公开方法的无参数约定、成功返回、可预期错误、忙碌/取消与关闭窗口副作用。补充更新状态、工作区信息和迁移预览的字段类型；明确桥返回 JSON 可序列化对象，预期失败统一为 `{error}`，错误文案不用于程序分支。`WorkspaceBridge` 类与公开方法增加说明，能力清单链接到完整契约。
+
+**职责隔离**：文档明确 `run.py` 通过 `js_api=bridge` 装配桌面桥，浏览器模式不注入；`app/api/` 不得导入 `workspace_ui.py`，桥也不得访问 `app.api` 或承载文献业务。新增 `tests/test_desktop_boundary.py`，以 AST 解析绝对、相对及 `from app import workspace_ui` 等导入形式，检查两个方向的依赖；同时固定入口装配位置、浏览器不注入桥，以及契约文档与 9 个公开方法一一对应。导入解析另含正反向用例，防止检查器自身漏报。
+
+**验证与范围**：完整回归 `python -m unittest discover -s tests -q` 为 189 项通过，`node --test tests/*.test.mjs` 为 217 项通过；`git diff --check` 通过。本步骤只新增文档、说明和架构测试，不改变桥实现、HTTP API、数据库或用户可见行为，不需要浏览器或实际桌面窗口手工验收。回滚时删除检查脚本并保留契约文档即可。
+
+### 8.25 阶段 4 审查修复与收尾（2026-12-08）
+
+**审查发现与修复**：
+
+1. `workspace` 不可用时，工作区降级渲染原先固定禁用“打开文件夹”，没有体现独立 `openFolder` 能力。现按两个能力分别渲染和分发：桌面桥就绪后，即使工作区管理方法不完整，只要 `workspace_open` 可用，打开文件夹仍可操作；浏览器、桥未就绪或该方法缺失时继续禁用并说明原因。
+2. 语义适配层原先将原生调用抛出的任意 `error.message` 直接返回界面，可能泄漏内部路径或异常细节。现区分桥契约内的 `{error}` 与适配层捕获的异常：前者按用户可读结果保留，后者统一返回对应语义操作的稳定提示，不展示原始异常文本。同步更新桥契约文档。
+3. 架构检查将 `app/api/__init__.py` 当作普通模块解析包名，导致 `from ..workspace_ui import ...` 漏报。现将包初始化文件按其包名解析，并补充相对导入正反向用例。
+4. 补齐真实桌面验收，不再以 Chrome 模拟桥替代桌面结论。
+
+**技术决定**：保留 `workspace`、`updates`、`openFolder` 三个独立能力，不因一个操作缺失而关闭无关原生操作；预期桥失败继续使用结构化 `{error}`，非预期异常只展示稳定用户提示，程序分支不解析错误文案；桌面导入边界同时覆盖普通 API 模块和 `app/api/__init__.py`。
+
+**验证**：
+
+- `python -m unittest discover -s tests -q`：189 项通过。
+- `node --test tests/*.test.mjs`：219 项通过。
+- `python tests/phase5_management_browser.py --browser-path "C:\Program Files\Google\Chrome\Application\chrome.exe" --temp-dir "C:\Users\dell\OneDrive\opencode"`：全部通过，无页面未处理异常。
+- `npm.cmd run check:api`、`python scripts/generate_api_types.py --check`、`npm.cmd run build:web`、`npm.cmd run check:web`：全部通过，静态产物 79 个文件。
+- 真实 Windows WebView2 验收：使用仓库外隔离书库和隔离配置，经 CDP 驱动实际桌面窗口并自动化原生文件夹对话框；9 个桥方法全部注入，工作区信息与按钮状态正确，原生打开文件夹、对话框取消、目标选择、迁移预览、迁移启动、数据库迁移及旧副本清理均通过，无页面未处理异常。开发构建的更新区域正确显示 Windows 安装版说明；签名安装包下载/安装没有可用安装包，未执行，不以模拟结果代替。
+- `git diff --check`：通过。
+
+**结论**：阶段 4 的代码问题、回归覆盖和真实桌面验收缺口已收尾。更新下载/安装的真实签名包验证仍受可用安装包限制，已在执行记录中明确标注。
 
 ## 9. 完成定义
 

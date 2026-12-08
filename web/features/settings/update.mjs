@@ -36,6 +36,10 @@ export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
     }
     const section = root.querySelector('#settings-update');
     if (!section || section.hidden) return;
+    const capability = desktop.capability('updates');
+    const capabilityUnavailable = !capability.available;
+    const capabilityPending = capability.status === 'pending';
+    section.setAttribute('aria-busy', String(capabilityPending || (!capabilityUnavailable && !updateInfo)));
     if (!section.hasChildNodes()) {
       section.innerHTML = '<h4>关于与更新</h4><dl class="workspace-settings-paths">' +
         '<dt>当前版本</dt><dd id="update-version"></dd><dt id="update-latest-label">可用版本</dt><dd id="update-latest"></dd></dl>' +
@@ -55,15 +59,15 @@ export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
     const status = section.querySelector('#update-status');
     const notes = section.querySelector('#update-notes');
 
-    version.textContent = info?.version || '—';
+    version.textContent = info?.version || (capabilityUnavailable ? '开发版 / 浏览器' : '—');
     latestLabel.hidden = latest.hidden = !info?.latest;
     latest.textContent = info?.latest || '';
-    button.hidden = !phase || phase === 'disabled';
-    button.disabled = updateBusy || ['checking', 'downloading', 'installing'].includes(phase);
+    button.hidden = !capabilityUnavailable && (!phase || phase === 'disabled');
+    button.disabled = capabilityUnavailable || updateBusy || ['checking', 'downloading', 'installing'].includes(phase);
     button.dataset.updateAction = phase === 'available' ? 'download' : phase === 'ready' ? 'install' : 'check';
     const labels = {checking: '正在检查…', downloading: '正在下载…', installing: '正在关闭…',
       available: info?.error ? '重新下载' : '下载更新', ready: '重启并更新'};
-    button.textContent = labels[phase] || '检查更新';
+    button.textContent = capabilityPending ? '正在等待桌面桥…' : labels[phase] || '检查更新';
 
     progress.hidden = phase !== 'downloading';
     if (!progress.hidden) {
@@ -76,7 +80,8 @@ export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
       available: info?.size ? '安装包大小：' + sizeLabel(info.size) : '',
       ready: '下载完成，可以继续工作，稍后再重启更新。',
       downloading: '下载时可继续使用 Colophon。'};
-    status.textContent = updateMessage || statusError || info?.error || info?.disabled || messages[phase] || '';
+    status.textContent = capabilityUnavailable ? capability.reason :
+      updateMessage || statusError || info?.error || info?.disabled || messages[phase] || (!phase ? '正在读取更新状态…' : '');
     notes.hidden = !info?.notes;
     notes.querySelector('div').textContent = info?.notes || '';
   }
@@ -85,9 +90,16 @@ export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
     clearTimeout(updateTimer);
     if (updateBusy) return;
     const request = ++updateRequest;
+    const capability = desktop.capability('updates');
+    if (!capability.available) {
+      updateInfo = capability.status === 'pending' ? null :
+        {state:'disabled', version:updateInfo?.version || '开发版 / 浏览器', disabled:capability.reason};
+      statusError = '';
+      render();
+      return;
+    }
     try {
-      const info = desktop.has('update_status') ? await desktop.call('update_status') :
-        {state: 'disabled', version: '开发版 / 浏览器', disabled: '应用内更新仅在 Windows 安装版中提供。'};
+      const info = await desktop.updateStatus();
       if (request !== updateRequest) return;
       if (info.error && !info.state) throw new Error(info.error);
       updateInfo = info;
@@ -115,13 +127,16 @@ export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
   }
 
   function startBackgroundChecks() {
-    if (backgroundStarted || !desktop.has('update_status')) return;
+    if (backgroundStarted || !desktop.capability('updates').available) return;
     backgroundStarted = true;
     setTimeout(checkInBackground, INITIAL_CHECK_DELAY);
   }
 
   async function handleAction(action) {
-    if (updateBusy) return;
+    if (updateBusy || !desktop.capability('updates').available) {
+      render();
+      return;
+    }
     ++updateRequest;
     updateBusy = true;
     if (action === 'check') lastCheckAt = Date.now();
@@ -129,7 +144,8 @@ export function createUpdateSettings({root, desktop, exit, notice, onDefer}) {
     updateMessage = updateInstalling ? '正在保存更改并准备重启…' : '';
     render();
     try {
-      const call = () => desktop.call('update_' + action);
+      const actions = {check:desktop.checkForUpdates, download:desktop.downloadUpdate, install:desktop.installUpdate};
+      const call = () => actions[action]();
       const result = updateInstalling ? await exit(call) : await call();
       if (result.error && !result.state) throw new Error(result.error);
       if (result.state) updateInfo = result;

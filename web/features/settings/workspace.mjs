@@ -19,12 +19,30 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc, exit}) {
     const info = workspaceInfo;
     const target = workspaceTarget;
     const disabled = workspaceBusy ? ' disabled' : '';
+    const workspaceCapability = desktop.capability('workspace');
+    const openFolderCapability = desktop.capability('openFolder');
+    if (!workspaceCapability.available) {
+      const pending = workspaceCapability.status === 'pending';
+      const message = pending ? workspaceCapability.reason :
+        workspaceCapability.reason + '请在 Windows 桌面版管理工作区。';
+      section.setAttribute('aria-busy', String(pending));
+      const openDisabled = !openFolderCapability.available;
+      section.innerHTML = '<h4>工作区</h4>' +
+        '<p class="settings-sub" role="status">' + esc(message) + '</p>' +
+        '<div class="metafoot workspace-settings-actions">' +
+        '<button class="btn" data-act="workspace-open"' +
+        (openDisabled ? ' disabled title="' + esc(openFolderCapability.reason) + '"' : '') + '>打开文件夹</button>' +
+        '<button class="btn primary" data-act="workspace-choose" disabled>更改工作区…</button></div>';
+      return;
+    }
+    section.setAttribute('aria-busy', 'false');
     section.innerHTML = '<h4>工作区</h4>' + (info?.path ?
       '<dl class="workspace-settings-paths"><dt>当前位置</dt><dd>' + esc(info.path) + '</dd>' +
       (target ? '<dt>新位置</dt><dd>' + esc(target.target) + '</dd><dt>待复制</dt><dd>' +
         esc(workspaceSize(target.bytes)) + ' · ' + target.files + ' 个文件</dd><dt>目标磁盘剩余</dt><dd>' +
         esc(workspaceSize(target.free)) + '</dd>' : '') + '</dl>' +
-      '<div class="metafoot workspace-settings-actions"><button class="btn" data-act="workspace-open"' + disabled + '>打开文件夹</button>' +
+      '<div class="metafoot workspace-settings-actions"><button class="btn" data-act="workspace-open"' +
+        (openFolderCapability.available ? '' : ' disabled title="' + esc(openFolderCapability.reason) + '"') + disabled + '>打开文件夹</button>' +
       '<button class="btn' + (target ? '' : ' primary') + '" data-act="workspace-choose"' +
         (info.disabled ? ' disabled' : disabled) + '>' + (target ? '重新选择…' : '更改工作区…') + '</button></div>' : '') +
       (target ? '<p class="setnote">应用将暂停使用书库，迁移完成后自动打开新位置。确认新书库可用后，将清理旧副本。</p>' +
@@ -37,8 +55,9 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc, exit}) {
     if(!$('#settings-workspace')) return;
     const sequence = ++revision;
     renderWorkspaceSettings();
+    if (!desktop.capability('workspace').available) return;
     try{
-      const info = desktop.has('workspace_info') ? await desktop.call('workspace_info') : {disabled:'请在 Windows 桌面版管理工作区。'};
+      const info = await desktop.workspaceInfo();
       if(sequence !== revision) return;
       workspaceInfo = info.error ? {disabled:info.error} : info;
     }catch(err){
@@ -50,6 +69,7 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc, exit}) {
 
   async function workspaceAction(action){
     if(workspaceBusy) return;
+    if(action === 'open' ? !desktop.capability('openFolder').available : !desktop.capability('workspace').available) return;
     workspaceMessage = '';
     if(action === 'cancel'){
       workspaceTarget = null;
@@ -63,7 +83,12 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc, exit}) {
     renderWorkspaceSettings();
     if(action === 'start') $('#settings-workspace [role="status"]')?.focus({preventScroll:true});
     try{
-      const call = () => desktop.call('workspace_' + action);
+      const actions = {
+        open:desktop.openWorkspaceFolder,
+        choose:desktop.chooseWorkspace,
+        start:desktop.startWorkspaceMigration,
+      };
+      const call = () => actions[action]();
       const result = action === 'start' ? await exit(call) : await call();
       if(result.error) workspaceMessage = result.error;
       else if(action === 'choose' && result.target) workspaceTarget = result;
@@ -81,5 +106,8 @@ export function createWorkspaceSettings({root, desktop, escapeHTML:esc, exit}) {
     if(['workspace-open', 'workspace-choose', 'workspace-start', 'workspace-cancel'].includes(action)) workspaceAction(action.slice(10));
   });
 
-  return {refresh:loadWorkspaceSettings, show:section => { if(!section.hasChildNodes()) loadWorkspaceSettings(); }};
+  return {refresh:loadWorkspaceSettings, show:section => {
+    renderWorkspaceSettings();
+    if(desktop.capability('workspace').available && !workspaceInfo) loadWorkspaceSettings();
+  }};
 }
