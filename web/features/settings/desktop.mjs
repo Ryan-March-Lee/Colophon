@@ -48,9 +48,6 @@ export function createDesktopBridge(window) {
   }
 
   return {
-    // Compatibility entry points for callers not migrated to capability descriptors yet.
-    has:method => typeof api()?.[method] === 'function',
-    call:async method => api()[method](),
     workspaceInfo:() => callCapability('workspace', 'workspace_info', '请在 Windows 桌面版管理工作区。', '工作区操作失败，请重试。'),
     openWorkspaceFolder:() => callCapability('openFolder', 'workspace_open', undefined, '工作区操作失败，请重试。'),
     chooseWorkspace:() => callCapability('workspace', 'workspace_choose', '请在 Windows 桌面版管理工作区。', '工作区操作失败，请重试。'),

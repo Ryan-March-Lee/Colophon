@@ -1,6 +1,6 @@
 # WorkspaceBridge 桌面桥契约
 
-> 对应前后端解耦计划步骤 4.5。实现位于 `app/workspace_ui.py:WorkspaceBridge`；这里记录当前已经存在的契约，不新增或改变桌面能力。
+> 实现位于 `app/workspace_ui.py:WorkspaceBridge`；这里记录当前已经存在的契约，不新增或改变桌面能力。
 
 ## 1. 边界与装配
 

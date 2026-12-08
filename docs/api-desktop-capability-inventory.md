@@ -1,8 +1,8 @@
-# API 与桌面能力清单（阶段 0 基线）
+# API 与桌面能力清单
 
 > 生成日期：2026-12-07。对应 `app/__init__.py` 的 `API_REVISION = 2`。
 >
-> 本清单是人工维护的迁移台账，不是产品运行依赖。路由或桥方法变化时必须同步更新；`tests/test_capability_inventory.py` 会核对当前注册项是否全部且唯一地出现在此文档中。
+> 本清单是人工维护的当前能力台账，不是产品运行依赖。路由或桥方法变化时必须同步更新；`tests/test_capability_inventory.py` 会核对当前注册项是否全部且唯一地出现在此文档中。
 
 ## 1. 口径与边界
 
@@ -16,7 +16,7 @@
 
 ## 2. HTTP API 清单
 
-后端位置均相对仓库根目录。前端「无调用方」表示已注册但当前 `web/` 产品代码未调用，**本阶段不删除、不标记废弃**，后续迁移须明确保留理由。
+后端位置均相对仓库根目录。前端「无调用方」表示已注册但当前 `web/` 产品代码未调用，**当前不删除、不标记废弃**，保留理由见 2.1 节。
 
 | ID | 方法 | 路径 | 后端位置 | 前端调用位置 | 分类 | 浏览器 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -60,9 +60,9 @@
 ### 2.1 访问门禁与保留项
 
 - A34–A36 与 A30 使用 `require_local_browser`：要求回环客户端、回环 Host 和 `X-Colophon-Import: 1`。A34–A36 还要求服务端本地绝对路径存在。
-- A03 不使用 `require_local_browser`，但内部检查回环请求及 `X-Colophon-Delete: permanent`，迁移时不能遗漏。
-- A30 分享导出只生成 JSON，由前端 Blob 下载，无服务端路径访问，因此归核心业务；其现有本机门禁在阶段 0 保持不变。
-- A02、A06、A14、A24、A29 共 5 个已注册路由无当前产品前端调用方，保留原因待后续阶段确认。
+- A03 不使用 `require_local_browser`，但内部检查回环请求及 `X-Colophon-Delete: permanent`，调用时不能遗漏。
+- A30 分享导出只生成 JSON，由前端 Blob 下载，无服务端路径访问，因此归核心业务；其现有本机门禁保持不变。
+- A02、A06、A14、A24、A29 共 5 个已注册路由无当前产品前端调用方，保留原因是这些接口仍属于现有后端能力，当前不做删除或废弃处理。
 - 本机 HTTP 客户端可自行填写上述静态标头，所以它们不能作为公网认证方案。
 
 ## 3. WorkspaceBridge 桌面能力清单
@@ -81,9 +81,9 @@
 | D08 | `workspace_start` | 创建迁移任务并关闭窗口，返回 `{}` | `desktop.mjs:startWorkspaceMigration` → `workspace.mjs:workspaceAction('start')` | 桌面专属 | 不可用 |
 | D09 | `workspace_ready` | 确认新工作区并启动旧副本异步清理，返回 `{}` | `desktop.mjs:confirmWorkspaceStarted` → `app.mjs:confirmWorkspaceStarted` | 桌面专属 | 不可用；先检查 `workspace` 能力 |
 
-前端统一适配器为 `web/features/settings/desktop.mjs`。步骤 4.1 起，`capability(name)` / `capabilities()` 提供 `workspace`、`updates`、`openFolder` 三类能力描述：未检测到 `window.pywebview` 时为 `unavailable`，已检测到桌面桥但尚未收到 `pywebviewready` 时为 `pending`，就绪后按所需方法是否均为函数解析为 `available` 或带 `missingMethods` 的 `unavailable`。`workspace` 覆盖工作区信息、选择、启动与启动确认，`openFolder` 单独覆盖打开书库文件夹，`updates` 覆盖状态、检查、下载与安装。步骤 4.2 起，工作区调用通过 `workspaceInfo()`、`openWorkspaceFolder()`、`chooseWorkspace()`、`startWorkspaceMigration()`、`confirmWorkspaceStarted()` 语义方法进入适配层，能力失败与原生异常统一返回 `{error}`。步骤 4.3 起，更新调用通过 `updateStatus()`、`checkForUpdates()`、`downloadUpdate()`、`installUpdate()` 进入适配层，能力失败与原生异常统一返回 `{error}`；设置模块按能力状态降级，不再拼接 `update_` 方法名。步骤 4.4 起，工作区与更新区域在渲染及动作分发前读取能力：pending 显示加载态并禁用操作，浏览器或部分桥显示带说明的禁用控件，桌面就绪后恢复原有流程；`openFolder` 独立决定「打开文件夹」是否可用。迁移期仍保留 `has`、`call`、`onReady`、`onWorkspaceUpdated` 兼容入口。
+前端统一适配器为 `web/features/settings/desktop.mjs`。`capability(name)` / `capabilities()` 提供 `workspace`、`updates`、`openFolder` 三类能力描述：未检测到 `window.pywebview` 时为 `unavailable`，已检测到桌面桥但尚未收到 `pywebviewready` 时为 `pending`，就绪后按所需方法是否均为函数解析为 `available` 或带 `missingMethods` 的 `unavailable`。`workspace` 覆盖工作区信息、选择、启动与启动确认，`openFolder` 单独覆盖打开书库文件夹，`updates` 覆盖状态、检查、下载与安装。工作区调用通过 `workspaceInfo()`、`openWorkspaceFolder()`、`chooseWorkspace()`、`startWorkspaceMigration()`、`confirmWorkspaceStarted()` 语义方法进入适配层，能力失败与原生异常统一返回 `{error}`。更新调用通过 `updateStatus()`、`checkForUpdates()`、`downloadUpdate()`、`installUpdate()` 进入适配层，能力失败与原生异常统一返回 `{error}`；设置模块按能力状态降级，不再拼接 `update_` 方法名。工作区与更新区域在渲染及动作分发前读取能力：pending 显示加载态并禁用操作，浏览器或部分桥显示带说明的禁用控件，桌面就绪后恢复原有流程；`openFolder` 独立决定「打开文件夹」是否可用。`onReady` 与 `onWorkspaceUpdated` 仅用于桌面桥就绪和书库更新通知。
 
-## 4. 阶段 0 核对结果
+## 4. 核对结果
 
 - `app/api/` 注册路由：35；`app/main.py` 额外健康检查：1；合计 **36**。
 - 分类：**核心业务 33、本地文件增强 3、桌面专属 HTTP 路由 0**。

@@ -1,4 +1,4 @@
-"""Keep the phase 0 capability inventory complete without adding a product scanner."""
+"""Keep the API and desktop capability inventory complete without adding a product scanner."""
 
 import inspect
 import re

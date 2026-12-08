@@ -38,7 +38,6 @@ test('browser mode resolves every capability as unavailable without a desktop br
     assert.equal(capabilities[name].status, 'unavailable');
     assert.match(capabilities[name].reason, /桌面/);
   }
-  assert.equal(desktop.has('workspace_info'), false);
 });
 
 test('desktop capabilities stay pending until pywebviewready even when methods already exist', () => {
@@ -48,8 +47,6 @@ test('desktop capabilities stay pending until pywebviewready even when methods a
   assert.equal(capability.available, false);
   assert.equal(capability.status, 'pending');
   assert.match(capability.reason, /等待/);
-  // The compatibility API intentionally retains its pre-step-4.1 behavior.
-  assert.equal(desktop.has('workspace_info'), true);
 });
 
 test('a bridge injected after adapter creation moves from unavailable to pending to available', () => {
@@ -118,15 +115,6 @@ test('unknown capability names fail closed with an explicit reason', () => {
   assert.deepEqual(desktop.capability('unknown'), {
     name:'unknown', available:false, status:'unavailable', reason:'未知的桌面能力。',
   });
-});
-
-test('legacy has and call continue to address bridge methods directly', async () => {
-  const api = desktopApi();
-  const desktop = createDesktopBridge(desktopWindow(api));
-
-  assert.equal(desktop.has('workspace_ready'), true);
-  assert.equal(desktop.has('missing'), false);
-  assert.deepEqual(await desktop.call('workspace_ready'), {method:'workspace_ready'});
 });
 
 test('semantic workspace methods invoke their native bridge methods after readiness', async () => {

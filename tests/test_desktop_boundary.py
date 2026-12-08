@@ -1,4 +1,4 @@
-"""Keep desktop UI assembly out of the HTTP API (phase 4, step 4.5)."""
+"""Keep desktop UI assembly out of the HTTP API."""
 
 import ast
 import inspect
