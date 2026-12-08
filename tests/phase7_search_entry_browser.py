@@ -300,6 +300,7 @@ def check_lifecycle(page, controller):
     page.reload()
     ready(page)
     expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#app')).to_be_visible()
     expect(page.locator('#papers .paper')).to_have_count(3)
 
     page.route('**/api/items', lambda route: route.fulfill(status=503), times=1)

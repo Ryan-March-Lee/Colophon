@@ -370,6 +370,10 @@ async function start() {
       entry.hide();
     }
     if (!entered) {
+      // A fresh document starts with #app hidden. When startup already belongs
+      // to the workspace, the inactive entry never emitted an active-change
+      // hook, so routing must reveal the destination explicitly.
+      $('#app').hidden = false;
       updateResults();
       // Reconnect can replace the focused retry button with an already-consumed
       // workspace. Complete that keyboard handoff in the routing layer.
