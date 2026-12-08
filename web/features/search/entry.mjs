@@ -4,6 +4,7 @@ import {createEntryState, resolveInitialDestination, validTagIds} from './entry-
 import {renderSearchField} from '../../ui/search-field.mjs';
 import {renderGroupCard} from '../../ui/group-card.mjs';
 import {renderTagChip} from '../../ui/tag-chip.mjs';
+import {startSharedTransition, finishSharedTransition} from '../../ui/shared-transition.mjs';
 
 const MODE_COPY = {
   incompatible:{eyebrow:'版本不匹配', title:'本地服务版本与页面不匹配', description:'请重启 Colophon 或刷新页面后重试。'},
@@ -38,16 +39,16 @@ export function filterEntryTags(groups, query) {
 
 // The handoff is choreographed on the live DOM rather than on View Transition
 // snapshots: snapshots put the whole entry and the whole workspace on screen at
-// the same time, which double-exposes text and blurs the motion. Moving the
-// real pieces keeps one copy of everything and lets the entry dock into the
-// topbar by its measured distance.
+// the same time, which double-exposes text and blurs the motion. Only a
+// display-only field clone crosses views; the real forms keep their identities.
 function transitionPieces(entryRoot, viewDocument) {
   const find = (root, selector) => {
     try { return root?.querySelector?.(selector) || null; } catch (error) { return null; }
   };
   return {
     entrySurface:find(entryRoot, '.search-entry'),
-    entrySearch:find(entryRoot, '.entry-keyword-row'),
+    entrySearch:find(entryRoot, '[data-shared="search-field"]'),
+    entrySubmit:find(entryRoot, '.entry-submit'),
     entryHint:find(entryRoot, '#entryKeywordHint'),
     entryTags:find(entryRoot, '.entry-tags'),
     entryHeading:find(entryRoot, '.entry-heading'),
@@ -55,19 +56,6 @@ function transitionPieces(entryRoot, viewDocument) {
     workspaceSearch:find(viewDocument, '.topbar .search'),
     workspaceTags:find(viewDocument, '#sidebar'),
     workspacePapers:find(viewDocument, '#papers'),
-  };
-}
-
-// Distance from the entry keyword row to the topbar field, so the row lands
-// where the workspace field already sits instead of sliding to a guessed value.
-function searchLift(pieces) {
-  const from = pieces.entrySearch?.getBoundingClientRect?.();
-  const to = pieces.workspaceSearch?.getBoundingClientRect?.();
-  if (!from || !to || !from.width || !to.width) return {x:0, y:-220, scale:1};
-  return {
-    x:to.left - from.left,
-    y:to.top - from.top,
-    scale:to.width / from.width,
   };
 }
 
@@ -80,31 +68,28 @@ function runPiece(animations, element, frames, options) {
 
 // Two beats joined by an invisible cut, never a cross-fade.
 //
-//   exit   Everything visible on the entry leaves, in a deliberate order: the
-//          heading and hint fade first (so the flying field never crosses
-//          readable text), the tag area slides left while fading, and the
-//          keyword row flies up and shrinks to land on the topbar field, fading
-//          out as it arrives. The entry surface itself stays fully opaque the
-//          whole time, so the rendered workspace behind it can never show
-//          through and double-expose.
+//   exit   The heading and hint fade first (so the flying field never crosses
+//          readable text), the tag area and submit button leave independently,
+//          and the shared field shell moves to the topbar through the overlay.
+//          The entry surface stays fully opaque, so the rendered workspace
+//          behind it can never show through and double-expose.
 //   cut    The entry is switched off at the moment its own pieces finish
 //          leaving, so there is no window where the page is blank paper. Both
 //          sides paint the same paper colour, so the switch is invisible.
 //   enter  The sidebar slides in from the left, the result list rises from the
-//          bottom, and the topbar field fades in where the row just landed.
+//          bottom. The shared field overlay lands on the revealed topbar.
 //          The arrivals start well before the cut while the opaque entry still
 //          covers them, so the cut lands on a workspace that is already mostly
-//          assembled rather than a bare page.
-const EXIT_MS = 300;
-const ENTER_MS = 280;
-const ENTER_LEAD = 200;
-const REDUCED_EXIT_MS = 90;
-const REDUCED_ENTER_MS = 110;
+//          assembled rather than a bare page. The shared field lands at 280ms;
+//          the last workspace arrival settles at 320ms.
+const EXIT_MS = 280;
+const FIELD_MS = 280;
+const ENTER_MS = 120;
+const ENTER_LEAD = 80;
 
 function exitChoreography(pieces) {
   const animations = [];
   const ease = 'cubic-bezier(.22,.8,.28,1)';
-  const lift = searchLift(pieces);
   // The heading and hint clear first, so the flying field never crosses
   // readable text; every piece ends exactly on the cut.
   runPiece(animations, pieces.entryHeading, [
@@ -123,14 +108,12 @@ function exitChoreography(pieces) {
     {opacity:1, transform:'translateX(0)'},
     {opacity:0, transform:'translateX(-96px)'},
   ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
-  // The field lifts once the heading has started leaving, and dissolves
-  // exactly as it arrives at the topbar, so it reads as docking into the field
-  // that is already there rather than sliding over the title.
-  runPiece(animations, pieces.entrySearch, [
-    {opacity:1, transform:'translate(0, 0) scale(1)', transformOrigin:'top left', offset:0},
-    {opacity:1, offset:.5},
-    {opacity:0, transform:'translate(' + lift.x + 'px, ' + lift.y + 'px) scale(' + lift.scale + ')', transformOrigin:'top left', offset:1},
-  ], {duration:EXIT_MS - 40, delay:40, easing:ease, fill:'both'});
+  // The submit action is not a shared element: it leaves in place rather than
+  // shrinking into the topbar with the field.
+  runPiece(animations, pieces.entrySubmit, [
+    {opacity:1, transform:'translateX(0)'},
+    {opacity:0, transform:'translateX(-24px)'},
+  ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
   return animations;
 }
 
@@ -148,8 +131,6 @@ function enterChoreography(pieces) {
     {opacity:0, transform:'translateY(72px)'},
     {opacity:1, transform:'translateY(0)'},
   ], {duration:ENTER_MS + 20, delay:EXIT_MS - ENTER_LEAD, easing:ease, fill:'both'});
-  runPiece(animations, pieces.workspaceSearch, [{opacity:0}, {opacity:1}],
-    {duration:140, delay:EXIT_MS - 60, easing:'ease-out', fill:'both'});
   return animations;
 }
 
@@ -162,6 +143,10 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
   entryRoot.classList?.add('entry-transitioning');
   workspaceRoot?.classList?.add('entry-transition-target');
   const pieces = transitionPieces(entryRoot, viewDocument);
+  const topbarRoot = viewDocument.querySelector?.('.topbar');
+  if (pieces.entrySearch && pieces.workspaceSearch) topbarRoot?.classList?.add('entry-transition-target');
+  const hasSharedField = Boolean(pieces.entrySearch && pieces.workspaceSearch);
+  let fieldHandoff = null;
   let animations = [];
   let switched = false;
   let prepared = false;
@@ -183,27 +168,10 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
       finish();
       return;
     }
-    // WebView can report reduced motion when Windows animation effects are off.
-    // Keep that preference free of spatial movement, but do not hard-cut: a
-    // short sequential fade still makes the destination change perceptible.
+    // Reduced motion is a direct handoff. The destination is already rendered;
+    // remove the entry and restore interactivity before the caller moves focus.
     if (reducedMotion) {
-      showWorkspace();
-      const exit = runPiece(animations, pieces.entrySurface, [
-        {opacity:1},
-        {opacity:0},
-      ], {duration:REDUCED_EXIT_MS, easing:'ease-out', fill:'both'});
-      const enter = runPiece(animations, workspaceRoot, [
-        {opacity:0},
-        {opacity:1},
-      ], {duration:REDUCED_ENTER_MS, delay:REDUCED_EXIT_MS, easing:'ease-out', fill:'both'});
-      await Promise.race([
-        exit?.finished.catch(() => {}),
-        new Promise(resolve => setTimeout(resolve, REDUCED_EXIT_MS)),
-      ]);
       finish();
-      exit?.cancel();
-      animations = enter ? [enter] : [];
-      if (enter) await enter.finished.catch(() => {});
       return;
     }
     // Beat 1: every visible entry piece leaves; the surface stays fully opaque,
@@ -211,21 +179,34 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
     // clock, not by the last animation promise, so it lands exactly when the
     // entry content reaches zero and no blank-paper frame is left between.
     showWorkspace();
+    if (hasSharedField) {
+      // Both real fields are hidden by the layer until its clone lands. The
+      // result title, not the transient input, receives focus afterwards.
+      // The topbar is a sibling of #app, not a descendant. Measure inside the
+      // topbar while transitionEntryToWorkspace keeps the whole #app inert.
+      fieldHandoff = startSharedTransition({sourceRoot:entryRoot, targetRoot:topbarRoot || workspaceRoot,
+        duration:FIELD_MS, reducedMotion:false, focusTarget:null});
+    }
     const exit = exitChoreography(pieces);
     const enter = enterChoreography(pieces);
     animations = exit.concat(enter);
     await Promise.race([
       new Promise(resolve => setTimeout(resolve, EXIT_MS)),
-      Promise.all(exit.map(animation => animation.finished.catch(() => {}))),
+      Promise.all([...exit.map(animation => animation.finished.catch(() => {})), fieldHandoff].filter(Boolean)),
     ]);
+    // Never reveal the restored source field underneath a cancelled/skipped
+    // handoff: the layer's cleanup settles before the opaque entry is removed.
+    await fieldHandoff;
     finish();
     for (const animation of exit) animation.cancel();
     animations = enter;
     await Promise.all(enter.map(animation => animation.finished.catch(() => {})));
   } finally {
+    await finishSharedTransition();
     for (const animation of animations) animation.cancel();
     entryRoot.classList?.remove('entry-transitioning');
     workspaceRoot?.classList?.remove('entry-transition-target');
+    topbarRoot?.classList?.remove('entry-transition-target');
     entryRoot.inert = workspaceRoot.inert = false;
   }
 }

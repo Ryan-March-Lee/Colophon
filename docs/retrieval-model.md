@@ -265,11 +265,11 @@ CREATE INDEX IF NOT EXISTS ix_tgm_group ON tag_group_member(group_id, position);
 
 ### 10.3 转场与焦点
 
-> **阶段 0 待修正标记（2026-12-08）**：以下两条与当前代码不一致。实测为原生 WAAPI、300ms 退场硬切、最后约 500ms 完成；reduced-motion 当前为 90ms + 110ms 的纯透明度动画。View Transition API 与“直接切换”是重构目标，不是现状。采集证据见 [`search-to-workspace-baseline.md`](search-to-workspace-baseline.md#3-当前转场时序)，阶段 3/5 按最终实现更新。
+> **阶段 3 已更新（2026-12-08）**：当前使用原生 WAAPI 与共享元素覆盖层，不使用 View Transition API。字段外壳 280ms 移动到顶栏，最后一段入场动画在 320ms 完成；reduced-motion 直接切换，不创建动画或覆盖层。阶段 0 的历史实测见 [`search-to-workspace-baseline.md`](search-to-workspace-baseline.md#3-当前转场时序)。
 
 - 提交时先原子应用检索条件、消费 `startupId` 并在隐藏区域完成首页渲染，再执行转场，避免动画期间出现空列表。
-- **待修正**：原文“基础动画为起点页上移淡出、首页结果区淡入，约 200–220ms；支持 View Transition API 时启用共享元素过渡，否则回退到基础动画。”已过时。
-- **待修正**：原文“`prefers-reduced-motion: reduce` 时直接切换，无位移动画。”已过时；当前无位移，但仍有短透明度动画。转场期间起点页与首页都设为 `inert`，防止重复提交或焦点落入隐藏区域，这一行为仍有效。
+- 起点页标题、说明、标签与检索按钮分别淡出；搜索字段外壳通过非交互共享覆盖层从页面中央移动到顶栏，检索按钮不参与飞行。字段按实测矩形改变宽高，不缩放文字，并在源、目标样式之间插值字号、内边距与圆角；快捷键提示单独交叉淡化，长关键词保留横向滚动位置。280ms 落地后显示顶栏真实字段；侧栏与列表动画在 320ms 内结束。
+- `prefers-reduced-motion: reduce` 时直接切换，不创建动画或覆盖层。普通转场期间起点页、顶栏与首页均设为 `inert`，两份真实搜索字段由覆盖层隐藏，防止重复提交或焦点落入隐藏区域；取消、跳过与异常分别返回状态并统一清理。
 - 转场完成后聚焦首页 `#resultsTitle`；进入整理时聚焦 `#organizeTitle`。已消费启动资格后离线重连，重连成功恢复首页时同样聚焦 `#resultsTitle`，避免移除重试按钮后键盘焦点丢失。AI 会话在交接完成后再恢复，起点页激活期间不执行首页结果渲染与列表 AI scope 同步。
 
 ### 10.4 键盘

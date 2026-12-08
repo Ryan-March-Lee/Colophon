@@ -80,7 +80,7 @@
 
 起点页标签显示已打标绝对计数，不使用 `/api/tags` 的全库 count。激活期间隐藏首页和顶栏搜索框、禁用导出；转场时两个区域均 `inert`，防止重复提交。
 
-转场在真实 DOM 上分块编排，不用 View Transition 快照：起点页在退场全程不透明；首页入场动画在硬切前开始、最后约 500ms 完成，因此不会出现两页正文交叉淡入的重影。退场时标题先淡出、标签左移、包含输入框和检索按钮的关键词整行飞向顶栏；侧栏与文献列表在硬切前后继续入场。**当前** `prefers-reduced-motion: reduce` 使用 90ms + 110ms 的纯透明度动画，并非直接切换。阶段 3–5 将改为只移动字段外壳，并以 reduced-motion 直接切换为目标；详见 [`search-to-workspace-baseline.md`](search-to-workspace-baseline.md#3-当前转场时序) 与 [`search-to-workspace-refactor-plan.md`](search-to-workspace-refactor-plan.md#24-转场技术决定)。
+转场在真实 DOM 上分块编排，不用 View Transition 快照：起点页在退场全程不透明；首页入场动画在硬切前开始、320ms 内完成，因此不会出现两页正文交叉淡入的重影。退场时标题与说明先淡出、标签左移，检索按钮独立左移淡出；只有 `data-shared="search-field"` 字段外壳通过非交互覆盖层飞向顶栏，按实测矩形改变宽高而不缩放文字，并插值字号、内边距与圆角，快捷键提示交叉淡化，长关键词保留横向滚动位置。两份真实字段在动画期间隐藏，280ms 落地后恢复顶栏字段并聚焦结果标题；侧栏与文献列表在硬切前后继续入场。`prefers-reduced-motion: reduce` 直接切换，不创建动画或覆盖层。详见 [`search-to-workspace-refactor-plan.md`](search-to-workspace-refactor-plan.md#3-建立共享元素转场层先完成搜索框交接)。
 
 ### 导入
 

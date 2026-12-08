@@ -18,12 +18,7 @@ from phase7_search_entry_browser import open_entry, seed
 WIDTHS = (1440, 960, 620, 320)
 HEIGHT = 900
 
-# The entry cut is driven by setTimeout, independently of WAAPI. Pausing only
-# document.getAnimations() therefore cannot freeze a middle frame: a slow
-# screenshot could let the 300ms cut hide the entry first. This page-local clock
-# is armed only for the submit under test; it holds timers during capture and
-# releases them in scheduling order afterwards. It does not alter production code
-# or timers in the Playwright driver, server, or other pages.
+# Hold both the WAAPI clock and the independent setTimeout cut while capturing.
 CLOCK_SCRIPT = '''() => {
     if (window.__baselineClock) return;
     const nativeSetTimeout = window.setTimeout.bind(window);
@@ -46,10 +41,7 @@ CLOCK_SCRIPT = '''() => {
         return nativeClearTimeout(id);
     };
     window.__baselineClock = {
-        arm() {
-            paused = true;
-            pending = [];
-        },
+        arm() { paused = true; pending = []; },
         resume() {
             const timers = pending;
             pending = [];
@@ -64,7 +56,6 @@ CLOCK_SCRIPT = '''() => {
         },
     };
 }'''
-
 
 def rect(page, selector):
     return page.locator(selector).first.evaluate('''el => {
@@ -171,16 +162,13 @@ def capture(page, files, controller, output):
                 if (event.target.id === 'resultsTitle') window.baselineFocusAt = performance.now();
             });
         }''')
-        # Install directly in the open document (the entry handoff never
-        # navigates). The clock remains inert until armed for this submit.
         page.evaluate(CLOCK_SCRIPT)
         page.evaluate('window.__baselineClock.arm()')
         page.locator('#entryKeyword').fill('Alpha')
         page.locator('.entry-submit').click()
         page.wait_for_timeout(120)
-        # Freeze both WAAPI and the independently scheduled entry cut. Assert
-        # the state before and after screenshot I/O rather than trusting elapsed
-        # wall time on a potentially slow machine.
+        # Freeze both clocks and assert the shared layer before and after
+        # screenshot I/O rather than trusting elapsed wall time.
         page.evaluate('''() => {
             window.baselineFrozenAt = performance.now();
             for (const animation of document.getAnimations()) {
@@ -190,25 +178,25 @@ def capture(page, files, controller, output):
         }''')
         expect(page.locator('#searchEntry')).to_be_visible()
         expect(page.locator('#searchEntry')).to_have_class(re.compile(r'entry-transitioning'))
-        # #app is rendered and animating behind the opaque entry before the
-        # cut, so DOM visibility is not the cut signal. The transitioning class
-        # plus the held 300ms timer proves the cut has not run.
+        expect(page.locator('[data-shared-transition-layer]')).to_have_count(1)
+        expect(page.locator('#searchEntry [data-shared="search-field"]')).to_be_hidden()
+        expect(page.locator('.topbar [data-shared="search-field"]')).to_be_hidden()
         try:
             page.screenshot(path=str(output / f'transition-{width}.png'))
             expect(page.locator('#searchEntry')).to_be_visible()
             expect(page.locator('#searchEntry')).to_have_class(re.compile(r'entry-transitioning'))
+            expect(page.locator('[data-shared-transition-layer]')).to_have_count(1)
         finally:
             heldTimers = page.evaluate('''() => {
                 window.baselineResumedAt = performance.now();
-                window.baselineHeldTimers = window.__baselineClock.resume();
                 for (const animation of document.getAnimations()) animation.play();
-                return window.baselineHeldTimers;
+                return window.__baselineClock.resume();
             }''')
-        assert 300 in heldTimers, heldTimers
+        assert 280 in heldTimers, heldTimers
+        page.evaluate('window.__baselineClock.discard()')
         expect(page.locator('#resultsTitle')).to_be_focused()
         expect(page.locator('#searchEntry')).to_be_hidden()
         expect(page.locator('#app')).to_be_visible()
-        page.evaluate('window.__baselineClock.discard()')
         page.screenshot(path=str(output / f'workspace-{width}.png'))
         workspace_metrics = metrics(page, 'workspace')
         if width <= 960:

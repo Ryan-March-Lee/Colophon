@@ -183,32 +183,24 @@ test('reduced motion is read from the window, not the document', async t => {
   assert.equal(entry.isActive(), false);
 });
 
-test('reduced motion uses a short opacity-only fade instead of a hard cut', async () => {
+test('reduced motion switches directly without scheduling animations', async () => {
   const calls = [];
-  const makePiece = name => ({
-    animate(frames, options) {
-      calls.push({name, frames, options});
-      return {finished:Promise.resolve(), cancel() {}};
-    },
-  });
-  const surface = makePiece('entry');
-  const workspace = makePiece('workspace');
-  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
-    querySelector:selector => selector === '.search-entry' ? surface : null};
-  const workspaceRoot = {...workspace, inert:false, classList:{add() {}, remove() {}}};
+  const entryRoot = {inert:false, classList:{add() {}, remove() {}}, querySelector:() => null};
+  const workspaceRoot = {inert:false, hidden:true, classList:{add() {}, remove() {}},
+    animate() { calls.push('animate'); }};
   let hidden = false;
+  let prepared = false;
   await transitionEntryToWorkspace({entryRoot, workspaceRoot,
     viewDocument:{querySelector:() => null}, reducedMotion:true,
-    prepareWorkspace() {},
+    prepareWorkspace() { prepared = true; workspaceRoot.hidden = false; },
     hide() { hidden = true; },
   });
+  assert.equal(prepared, true);
   assert.equal(hidden, true);
-  assert.deepEqual(calls.map(call => call.name), ['entry', 'workspace']);
-  assert.deepEqual(calls[0].frames, [{opacity:1}, {opacity:0}]);
-  assert.deepEqual(calls[1].frames, [{opacity:0}, {opacity:1}]);
-  assert.equal(calls[0].options.duration, 90);
-  assert.equal(calls[1].options.delay, 90);
-  assert.equal(calls.every(call => call.frames.every(frame => !('transform' in frame))), true);
+  assert.equal(workspaceRoot.hidden, false);
+  assert.equal(entryRoot.inert, false);
+  assert.equal(workspaceRoot.inert, false);
+  assert.deepEqual(calls, []);
 });
 
 test('explicit organize uses the same handoff and focuses the organize title', async t => {
@@ -257,7 +249,7 @@ test('handoff keeps both regions inert through both beats of the staged handoff'
     querySelector(selector) { return nodes.get(selector) || null; }};
   const workspaceRoot = {inert:false};
   const viewDocument = {querySelector(selector) { return nodes.get(selector) || null; }};
-  for (const selector of ['.search-entry', '.entry-keyword-row', '#entryKeywordHint', '.entry-tags', '.entry-heading']) nodes.set(selector, makePiece());
+  for (const selector of ['.search-entry', '[data-shared="search-field"]', '.entry-submit', '#entryKeywordHint', '.entry-tags', '.entry-heading']) nodes.set(selector, makePiece());
   for (const selector of ['.topbar .search', '#sidebar', '#papers']) nodes.set(selector, makePiece());
   let hidden = false;
   let prepared = false;
@@ -268,7 +260,7 @@ test('handoff keeps both regions inert through both beats of the staged handoff'
   assert.equal(workspaceRoot.inert, true);
   assert.equal(prepared, true, 'the rendered destination is prepared first');
   assert.equal(hidden, false, 'the entry stays painted while its pieces leave');
-  assert.equal(resolvers.length, 7, 'both beats are scheduled up front');
+  assert.equal(resolvers.length, 6, 'entry fades and workspace arrivals are scheduled up front');
   for (const resolve of resolvers) resolve();
   await pending;
   assert.equal(hidden, true);
@@ -292,10 +284,9 @@ test('staged handoff holds the workspace at zero until the entry has left', asyn
   makePiece('entry-surface-animate', '.search-entry');
   makePiece('entry-heading-animate', '.entry-heading');
   makePiece('entry-hint-animate', '#entryKeywordHint');
-  makePiece('entry-search-animate', '.entry-keyword-row');
+  makePiece('entry-submit-animate', '.entry-submit');
   makePiece('entry-tags-animate', '.entry-tags');
   makePiece('entry-heading-animate', '.entry-heading');
-  makePiece('workspace-search-animate', '.topbar .search');
   makePiece('workspace-sidebar-animate', '#sidebar');
   makePiece('workspace-papers-animate', '#papers');
   const entryRoot = {inert:false, classList:{add() {}, remove() {}},
@@ -307,13 +298,13 @@ test('staged handoff holds the workspace at zero until the entry has left', asyn
     prepareWorkspace() { workspaceRoot.hidden = false; calls.push('prepare'); },
     hide() { calls.push('hide'); }});
   assert.equal(calls[0], 'prepare', 'the destination is prepared before any piece moves');
-  // All seven animations are scheduled up front. The workspace ones are delayed
-  // past the exit so their backwards fill pins them at opacity 0 until the cut,
-  // which means the workspace can never flash under the opaque entry.
+  // The shared field has its own overlay choreography; these five animations
+  // handle the independent entry pieces and workspace arrivals. Workspace
+  // backwards fill pins them at zero until the opaque entry cuts away.
   const scheduled = calls.filter(call => Array.isArray(call));
   assert.deepEqual(scheduled.map(call => call[0]),
-    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate', 'entry-search-animate',
-      'workspace-sidebar-animate', 'workspace-papers-animate', 'workspace-search-animate']);
+    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate', 'entry-submit-animate',
+      'workspace-sidebar-animate', 'workspace-papers-animate']);
   const workspaceCalls = scheduled.filter(call => call[0].startsWith('workspace'));
   assert.equal(workspaceCalls.every(call => call[2].delay > 0), true,
     'every workspace piece waits while the opaque entry is still up');
@@ -380,13 +371,14 @@ test('handoff choreographs the live entry pieces and the workspace build-up', as
     return element;
   };
   const entrySurface = pick(240, 100, 800, 700);
-  const entrySearch = pick(240, 300, 800, 44);
+  const entrySearch = pick(240, 300, 716, 44);
+  const entrySubmit = pick(964, 300, 84, 44);
   const entryTags = pick(240, 400, 800, 180);
   const entryHeading = pick(240, 140, 660, 100);
   const entryRoot = {
     style:{},
-    querySelector(selector) { return ({'.search-entry':entrySurface, '.entry-keyword-row':entrySearch,
-      '.entry-tags':entryTags, '.entry-heading':entryHeading})[selector] || null; },
+    querySelector(selector) { return ({'.search-entry':entrySurface, '[data-shared="search-field"]':entrySearch,
+      '.entry-submit':entrySubmit, '.entry-tags':entryTags, '.entry-heading':entryHeading})[selector] || null; },
     inert:false,
     classList:{add() {}, remove() {}},
     animate() { return {finished:Promise.resolve(), cancel() {}}; },
@@ -407,9 +399,11 @@ test('handoff choreographs the live entry pieces and the workspace build-up', as
   });
   assert.equal(prepares, 1, 'the rendered workspace is prepared before the animation');
   assert.equal(hides, 1);
-  // The keyword row docks at the topbar field's measured position, not a guess.
-  assert.equal(entrySearch.animateFrames.at(-1).transform, 'translate(32px, -287px) scale(0.7)');
-  assert.equal(entrySearch.animateOptions.delay, 40);
+  // Only the submit button leaves here; the field shell never animates on the
+  // live page and therefore cannot scale its input or drag the button along.
+  assert.equal(entrySearch.animateFrames, undefined);
+  assert.equal(entrySubmit.animateFrames.at(-1).transform, 'translateX(-24px)');
+  assert.equal(entrySubmit.animateOptions.delay, 10);
   // The heading and hint go first, so the flying field never crosses readable
   // text; the tag area slides left while fading.
   assert.equal(entryHeading.animateFrames[0].opacity, 1);

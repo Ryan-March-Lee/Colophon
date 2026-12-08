@@ -377,15 +377,39 @@ def check_transition_and_focus(page, controller):
     page.locator('#entryKeyword').fill('Alpha')
     page.evaluate('''() => {
       window.transitionSamples = [];
+      window.handoffStartedAt = performance.now();
+      window.handoffFocusedAt = null;
+      document.addEventListener('focusin', event => {
+        if (event.target.id === 'resultsTitle') window.handoffFocusedAt = performance.now();
+      });
       const original = Element.prototype.animate;
       Element.prototype.animate = function(...args) {
+        const animation = original.apply(this, args);
         const entry = document.querySelector('#searchEntry');
-        window.transitionSamples.push({
+        const overlay = document.querySelector('[data-shared-transition-layer]');
+        const sample = {
           id:this.id || this.className,
           entryInert:entry.inert,
           entryHidden:entry.hidden,
+          options:args[1] || {},
+          frames:args[0],
+        };
+        if (overlay?.contains(this)) Object.assign(sample, {
+          shared:true,
+          cloneText:this.textContent,
+          cloneControls:this.querySelectorAll('input,button,select,textarea,a,[tabindex]').length,
+          sourceVisibility:getComputedStyle(document.querySelector('#searchEntry [data-shared="search-field"]')).visibility,
+          targetVisibility:getComputedStyle(document.querySelector('.topbar [data-shared="search-field"]')).visibility,
+          targetValue:document.querySelector('#search').value,
+          targetFontSize:getComputedStyle(document.querySelector('#search')).fontSize,
+          targetHeight:getComputedStyle(document.querySelector('#search')).height,
+          valueFrames:(this.matches('.shared-field-value') ? this : this.querySelector('.shared-field-value'))
+            ?.getAnimations?.()[0]?.effect?.getKeyframes(),
+          topbarInert:document.querySelector('.topbar').hasAttribute('inert'),
+          overlayPointer:getComputedStyle(overlay).pointerEvents,
         });
-        return original.apply(this, args);
+        window.transitionSamples.push(sample);
+        return animation;
       };
     }''')
     page.locator('.entry-submit').click()
@@ -395,8 +419,47 @@ def check_transition_and_focus(page, controller):
     # handoff cannot be interrupted and no focus lands in a half-moved page.
     assert len(samples) > 0, samples
     assert all(sample['entryInert'] for sample in samples), samples
+    shared = [sample for sample in samples if sample.get('shared')]
+    fields = [sample for sample in shared if sample['id'] == 'search-field']
+    assert fields, shared
+    field = fields[0]
+    assert field['topbarInert'] is True, field
+    assert all(sample['topbarInert'] for sample in shared if sample.get('valueFrames')), shared
+    value_sample = next(sample for sample in shared if sample.get('valueFrames'))
+    value_last = value_sample['valueFrames'][-1]
+    assert value_last['fontSize'] == value_sample['targetFontSize'], value_sample
+    assert value_last['height'] == value_sample['targetHeight'], value_sample
+    assert field['id'] == 'search-field', field
+    assert field['cloneControls'] == 0 and 'Alpha' in field['cloneText'], field
+    assert field['sourceVisibility'] == field['targetVisibility'] == 'hidden', field
+    assert field['targetValue'] == 'Alpha' and field['overlayPointer'] == 'none', field
+    assert field['options']['duration'] == 280, field
+    assert [frame['width'] for frame in field['frames']][-1].endswith('px'), field
+    assert all('scale' not in frame['transform'] for frame in field['frames']), field
+    assert page.locator('#searchEntry [data-shared="search-field"]').count() == 0
+    expect(page.locator('#search')).to_have_value('Alpha')
+    # All spatial motion fits the 250–350ms budget; focus follows the handoff.
+    latest = max(sample['options'].get('delay', 0) + sample['options'].get('duration', 0) for sample in samples)
+    assert 250 <= latest <= 350, latest
     assert page.evaluate("document.querySelector('#searchEntry').inert") is False
     assert page.locator('#searchEntry').is_hidden()
+    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
+
+    # Cancelling the overlay still completes the real workspace handoff and
+    # restores both real fields, inert state and result-title focus.
+    controller['restart']()
+    page.goto('/')
+    ready(page)
+    page.evaluate("async () => { window.sharedLayer = await import('/static/ui/shared-transition.mjs'); }")
+    page.locator('#entryKeyword').fill('Alpha')
+    page.locator('.entry-submit').click()
+    page.evaluate('window.sharedLayer.finishSharedTransition()')
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
+    expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
+    expect(page.locator('#search')).to_have_value('Alpha')
+    assert page.evaluate("document.querySelector('#app').inert") is False
 
     # The entry surface stays fully opaque while its pieces leave, so the
     # rendered workspace behind it can never show through and double-expose.
@@ -459,10 +522,10 @@ def check_transition_and_focus(page, controller):
         reduced.locator('.entry-submit').click()
         expect(reduced.locator('#resultsTitle')).to_be_focused()
         samples = reduced.evaluate('window.transitionSamples')
-        assert len(samples) == 2 and samples[0]['id'].startswith('search-entry') and samples[1]['id'] == 'app', samples
-        assert all('transform' not in frame for sample in samples for frame in sample['frames']), samples
-        assert samples[0]['options']['duration'] == 90, samples
-        assert samples[1]['options']['delay'] == 90, samples
+        assert samples == [], samples
+        expect(reduced.locator('[data-shared-transition-layer]')).to_have_count(0)
+        expect(reduced.locator('.topbar [data-shared="search-field"]')).to_be_visible()
+        assert reduced.evaluate("document.querySelector('#app').inert") is False
     finally:
         controller.close()
 
@@ -498,7 +561,7 @@ def check_resources(page, resources):
     for path in ('features/search/entry.mjs', 'features/search/entry-state.mjs', 'features/search/entry.css',
                  'features/search/workspace.mjs', 'ui/search-field.mjs', 'ui/search-field.css',
                  'ui/tag-option.mjs', 'ui/tag-option.css', 'ui/tag-chip.mjs', 'ui/tag-chip.css',
-                 'ui/group-card.mjs', 'ui/group-card.css'):
+                 'ui/group-card.mjs', 'ui/group-card.css', 'ui/shared-transition.mjs'):
         assert path in resources, path
         status, mime = resources[path]
         assert status == 200, (path, status)

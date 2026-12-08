@@ -11,6 +11,9 @@
 /* Keep the topbar column reserved so the actions do not jump between the
    entry snapshot and the workspace snapshot; the field itself is invisible. */
 :root[data-entry-active="true"] .topbar .search { visibility:hidden; }
+/* During the handoff the hidden workspace is rendered and its field must be
+   measurable; the shared layer immediately hides both real field shells. */
+:root[data-entry-active="true"] .topbar.entry-transition-target .search { visibility:visible; }
 
 .search-entry {
   width:min(960px, 100%);

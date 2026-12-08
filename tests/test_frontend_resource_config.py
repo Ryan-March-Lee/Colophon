@@ -30,7 +30,7 @@ class FrontendResourceConfigTests(unittest.TestCase):
     def test_entry_resources_are_document_relative_and_exist(self):
         parser = ResourceReferences()
         parser.feed((WEB / "index.html").read_text(encoding="utf-8"))
-        self.assertEqual(len(parser.urls), 14)
+        self.assertEqual(len(parser.urls), 18)
         for url in parser.urls:
             with self.subTest(url=url):
                 self.assertTrue(url.startswith("./static/"), url)

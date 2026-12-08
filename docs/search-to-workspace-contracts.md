@@ -1,8 +1,8 @@
 # 检索起点页 → 文献工作区：共享组件与身份契约
 
 > 日期：2026-12-08  
-> 阶段：0.2（2026-12-08 同步阶段 1 实现）
-> 状态：实施契约，阶段 1–4 按此实现。SearchField、TagOption、TagChip 与 GroupCard 已抽取并接入两页；转场层尚未实现。
+> 阶段：0.2（2026-12-08 同步阶段 3 实现）
+> 状态：实施契约，阶段 1–4 按此实现。SearchField、TagOption、TagChip 与 GroupCard 已抽取并接入两页；阶段 3 的共享转场层、测量工具与起点页搜索字段交接已完成。
 
 ## 1. 总原则
 
@@ -228,7 +228,7 @@ GroupCard({
 - GroupCard 外框克隆；内部文字单独淡入淡出，不随外框缩放。
 - TagOption / TagChip 的纯展示外壳副本；计数与状态内容在落地后显示。
 
-动画副本的构造规则（阶段 3–4 实现前必须满足）：
+动画副本的构造规则（阶段 3 已实现，阶段 4 继续遵守）：
 
 1. 不复制真实 DOM 节点本身；只创建 `div` / `span` 展示副本，复制必要的计算样式或使用共享 CSS。当前 `TagChip` 是 `button`，其副本同样必须转换为非交互展示节点。
 2. 副本不保留 `id`、`name`、`data-act`、事件监听、表单值、`tabindex` 或表单关联；不能出现重复 ID，不能进入 Tab 顺序。
@@ -242,9 +242,13 @@ GroupCard({
 - 提交按钮、排除按钮、展开按钮、标签计数、组脚、文献列表、标题、说明文字。
 - 依赖页面专属选择器的样式；克隆复制必要计算样式或使用共享 CSS。
 - 在 reduced-motion 下创建位移/缩放动画。
-- reduced-motion 的**重构目标**是直接切换，无位移动画；阶段 0 基线中的 90ms + 110ms 淡化是当前事实，不代表目标。
+- reduced-motion 直接切换，不创建位移动画或覆盖层；阶段 0 基线中的 90ms + 110ms 淡化仅为历史实现。
 
 覆盖层固定定位、`pointer-events:none`、`aria-hidden="true"`，不参与 Tab 顺序。动画结束、取消、异常与重复提交都必须清理克隆、内联样式和 `inert`。
+
+共享层返回 `{status, reason, paired, animated, reducedMotion}`：`completed` 表示完成，`cancelled` 表示外部取消，`skipped` 表示没有有效配对或已有不同请求，`failed` 表示构造、动画或焦点交接失败。相同根节点与选择器的重复调用共享当前 promise；不同请求返回 `skipped / transition-active`，不排队、不互相覆盖。reduced-motion 不创建覆盖层或位移动画，焦点交接不得破坏调用方原有的 `inert` 状态。
+
+可见性以元素矩形与视口、祖先裁剪区域的交集为准，同时检查祖先的 `display`、`visibility`、`opacity` 与 `content-visibility`。字段飞行按源、目标计算样式插值字号、高度、内边距与圆角，快捷键提示单独交叉淡化；长关键词复制源输入框的横向滚动位置，落地后由真实输入框接管。
 
 ## 9. 归属速查
 
