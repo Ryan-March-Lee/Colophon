@@ -32,7 +32,7 @@ Key 保存在本地书库的 `library.db` 中，请勿分享该文件或整个�
 
 ## 从源码运行
 
-使用 conda，环境名 `colophon`。普通源码运行和桌面模式只需要 Python 依赖；只有前后端分离开发、静态构建或 API 类型检查需要 Node.js（CI 使用 Node 22）：
+使用 conda，环境名 `colophon`。普通源码运行和桌面模式只需要 Python 依赖；只有前后端分离开发、静态构建或 API 类型检查需要 Node.js（发布构建使用 Node 22）：
 
 ```powershell
 conda create -n colophon python=3.11 -y
@@ -58,7 +58,7 @@ python run.py --browser  # 浏览器模式，方便开 DevTools
 
 ### 前后端分离开发
 
-只修改前端时，可以保留 FastAPI，改用独立开发服务器提供页面和静态资源。需要 Node.js（CI 使用 Node 22），不需要安装额外服务器依赖：
+只修改前端时，可以保留 FastAPI，改用独立开发服务器提供页面和静态资源。需要 Node.js（发布构建使用 Node 22），不需要安装额外服务器依赖：
 
 ```powershell
 # 终端 1：启动 API；修改前端无需重启此进程
@@ -173,7 +173,7 @@ python scripts/generate_api_types.py --check
 - 后端 JSON 响应模型启用严格类型校验，已知字段不会把字符串数值等错误类型静默转换为合法响应；动态扩展字段仍按既有策略保留。
 - `web/api/generated/revision.mjs`：由后端 `app.API_REVISION` 生成的前端预期 revision；浏览器启动时与 `/api/health` 精确匹配，不匹配或健康字段无效时停止业务启动并显示重试入口。
 - 三个文件均纳入版本控制，**不要手工编辑**；评审接口变更时应同时评审生成文件的差异。
-- 生成脚本只使用 Python 标准库，并在临时书库中加载应用，不读取或修改用户书库。`--check` 用于 CI、发布构建或提交前检查产物是否已同步，过期时返回非零退出码。
+- 生成脚本只使用 Python 标准库，并在临时书库中加载应用，不读取或修改用户书库。`--check` 用于发布构建或提交前检查产物是否已同步，过期时返回非零退出码。
 
 ## 项目结构
 
