@@ -7,10 +7,10 @@
 - [x] 阶段 2：分组卡片化并完成两页适配
 - [x] 阶段 3：建立共享元素转场层，先完成搜索框交接
 - [x] 阶段 4：完成分组卡片与已选标签的位置延续
-- [ ] 阶段 5：补齐回归测试、文档与发布验收
+- [x] 阶段 5：补齐回归测试、文档与发布验收
 
 > 日期：2026-12-08
-> 状态：阶段 0–4 已完成；阶段 5 待实施
+> 状态：阶段 0–5 已完成，发布验收通过
 > 目标：将检索起点页到文献结果工作区的转场，从“视觉上相似的动画”重构为“共享组件、稳定身份、可测量位置延续”的交互。
 > 工作量单位：人日；单个步骤控制在 0.5–1.5 人日，可独立提交和回归。
 
@@ -602,7 +602,7 @@ finishSharedTransition()
 - reduced-motion 下无缩放、平移和视差。
 - WebView2 中动画完成状态与浏览器一致。
 
-> 已完成（2026-12-08）：新增 `tests/phase5_workspace_acceptance.py`，在真实起点页提交链路中覆盖两页卡片与搜索字段的 1440/960/620/320px、浅色/深色、普通动画与 reduced-motion 共 16 个组合。脚本冻结 WAAPI 首帧核对共享层颜色；深色下断言覆盖层不使用浅色卡片背景；断言 960px 及以下关闭抽屉不生成跨屏分组克隆；reduced-motion 下不调用 `Element.animate`、不创建覆盖层、无残留动画且焦点落到 `#resultsTitle`。Edge/Chromium（Edg/158.0.4370.45）与真实 WebView2 Runtime（Edg/158.0.4370.61，隔离 pywebview EdgeChromium 宿主）均全部通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。本机未安装 Colophon.exe，因此 WebView2 验收验证的是同一前端与真实 Runtime，不冒充已安装桌面包的端到端验收。Phase 7、Node 245 项、Python 190 项与静态构建 check 通过；Phase 6 独立运行仍在“消费启动入口后重载，`#app` 保持 hidden”的阅读器用例失败，未在 5.1 范围内改动该流程。
+> 已完成（2026-12-08）：新增 `tests/phase5_workspace_acceptance.py`，在真实起点页提交链路中覆盖两页卡片与搜索字段的 1440/960/620/320px、浅色/深色、普通动画与 reduced-motion 共 16 个组合。脚本冻结 WAAPI 首帧核对共享层颜色；深色下断言覆盖层不使用浅色卡片背景；断言 960px 及以下关闭抽屉不生成跨屏分组克隆；reduced-motion 下不调用 `Element.animate`、不创建覆盖层、无残留动画且焦点落到 `#resultsTitle`。Edge/Chromium（Edg/158.0.4370.45）与真实 WebView2 Runtime（Edg/158.0.4370.61，隔离 pywebview EdgeChromium 宿主）均全部通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。本机未安装 Colophon.exe，因此 WebView2 验收验证的是同一前端与真实 Runtime，不冒充已安装桌面包的端到端验收。Phase 7、Node 252 项、Python 190 项与静态构建 check 通过；Phase 6 独立运行发现的“消费启动入口后重载，`#app` 保持 hidden”问题已在 5.3 修复，并补充页面可见性断言后重跑通过。
 
 ### 5.2 补齐自动化测试与异常路径
 
@@ -655,6 +655,8 @@ finishSharedTransition()
 - 无孤立的选择器和重复搜索框样式。
 - `npm run check:api`、`npm run build:web`、`npm run check:web` 通过。
 - 现有 Python、Node、Playwright 回归通过。
+
+> 已完成（2026-12-08）：`docs/retrieval-model.md` 同步字段、分组卡片与已选标签的稳定 ID 配对、280/320ms 时序、6+1/8 转场预算、窄屏回退和中断清理约定；`docs/ui-inventory.md` 更新 `SearchField`、`TagOption`、`TagChip`、`GroupCard`、`SharedTransitionLayer` 清单及实际断点。清理 `web/styles/base.css` 中 2 项重复字段默认值、1 组被组件样式完整覆盖的分组外壳规则，以及 `.count b`、`.paper-meta .tag`、`.paper-meta-more .tag` 3 处无引用旧列表样式；未改动仍有引用的高级筛选、阅读器与标签样式。发布回归修复已消费启动资格后刷新 `#app` 仍隐藏的问题，并修正 Phase 2 过时的 transfer 模块清单。`npm.cmd run check:api`、`npm.cmd run build:web`、`npm.cmd run check:web` 通过（88 个静态文件）；Node 252 项、Python 190 项、独立 Chromium 共享层/分组/标签回归、Phase 2–7 Edge/Chromium 浏览器回归全部通过。最终 CSS 清理后，Edge/Chromium 与隔离 WebView2 Runtime 的 16 组响应式/主题/reduced-motion 验收均再次通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。未修改 API revision；未安装 Colophon.exe，WebView2 结果仍代表同一前端与真实 Runtime，不冒充已安装桌面包验收。
 
 ---
 
