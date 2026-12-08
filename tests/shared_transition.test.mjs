@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {captureSharedRects, pairSharedElements} from '../web/ui/shared-transition.mjs';
+import {captureSharedRects, pairSharedElements, pairGroupTransitions, pairTagTransitions,
+  MAX_REGULAR_GROUP_TRANSITIONS, MAX_SELECTED_TAG_TRANSITIONS} from '../web/ui/shared-transition.mjs';
+import {GROUP_PREVIEW_LIMIT} from '../web/ui/group-card.mjs';
 
 class FakeElement {
-  constructor({type, id = null, rect = {x:10, y:20, width:100, height:40}, visible = true, display = 'block', style = ''} = {}) {
+  constructor({type, id = null, variant = null, rect = {x:10, y:20, width:100, height:40}, visible = true, display = 'block', style = ''} = {}) {
     this.attributes = new Map([['data-shared', type]]);
     if (id !== null) this.attributes.set('data-shared-id', id);
+    if (variant !== null) this.attributes.set('data-variant', variant);
     this.rect = rect;
     this.display = display;
     this.visibility = visible ? 'visible' : 'hidden';
@@ -35,6 +38,9 @@ class FakeRoot {
   querySelectorAll(selector) {
     if (selector === '[data-shared]') return this.elements;
     const match = selector.match(/^\[data-shared="([^"]+)"\]$/);
+    const chipMatch = selector.match(/^\[data-shared="([^"]+)"\]\[data-variant="([^"]+)"\]$/);
+    if (chipMatch) return this.elements.filter(element => element.getAttribute('data-shared') === chipMatch[1] &&
+      element.getAttribute('data-variant') === chipMatch[2]);
     return match ? this.elements.filter(element => element.getAttribute('data-shared') === match[1]) : [];
   }
 }
@@ -66,6 +72,48 @@ test('pairing uses stable identity rather than names or order', () => {
   assert.equal(pairs[0].target, a2);
   assert.equal(pairs[0].sourceRect.x, 10);
   assert.equal(pairs[0].targetRect.x, 200);
+});
+
+test('the workspace preview and group handoff budget share one limit', () => {
+  assert.equal(MAX_REGULAR_GROUP_TRANSITIONS, GROUP_PREVIEW_LIMIT);
+});
+
+test('group pairing caps regular cards, allows one unfiled extra, and does not spend budget on absent or hidden targets', () => {
+  const ids = ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', 'g6', '@unfiled'];
+  const sources = ids.map((id, index) => new FakeElement({type:'tag-group', id, rect:rect(index * 120, 0)}));
+  const targets = [...sources].reverse().map(source => new FakeElement({
+    type:'tag-group', id:source.getAttribute('data-shared-id'), rect:rect(600, 300),
+  }));
+  const pairs = pairGroupTransitions(captureSharedRects(new FakeRoot(sources)), captureSharedRects(new FakeRoot(targets)),
+    {extraIds:['@unfiled']});
+  assert.deepEqual(pairs.map(pair => pair.id), ['g0', 'g1', 'g2', 'g3', 'g4', 'g5', '@unfiled']);
+  assert.equal(pairs[0].source, sources[0]);
+  assert.equal(pairs[0].target, targets.at(-1));
+  assert.equal(pairs[0].visible, true);
+  assert.equal(pairs[0].sourceVisible, true);
+  assert.equal(pairs[0].targetVisible, true);
+
+  const withoutTargets = targets.filter(target => !['g0', 'g5'].includes(target.getAttribute('data-shared-id')));
+  withoutTargets.find(target => target.getAttribute('data-shared-id') === 'g1').visibility = 'hidden';
+  const refilled = pairGroupTransitions(captureSharedRects(new FakeRoot(sources)), captureSharedRects(new FakeRoot(withoutTargets)),
+    {extraIds:['@unfiled']});
+  assert.deepEqual(refilled.map(pair => pair.id), ['g2', 'g3', 'g4', 'g6', '@unfiled']);
+});
+
+test('selected tag pairing uses stable IDs, skips unavailable targets and caps the fixed timeline', () => {
+  const ids = Array.from({length:MAX_SELECTED_TAG_TRANSITIONS + 4}, (_, index) => 'tag-' + index);
+  const sources = ids.map((id, index) => new FakeElement({type:'tag', id, rect:rect(index * 50, 0, 40, 24)}));
+  const targets = [...sources].reverse().map(source => new FakeElement({
+    type:'tag', id:source.getAttribute('data-shared-id'), rect:rect(300, 100, 120, 30),
+  }));
+  const unavailable = targets.filter(target => !['tag-0', 'tag-1', 'tag-9'].includes(target.getAttribute('data-shared-id')));
+  unavailable.find(target => target.getAttribute('data-shared-id') === 'tag-2').visibility = 'hidden';
+  const pairs = pairTagTransitions(captureSharedRects(new FakeRoot(sources)), captureSharedRects(new FakeRoot(unavailable)));
+  assert.equal(pairs.length, MAX_SELECTED_TAG_TRANSITIONS);
+  assert.deepEqual(pairs.map(pair => pair.id), ids.filter(id => !['tag-0', 'tag-1', 'tag-2', 'tag-9'].includes(id))
+    .slice(0, MAX_SELECTED_TAG_TRANSITIONS));
+  assert.equal(pairs[0].target.getAttribute('data-shared-id'), 'tag-3');
+  assert.ok(pairs.every(pair => pair.sourceRect.width === 40 && pair.targetRect.width === 120));
 });
 
 test('search-field is an ID-less singleton and duplicates never fall back to order', () => {

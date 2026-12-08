@@ -56,8 +56,18 @@ const tagLibrary = createTagLibrary({library});
 const search = createSearchModel({library});
 const focusWorkspaceTitle = () => entry.isActive() ? entry.focusTitle() : searchWorkspace.focusWorkspaceTitle();
 const renderReader = () => { if (reader.isOpen()) reader.renderSidebar(); };
+let workspaceRefreshPending = false;
 const {refresh:refreshPapers} = createLibrarySync({library, notice:syncNotice, notify,
-  onRefresh() { updateResults(); renderReader(); },
+  onRefresh() {
+    // A background read must not re-render the destination while its measured
+    // GroupCards are crossing views. Flush once the handoff has completed.
+    if (entry.isTransitioning()) {
+      workspaceRefreshPending = true;
+      return;
+    }
+    updateResults();
+    renderReader();
+  },
   restoreFocus() {
     if (dialog.isOpen()) return;
     if (reader.isOpen()) reader.focusBody();
@@ -220,8 +230,20 @@ const entry = createSearchEntry({root:$('#searchEntry'), library, escapeHTML, ho
   onReconnect:boot,
   onSubmit(payload) { enterWorkspace({payload}); },
   onOrganize() { enterWorkspace({organize:true}); },
-  async onTransitionComplete() { void restoreWorkspaceAI(); },
+  async onTransitionComplete() {
+    if (workspaceRefreshPending) {
+      workspaceRefreshPending = false;
+      updateResults({force:true});
+      renderReader();
+    }
+    void restoreWorkspaceAI();
+  },
   beforeTransition() { dialog.lockWorkspace(true); },
+  onWorkspacePrepared(ids) {
+    // Expansion happened before rendering; only now is #app visible enough to
+    // scroll the first selected destination into the measurable viewport.
+    if(ids?.[0]) searchWorkspace.scrollTagIntoView(ids[0]);
+  },
   afterTransition() { dialog.lockWorkspace(false); },
   onError(error) { console.error('Colophon workspace handoff failed.', error); notify('进入工作区失败，请重试'); },
   onActiveChange(active) {
@@ -243,6 +265,7 @@ function consumeStartup() {
 function enterWorkspace({payload, organize = false} = {}) {
   try {
     if (payload && !search.applyStartSearch(payload)) throw new Error('Empty or stale entry submission');
+    if (payload) searchWorkspace.revealTags([...payload.tagIds, ...payload.excludeTagIds]);
     if (payload && searchWorkspace.isOrganizing()) searchWorkspace.applyWorkspaceFromLocation(false);
     if (organize) searchWorkspace.openOrganize();
     consumeStartup();

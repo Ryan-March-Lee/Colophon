@@ -4,7 +4,10 @@ import {createEntryState, resolveInitialDestination, validTagIds} from './entry-
 import {renderSearchField} from '../../ui/search-field.mjs';
 import {renderGroupCard} from '../../ui/group-card.mjs';
 import {renderTagChip} from '../../ui/tag-chip.mjs';
-import {startSharedTransition, finishSharedTransition} from '../../ui/shared-transition.mjs';
+import {
+  startSharedTransition, finishSharedTransition, captureSharedRects, pairGroupTransitions, pairTagTransitions,
+  GROUP_CARD_SELECTOR, TAG_SELECTOR, TAG_CHIP_SELECTOR,
+} from '../../ui/shared-transition.mjs';
 
 const MODE_COPY = {
   incompatible:{eyebrow:'版本不匹配', title:'本地服务版本与页面不匹配', description:'请重启 Colophon 或刷新页面后重试。'},
@@ -40,7 +43,8 @@ export function filterEntryTags(groups, query) {
 // The handoff is choreographed on the live DOM rather than on View Transition
 // snapshots: snapshots put the whole entry and the whole workspace on screen at
 // the same time, which double-exposes text and blurs the motion. Only a
-// display-only field clone crosses views; the real forms keep their identities.
+// display-only field and GroupCard shells cross views; the real forms and cards
+// keep their identities.
 function transitionPieces(entryRoot, viewDocument) {
   const find = (root, selector) => {
     try { return root?.querySelector?.(selector) || null; } catch (error) { return null; }
@@ -51,6 +55,7 @@ function transitionPieces(entryRoot, viewDocument) {
     entrySubmit:find(entryRoot, '.entry-submit'),
     entryHint:find(entryRoot, '#entryKeywordHint'),
     entryTags:find(entryRoot, '.entry-tags'),
+    entryTray:find(entryRoot, '#entryTray'),
     entryHeading:find(entryRoot, '.entry-heading'),
     entryActions:find(entryRoot, '.entry-guidance-actions'),
     workspaceSearch:find(viewDocument, '.topbar .search'),
@@ -147,13 +152,29 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
   if (pieces.entrySearch && pieces.workspaceSearch) topbarRoot?.classList?.add('entry-transition-target');
   const hasSharedField = Boolean(pieces.entrySearch && pieces.workspaceSearch);
   let fieldHandoff = null;
+  let groupTransition = [];
+  let tagTransition = [];
   let animations = [];
   let switched = false;
   let prepared = false;
+  // Group identities and geometry must come from the painted entry before the
+  // workspace's synchronous render replaces the destination. Reduced motion does
+  // not need measurements and must not touch the hidden workspace.
+  const sourceGroups = reducedMotion ? [] : captureSharedRects(entryRoot, GROUP_CARD_SELECTOR);
+  // Capture only the tray's visible chips. TagOptions elsewhere on the entry
+  // share the same stable IDs but are not selected-tag transition sources.
+  const sourceTags = reducedMotion || !pieces.entryTray ? [] : captureSharedRects(pieces.entryTray, TAG_CHIP_SELECTOR);
   const showWorkspace = () => {
     if (prepared) return;
     prepared = true;
     prepareWorkspace?.();
+    if (sourceGroups.length) {
+      groupTransition = pairGroupTransitions(sourceGroups,
+        captureSharedRects(workspaceRoot, GROUP_CARD_SELECTOR), {extraIds:[UNFILED]});
+    }
+    if (sourceTags.length) {
+      tagTransition = pairTagTransitions(sourceTags, captureSharedRects(workspaceRoot, TAG_SELECTOR));
+    }
   };
   const finish = () => {
     if (switched) return;
@@ -166,13 +187,13 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
     // the search row alone would hard-cut the import / organize guidance pages.
     if (typeof pieces.entrySurface?.animate !== 'function') {
       finish();
-      return;
+      return {groupTransition, tagTransition};
     }
     // Reduced motion is a direct handoff. The destination is already rendered;
     // remove the entry and restore interactivity before the caller moves focus.
     if (reducedMotion) {
       finish();
-      return;
+      return {groupTransition, tagTransition};
     }
     // Beat 1: every visible entry piece leaves; the surface stays fully opaque,
     // so the workspace behind can never show through. The cut is driven by the
@@ -185,7 +206,7 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
       // The topbar is a sibling of #app, not a descendant. Measure inside the
       // topbar while transitionEntryToWorkspace keeps the whole #app inert.
       fieldHandoff = startSharedTransition({sourceRoot:entryRoot, targetRoot:topbarRoot || workspaceRoot,
-        duration:FIELD_MS, reducedMotion:false, focusTarget:null});
+        duration:FIELD_MS, reducedMotion:false, focusTarget:null, groupPairs:groupTransition, tagPairs:tagTransition});
     }
     const exit = exitChoreography(pieces);
     const enter = enterChoreography(pieces);
@@ -209,6 +230,7 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
     topbarRoot?.classList?.remove('entry-transition-target');
     entryRoot.inert = workspaceRoot.inert = false;
   }
+  return {groupTransition, tagTransition};
 }
 
 export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
@@ -221,6 +243,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   let limit = PAGE_SIZE;
   let submitting = false;
   let transitioning = false;
+  let refreshPending = false;
   let destination = {};
 
   const tagGroups = () => filterEntryTags(data.groups, filter);
@@ -379,6 +402,12 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
 
   function refresh() {
     if (!active) return;
+    // Library reads can settle while the entry cards are being handed off. Do
+    // not replace the captured source nodes until the transition has settled.
+    if (transitioning) {
+      refreshPending = true;
+      return;
+    }
     const papers = library.getPapers();
     const tagged = entryTagData(library.getTagTree(), papers);
     data = tagged;
@@ -446,6 +475,8 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       await transitionEntryToWorkspace({entryRoot:root, workspaceRoot, hide, viewDocument,
         prepareWorkspace() {
           if (workspaceRoot) workspaceRoot.hidden = false;
+          const selected = draft.get();
+          hooks.onWorkspacePrepared?.([...selected.tagIds, ...selected.excludeTagIds]);
         },
         // matchMedia lives on Window, not Document; reading it off the document
         // silently made reduced-motion never apply.
@@ -467,6 +498,10 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       root.inert = false;
       submitting = false;
       transitioning = false;
+      if (refreshPending) {
+        refreshPending = false;
+        if (active) refresh();
+      }
       updateSubmit();
     }
   }

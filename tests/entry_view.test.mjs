@@ -172,6 +172,35 @@ test('submission renders before handoff, then focuses the results title after re
   assert.equal(titles['#resultsTitle'].focused, true);
 });
 
+test('library refreshes never redraw the source during a successful handoff', async t => {
+  let reads = 0;
+  const {entry, listeners} = controllerHarness(t, {
+    library:{getPapers() { reads++; return papers; }},
+    hooks:{onSubmit() { listeners.get('library')(); assert.equal(reads, 0); }},
+  });
+  entry.show({online:true});
+  reads = 0;
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  assert.equal(await entry.submit(), true);
+  assert.equal(reads, 0, 'a successful handoff never redraws the source');
+  assert.equal(entry.isTransitioning(), false);
+});
+
+test('a deferred library refresh flushes when a failed handoff keeps the entry active', async t => {
+  let reads = 0;
+  let failing;
+  failing = controllerHarness(t, {
+    library:{getPapers() { reads++; return papers; }},
+    hooks:{onSubmit() { failing.listeners.get('library')(); throw new Error('render failed'); }},
+  });
+  failing.entry.show({online:true});
+  reads = 0;
+  failing.listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  assert.equal(await failing.entry.submit(), false);
+  assert.ok(reads > 0, 'the deferred refresh runs when a failed commit keeps the entry visible');
+  assert.equal(failing.entry.isTransitioning(), false);
+});
+
 test('reduced motion is read from the window, not the document', async t => {
   const {entry, listeners, titles} = controllerHarness(t, {reducedMotion:true});
   entry.show({online:true});
@@ -181,6 +210,90 @@ test('reduced motion is read from the window, not the document', async t => {
   // is focused without waiting for any animation.
   assert.equal(titles['#resultsTitle'].focused, true);
   assert.equal(entry.isActive(), false);
+});
+
+test('entry captures visible groups before workspace rendering and pairs them by identity afterwards', async () => {
+  const calls = [];
+  const makeGroup = (id, x) => ({
+    isConnected:true,
+    ownerDocument:{defaultView:{innerWidth:1200, innerHeight:800, getComputedStyle:() => ({display:'block', visibility:'visible'})}},
+    getAttribute:name => name === 'data-shared' ? 'tag-group' : name === 'data-shared-id' ? id : null,
+    getClientRects:() => [{}],
+    getBoundingClientRect:() => ({x, y:200, width:240, height:80, left:x, top:200, right:x + 240, bottom:280}),
+    closest:() => null,
+  });
+  const source = [makeGroup('a', 300), makeGroup('b', 560)];
+  const target = [makeGroup('b', 16), makeGroup('a', 16)];
+  let targets = [];
+  const entryRoot = {
+    inert:false,
+    classList:{add() {}, remove() {}},
+    querySelector:() => null,
+    querySelectorAll(selector) { calls.push(['source', selector]); return source; },
+    animate() { return {finished:Promise.resolve(), cancel() {}}; },
+  };
+  const workspaceRoot = {
+    inert:false,
+    classList:{add() {}, remove() {}},
+    querySelectorAll(selector) {
+      calls.push(['target', selector]);
+      assert.deepEqual(source.map(group => group.getBoundingClientRect().x), [300, 560], 'source capture survives rendering');
+      return targets;
+    },
+  };
+  const result = await transitionEntryToWorkspace({entryRoot, workspaceRoot,
+    viewDocument:{querySelector:() => null},
+    prepareWorkspace() { calls.push('prepare'); targets = target; },
+    hide() { calls.push('hide'); },
+  });
+  assert.deepEqual(calls.map(call => Array.isArray(call) ? call[0] : call),
+    ['source', 'prepare', 'target', 'hide']);
+  assert.deepEqual(result.groupTransition.map(pair => pair.id), ['a', 'b']);
+  assert.equal(result.groupTransition[0].sourceRect.x, 300);
+  assert.equal(result.groupTransition[0].targetRect.x, 16);
+  assert.equal(result.groupTransition[1].target.getBoundingClientRect().y, 200);
+  assert.equal(result.groupTransition.every(pair => pair.visible), true);
+});
+
+test('entry captures only visible tray chips and pairs selected tags after workspace rendering', async () => {
+  const calls = [];
+  const view = {innerWidth:1200, innerHeight:800, getComputedStyle:() => ({display:'block', visibility:'visible'})};
+  const makeTag = (id, variant, x) => ({
+    isConnected:true, ownerDocument:{defaultView:view},
+    getAttribute:name => ({'data-shared':'tag', 'data-shared-id':id, 'data-variant':variant})[name] || null,
+    getClientRects:() => [{}],
+    getBoundingClientRect:() => ({x, y:200, width:80, height:24, left:x, top:200, right:x + 80, bottom:224}),
+    closest:() => null,
+  });
+  const included = makeTag('included', 'chip', 300);
+  const excluded = makeTag('excluded', 'chip', 400);
+  const notInTray = makeTag('option-only', 'wide', 500);
+  const tray = {ownerDocument:{defaultView:view}, querySelectorAll(selector) {
+    calls.push(['source-tags', selector]);
+    return [included, excluded, notInTray].filter(tag => selector === '[data-shared="tag"][data-variant="chip"]');
+  }};
+  let targets = [];
+  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
+    querySelector:selector => selector === '#entryTray' ? tray : null,
+    querySelectorAll() { return []; },
+    animate() { return {finished:Promise.resolve(), cancel() {}}; }};
+  const workspaceRoot = {inert:false, classList:{add() {}, remove() {}}, querySelectorAll(selector) {
+    calls.push(['target-tags', selector]);
+    return targets;
+  }};
+  const result = await transitionEntryToWorkspace({entryRoot, workspaceRoot,
+    viewDocument:{querySelector:() => null},
+    prepareWorkspace() {
+      calls.push('prepare');
+      targets = [makeTag('excluded', 'compact', 20), makeTag('included', 'compact', 20)];
+    },
+    hide() { calls.push('hide'); },
+  });
+  assert.deepEqual(calls, [['source-tags', '[data-shared="tag"][data-variant="chip"]'],
+    'prepare', ['target-tags', '[data-shared="tag"]'], 'hide']);
+  assert.deepEqual(result.tagTransition.map(pair => pair.id), ['included', 'excluded']);
+  assert.equal(result.tagTransition[0].source, included);
+  assert.equal(result.tagTransition[1].target.getAttribute('data-variant'), 'compact');
 });
 
 test('reduced motion switches directly without scheduling animations', async () => {

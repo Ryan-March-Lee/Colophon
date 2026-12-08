@@ -2,6 +2,9 @@ import {escapeHTML} from './dom.mjs';
 import {UNFILED} from '../retrieval.mjs';
 import {renderTagOption} from './tag-option.mjs';
 
+// The workspace preview and the handoff budget share one source of truth.
+export const GROUP_PREVIEW_LIMIT = 6;
+
 // Presentation only. Adapters resolve colors, counts and selection before
 // rendering; the card owns only layout, visibility and shared identity.
 export function renderGroupCard({

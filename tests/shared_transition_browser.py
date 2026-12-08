@@ -210,6 +210,289 @@ def check_layer(page, base_url):
     print('Shared transition: measurement, pairing, inert overlay, cancellation, reduced motion and cleanup passed')
 
 
+def check_group_capture(page, base_url):
+    page.goto(base_url + '/ui/shared-transition.mjs')
+    page.set_content('''<!doctype html><html><head><style>
+        body { margin:0; font:14px sans-serif; }
+        #source, #target { position:fixed; top:20px; left:20px; width:240px; height:160px; overflow:auto; }
+        #target { left:400px; }
+        .group-card { height:60px; margin-bottom:12px; background:#fff; }
+        #target .group-card { width:200px; }
+        .spacer { height:140px; }
+      </style></head><body><div id="source"></div><div id="target"></div></body>''')
+    result = page.evaluate('''async () => {
+        const transition = await import('/ui/shared-transition.mjs');
+        const source = document.querySelector('#source');
+        const target = document.querySelector('#target');
+        const ids = ['g0','g1','g2','g3','g4','g5','g6','@unfiled'];
+        source.innerHTML = ids.map((id, index) => `<section class="group-card" data-shared="tag-group" data-shared-id="${id}"${index === 1 ? ' style="margin-top:100px"' : ''}>${id}</section>`).join('');
+        // Reordered targets; g2 and later source cards are below the source clip.
+        target.innerHTML = ['@unfiled','g0','g1',...ids.slice(2)].map(id =>
+            `<section class="group-card" data-shared="tag-group" data-shared-id="${id}">${id}</section>`).join('');
+        sourceCaptures = transition.captureSharedRects(source, transition.GROUP_CARD_SELECTOR);
+        targetCaptures = transition.captureSharedRects(target, transition.GROUP_CARD_SELECTOR);
+        const pairs = transition.pairGroupTransitions(sourceCaptures, targetCaptures, {extraIds:['@unfiled']});
+        const snapshot = pairs.map(pair => ({id:pair.id, sourceX:pair.sourceRect.x, targetX:pair.targetRect.x,
+            visible:pair.visible, targetText:pair.target.textContent}));
+        return {pairs:snapshot, g0Visible:sourceCaptures[0].visible, g1Visible:sourceCaptures[1].visible,
+            clippedPairs:pairs.map(pair => pair.id)};
+    }''')
+    assert result['g0Visible'] is True and result['g1Visible'] is False, result
+    assert result['clippedPairs'] == ['g0'], result
+    assert result['pairs'][0]['targetText'] == 'g0', result
+    assert all(pair['visible'] for pair in result['pairs']), result
+    print('Group capture: clipping, identity pairing and reordered targets passed')
+
+
+def check_group_flip(page, base_url):
+    page.goto(base_url + '/ui/shared-transition.mjs')
+    page.set_content('''<!doctype html><html><head><style>
+        body { margin:0; font:14px sans-serif; }
+        #source { position:fixed; left:60px; top:220px; }
+        #target { position:fixed; left:620px; top:70px; }
+        .group-card { box-sizing:border-box; background:#fff; border:2px solid #336699; padding:12px; }
+        #source .group-card { width:360px; height:150px; }
+        #target .group-card { width:210px; height:110px; }
+        .group-card-name { font-size:24px; margin:8px; }
+        #target .group-card-name { font-size:16px; margin:4px; }
+        .group-card-content { padding:8px; }
+        .tag { display:inline-block; margin:2px; padding:3px; border-radius:8px; background:#eee; }
+      </style></head><body>
+        <section id="source"><div data-shared="search-field" style="width:100px;height:20px"></div><section class="group-card" data-shared="tag-group" data-shared-id="g1" data-variant="wide" style="--gc:#336699;color:rgb(17, 34, 51)">
+          <div class="group-card-header"><h3 class="group-card-name">Source group</h3></div>
+          <div class="group-card-content"><button class="tag">source-only</button></div>
+        </section><section class="group-card" data-shared="tag-group" data-shared-id="unpaired">Unpaired</section></section>
+        <section id="target"><div data-shared="search-field" style="width:100px;height:20px"></div><section class="group-card" data-shared="tag-group" data-shared-id="g1" data-variant="compact">
+          <div class="group-card-header"><h3 class="group-card-name">Target group</h3><span>3</span></div>
+          <div class="group-card-content"><button class="tag">alpha</button><button class="tag">beta</button></div>
+        </section></section>
+      </body></html>''')
+    page.evaluate('''async () => {
+        window.transition = await import('/ui/shared-transition.mjs');
+        const sourceRoot = document.querySelector('#source');
+        const targetRoot = document.querySelector('#target');
+        window.sourceCard = sourceRoot.querySelector('[data-shared-id="g1"]');
+        window.targetCard = targetRoot.querySelector('[data-shared-id="g1"]');
+        window.originalStyle = sourceCard.getAttribute('style');
+        const box = element => {
+          const rect = element.getBoundingClientRect();
+          return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+        };
+        window.targetCardBox = box(targetCard);
+        window.targetHeaderBox = box(targetCard.querySelector('.group-card-header'));
+        window.pairs = transition.pairGroupTransitions(
+            transition.captureSharedRects(sourceRoot, transition.GROUP_CARD_SELECTOR),
+            transition.captureSharedRects(targetRoot, transition.GROUP_CARD_SELECTOR));
+        window.pending = transition.startSharedTransition({sourceRoot, targetRoot, groupPairs:pairs,
+            duration:400, focusTarget:null});
+        const layer = document.querySelector('[data-shared-transition-layer]');
+        window.clone = layer.querySelector('[data-shared-group-clone]');
+        window.content = layer.querySelector('[data-shared-group-content]');
+        for (const animation of layer.getAnimations({subtree:true})) {
+            animation.pause();
+            animation.currentTime = 0;
+        }
+    }''')
+    state = page.evaluate('''() => ({
+        layers:document.querySelectorAll('[data-shared-transition-layer]').length,
+        sourceText:clone.textContent, targetText:content.textContent,
+        controls:content.querySelectorAll('input,button,select,textarea,a,[id],[name],[tabindex]').length,
+        source:getComputedStyle(sourceCard).visibility, target:getComputedStyle(targetCard).visibility,
+        inert:[document.querySelector('#source').hasAttribute('inert'), document.querySelector('#target').hasAttribute('inert')],
+        radius:getComputedStyle(clone).borderRadius, color:clone.style.getPropertyValue('--gc'),
+    })''')
+    assert state == {'layers':1, 'sourceText':'', 'targetText':'Target group3alphabeta',
+                     'controls':0, 'source':'hidden', 'target':'hidden', 'inert':[True, True], 'radius':'0px',
+                     'color':'#336699'}, state
+    midpoint = page.evaluate('''() => {
+        for (const animation of document.querySelector('[data-shared-transition-layer]').getAnimations({subtree:true})) animation.currentTime = 100;
+        const shell = clone.getAnimations()[0].effect.getKeyframes();
+        const contentFrames = content.getAnimations()[0].effect.getKeyframes();
+        const name = content.querySelector('.group-card-name');
+        return {opacity:getComputedStyle(content).opacity, transform:getComputedStyle(clone).transform,
+            fontSize:getComputedStyle(name).fontSize, visibility:getComputedStyle(name).visibility,
+            renderedWidth:content.querySelector('.group-card-header').getBoundingClientRect().width,
+            targetWidth:targetHeaderBox.width,
+            frames:shell, contentFrames};
+    }''')
+    assert midpoint['opacity'] == '0', midpoint
+    assert midpoint['fontSize'] == '16px' and midpoint['visibility'] == 'visible', midpoint
+    assert abs(midpoint['renderedWidth'] - midpoint['targetWidth']) < 1, midpoint
+    assert all('scale' not in frame['transform'] for frame in midpoint['frames']), midpoint
+    assert [frame['width'] for frame in midpoint['frames']] == ['360px', '210px'], midpoint
+    assert [float(frame['opacity']) for frame in midpoint['contentFrames']] == [0, 0, 1], midpoint
+    late = page.evaluate('''() => {
+        for (const animation of document.querySelector('[data-shared-transition-layer]').getAnimations({subtree:true})) animation.currentTime = 300;
+        return {opacity:getComputedStyle(content).opacity,
+            transform:getComputedStyle(content.querySelector('.group-card-name')).transform};
+    }''')
+    assert 0 < float(late['opacity']) < 1, late
+    assert late['transform'] in ('', 'none'), late
+    landed = page.evaluate('''async () => {
+        for (const animation of document.querySelector('[data-shared-transition-layer]').getAnimations({subtree:true})) animation.currentTime = 400;
+        const box = element => {
+          const rect = element.getBoundingClientRect();
+          return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+        };
+        return {shell:box(clone), header:box(content.querySelector('.group-card-header')),
+            targetShell:targetCardBox, targetHeader:targetHeaderBox};
+    }''')
+    for key in ('shell', 'header'):
+        for axis in ('x', 'y', 'width', 'height'):
+            assert abs(landed[key][axis] - landed['target' + key.capitalize()][axis]) < 1, landed
+    result = page.evaluate('''async () => {
+        for (const animation of document.querySelector('[data-shared-transition-layer]').getAnimations({subtree:true})) animation.finish();
+        const result = await pending;
+        return {result, layers:document.querySelectorAll('[data-shared-transition-layer]').length,
+            style:sourceCard.getAttribute('style'), source:getComputedStyle(sourceCard).visibility,
+            target:getComputedStyle(targetCard).visibility,
+            inert:[document.querySelector('#source').hasAttribute('inert'), document.querySelector('#target').hasAttribute('inert')]};
+    }''')
+    assert result == {'result':{'status':'completed', 'reason':None, 'paired':1, 'animated':True, 'reducedMotion':False},
+                      'layers':0, 'style':'--gc:#336699;color:rgb(17, 34, 51)', 'source':'visible', 'target':'visible',
+                      'inert':[False, False]}, result
+
+    cancelled = page.evaluate('''async () => {
+        const pending = transition.startSharedTransition({sourceRoot:document.querySelector('#source'),
+            targetRoot:document.querySelector('#target'), groupPairs:pairs, duration:400, focusTarget:null});
+        const result = await transition.finishSharedTransition();
+        const settled = await pending;
+        return {result, settled, layers:document.querySelectorAll('[data-shared-transition-layer]').length,
+            source:getComputedStyle(sourceCard).visibility, target:getComputedStyle(targetCard).visibility,
+            inert:[document.querySelector('#source').hasAttribute('inert'), document.querySelector('#target').hasAttribute('inert')]};
+    }''')
+    assert cancelled['result']['status'] == cancelled['settled']['status'] == 'cancelled', cancelled
+    assert cancelled['layers'] == 0 and cancelled['source'] == cancelled['target'] == 'visible', cancelled
+    assert cancelled['inert'] == [False, False], cancelled
+    print('Group FLIP: stable shell, unscaled late content, identity pairing and cleanup passed')
+
+
+def check_selected_tag_flip(page, base_url):
+    page.goto(base_url + '/ui/shared-transition.mjs')
+    page.set_content('''<!doctype html><html><head><meta charset="utf-8"><style>
+        body { margin:0; font:14px sans-serif; }
+        #source { position:fixed; left:50px; top:180px; width:420px; }
+        #target { position:fixed; left:620px; top:60px; width:220px; }
+        .tag { box-sizing:border-box; display:inline-flex; align-items:center; gap:4px; height:24px;
+               padding:0 8px; border:1px solid #ccc; border-radius:6px; background:#fff; color:#123; }
+        .tag-chip { width:120px; }
+        .tag-option { width:190px; height:30px; }
+        .tag-option[data-selection="exclude"] { color:#a30; background:#fee; border-color:#a30; }
+        .tag-count { margin-left:auto; font-size:10px; }
+        .group-card { margin-top:330px; padding:8px; background:#fafafa; }
+        #source .search-field, #target .search-field { width:100px; height:20px; }
+      </style></head><body>
+        <section id="source"><div class="search-field" data-shared="search-field"></div>
+          <div id="tray"><button class="tag tag-chip" data-shared="tag" data-shared-id="alpha" data-variant="chip" data-field="include"><span class="tag-name">Alpha</span><span>×</span></button>
+          <button class="tag tag-chip" data-shared="tag" data-shared-id="beta" data-variant="chip" data-field="exclude"><span class="tag-name">− Beta</span><span>×</span></button></div>
+          <section class="group-card" data-shared="tag-group" data-shared-id="g1"><div>Source group</div></div></section>
+        </section>
+        <section id="target"><div class="search-field" data-shared="search-field"></div>
+          <section class="group-card" data-shared="tag-group" data-shared-id="g1"><div>Target group</div>
+            <button class="tag tag-option" data-shared="tag" data-shared-id="alpha" data-variant="compact" data-selection="include"><span class="tag-name">Alpha</span><span class="tag-count">7</span></button>
+            <button class="tag tag-option" data-shared="tag" data-shared-id="beta" data-variant="compact" data-selection="exclude"><span class="tag-name">Beta</span><span class="tag-count">2</span></button>
+          </section>
+        </section>
+      </body></html>''')
+    page.evaluate('''async () => {
+        window.transition = await import('/ui/shared-transition.mjs');
+        const sourceRoot = document.querySelector('#source');
+        const targetRoot = document.querySelector('#target');
+        window.sourceTags = [...document.querySelectorAll('#tray [data-shared="tag"]')];
+        window.targetTags = [...document.querySelectorAll('#target [data-shared="tag"]')];
+        const box = element => {
+          const rect = element.getBoundingClientRect();
+          return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+        };
+        window.sourceNameBoxes = sourceTags.map(tag => box(tag.querySelector('.tag-name')));
+        window.targetNameBoxes = targetTags.map(tag => box(tag.querySelector('.tag-name')));
+        window.tagPairs = transition.pairTagTransitions(
+            transition.captureSharedRects(document.querySelector('#tray'), transition.TAG_CHIP_SELECTOR),
+            transition.captureSharedRects(targetRoot, transition.TAG_SELECTOR));
+        window.groupPairs = transition.pairGroupTransitions(
+            transition.captureSharedRects(sourceRoot, transition.GROUP_CARD_SELECTOR),
+            transition.captureSharedRects(targetRoot, transition.GROUP_CARD_SELECTOR));
+        window.pending = transition.startSharedTransition({sourceRoot, targetRoot, groupPairs, tagPairs,
+            duration:400, focusTarget:null});
+        const layer = document.querySelector('[data-shared-transition-layer]');
+        window.tagClones = [...layer.querySelectorAll('[data-shared-tag-clone]')];
+        for (const animation of layer.getAnimations({subtree:true})) {
+            animation.pause();
+            animation.currentTime = 0;
+        }
+    }''')
+    state = page.evaluate('''() => ({
+        count:tagClones.length,
+        ids:tagClones.map(clone => clone.dataset.sharedTagClone),
+        controls:tagClones.reduce((sum, clone) => sum + clone.querySelectorAll('button,input,select,textarea,a,[id],[tabindex],[data-act]').length, 0),
+        source:sourceTags.map(tag => getComputedStyle(tag).visibility),
+        target:targetTags.map(tag => getComputedStyle(tag).visibility),
+        groupCopies:[...document.querySelectorAll('.shared-group-content [data-shared="tag"]')].map(tag => getComputedStyle(tag).visibility),
+        sourceOpacity:tagClones.map(clone => getComputedStyle(clone.querySelector('.shared-tag-source-content')).opacity),
+        targetOpacity:tagClones.map(clone => getComputedStyle(clone.querySelector('.shared-tag-target-content')).opacity),
+        contentVisibility:tagClones.map(clone => [...clone.querySelectorAll('.shared-tag-source-content, .shared-tag-target-content, .shared-tag-source-content *, .shared-tag-target-content *')]
+            .map(element => getComputedStyle(element).visibility)),
+        sourceNameBoxes:tagClones.map(clone => {
+          const rect = clone.querySelector('.shared-tag-source-content .tag-name').getBoundingClientRect();
+          return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+        }),
+        targetText:tagClones.map(clone => clone.querySelector('.shared-tag-target-content').textContent),
+        sourceText:tagClones.map(clone => clone.querySelector('.shared-tag-source-content').textContent),
+        excluded:tagClones[1].dataset.selection,
+    })''')
+    assert state['count'] == 2 and state['ids'] == ['alpha','beta'], state
+    assert state['controls'] == 0 and state['source'] == state['target'] == ['hidden','hidden'], state
+    assert state['groupCopies'] == ['hidden','hidden'], state
+    assert state['sourceOpacity'] == ['1','1'] and state['targetOpacity'] == ['0','0'], state
+    assert all(visibility == 'visible' for group in state['contentVisibility'] for visibility in group), state
+    assert state['targetText'] == ['Alpha7','Beta2'] and state['sourceText'] == ['Alpha×','− Beta×'], state
+    assert state['excluded'] == 'exclude', state
+    source_names = page.evaluate('sourceNameBoxes')
+    for actual, expected in zip(state['sourceNameBoxes'], source_names):
+        for axis in ('x', 'y', 'width', 'height'):
+            assert abs(actual[axis] - expected[axis]) < 1, (actual, expected)
+    middle = page.evaluate('''() => {
+        for (const clone of tagClones) for (const animation of clone.getAnimations({subtree:true})) animation.currentTime = 200;
+        return tagClones.map(clone => ({
+            source:+getComputedStyle(clone.querySelector('.shared-tag-source-content')).opacity,
+            target:+getComputedStyle(clone.querySelector('.shared-tag-target-content')).opacity,
+            frames:clone.getAnimations()[0].effect.getKeyframes(),
+        }));
+    }''')
+    assert all(item['source'] == item['target'] == 0 for item in middle), middle
+    assert all('scale' not in frame['transform'] for item in middle for frame in item['frames']), middle
+    late = page.evaluate('''() => {
+        for (const clone of tagClones) for (const animation of clone.getAnimations({subtree:true})) animation.currentTime = 350;
+        return tagClones.map(clone => +getComputedStyle(clone.querySelector('.shared-tag-target-content')).opacity);
+    }''')
+    assert all(0 < opacity < 1 for opacity in late), late
+    landed = page.evaluate('''async () => {
+        for (const clone of tagClones) for (const animation of clone.getAnimations({subtree:true})) animation.currentTime = 400;
+        const box = element => {
+          const rect = element.getBoundingClientRect();
+          return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+        };
+        return {names:tagClones.map(clone => box(clone.querySelector('.shared-tag-target-content .tag-name'))),
+            targets:targetNameBoxes};
+    }''')
+    for actual, expected in zip(landed['names'], landed['targets']):
+        for axis in ('x', 'y', 'width', 'height'):
+            assert abs(actual[axis] - expected[axis]) < 1, (actual, expected)
+    completed = page.evaluate('''async () => {
+        for (const animation of document.querySelector('[data-shared-transition-layer]').getAnimations({subtree:true})) animation.finish();
+        const result = await pending;
+        return {result, layers:document.querySelectorAll('[data-shared-transition-layer]').length,
+            source:sourceTags.map(tag => getComputedStyle(tag).visibility),
+            target:targetTags.map(tag => getComputedStyle(tag).visibility),
+            selection:targetTags.map(tag => tag.dataset.selection),
+            inert:[document.querySelector('#source').hasAttribute('inert'), document.querySelector('#target').hasAttribute('inert')]};
+    }''')
+    assert completed == {'result':{'status':'completed','reason':None,'paired':1,'animated':True,'reducedMotion':False},
+                         'layers':0,'source':['visible','visible'],'target':['visible','visible'],
+                         'selection':['include','exclude'],'inert':[False,False]}, completed
+    print('Selected tag FLIP: stable identity, exclusion semantics, late counts, group de-duplication and cleanup passed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser-path', help='Path to a Chromium-based browser executable.')
@@ -226,6 +509,9 @@ def main():
                 errors = []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 check_layer(page, f'http://127.0.0.1:{server.server_port}')
+                check_group_capture(page, f'http://127.0.0.1:{server.server_port}')
+                check_group_flip(page, f'http://127.0.0.1:{server.server_port}')
+                check_selected_tag_flip(page, f'http://127.0.0.1:{server.server_port}')
                 assert not errors, errors
             finally:
                 browser.close()

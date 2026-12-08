@@ -3,11 +3,18 @@
 // handlers. This module deliberately does not take a page snapshot or use the
 // View Transition API.
 
+import {GROUP_PREVIEW_LIMIT} from './group-card.mjs';
+
 const SHARED_SELECTOR = '[data-shared]';
 const SEARCH_FIELD_SELECTOR = '[data-shared="search-field"]';
+export const GROUP_CARD_SELECTOR = '[data-shared="tag-group"]';
+export const TAG_SELECTOR = '[data-shared="tag"]';
+export const TAG_CHIP_SELECTOR = '[data-shared="tag"][data-variant="chip"]';
+export const MAX_REGULAR_GROUP_TRANSITIONS = GROUP_PREVIEW_LIMIT;
+export const MAX_SELECTED_TAG_TRANSITIONS = 8;
 const FOCUSABLE_SELECTOR = 'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), a[href], [tabindex]';
 const INTERACTIVE_TAGS = new Set(['input', 'button', 'select', 'textarea', 'a']);
-const CLONE_ATTRIBUTES = ['class', 'data-shared', 'data-shared-id', 'data-variant', 'role'];
+const CLONE_ATTRIBUTES = ['class', 'data-shared', 'data-shared-id', 'data-variant', 'data-selection', 'data-field', 'role'];
 
 let activeTransition = null;
 
@@ -143,9 +150,52 @@ export function pairSharedElements(sourceRects, targetRects) {
       targetElement:target.element,
       sourceRect:source.rect,
       targetRect:target.rect,
+      sourceVisible:source.visible,
+      targetVisible:target.visible,
+      visible:source.visible && target.visible,
     });
   }
   return pairs;
+}
+
+/**
+ * Pair the stable GroupCard identities captured before and after rendering.
+ * Off-screen, clipped, duplicate and missing cards have already been rejected.
+ * The cap applies to the selected pairs (not arbitrary source order), so absent
+ * or hidden targets cannot consume the animation budget. Extra IDs, such as
+ * the unfiled card, are allowed one each beyond the regular-group limit.
+ */
+export function pairGroupTransitions(sourceRects, targetRects, {
+  maxRegularGroups = MAX_REGULAR_GROUP_TRANSITIONS, extraIds = [],
+} = {}) {
+  const extra = new Set(Array.isArray(extraIds) ? extraIds : []);
+  const limit = Number.isInteger(maxRegularGroups) && maxRegularGroups >= 0
+    ? maxRegularGroups : MAX_REGULAR_GROUP_TRANSITIONS;
+  const extraCounts = new Map();
+  let regularCount = 0;
+  return pairSharedElements(sourceRects, targetRects).filter(pair => {
+    if (!extra.has(pair.id)) {
+      if (regularCount >= limit) return false;
+      regularCount += 1;
+      return true;
+    }
+    const count = extraCounts.get(pair.id) || 0;
+    if (count >= 1) return false;
+    extraCounts.set(pair.id, count + 1);
+    return true;
+  });
+}
+
+/**
+ * Pair the visible selected chips captured from the entry tray with workspace
+ * TagOptions. The cap keeps the handoff on the same fixed timeline regardless
+ * of selection size; unpaired chips simply leave with the rest of the tray.
+ */
+export function pairTagTransitions(sourceRects, targetRects, {
+  maxTags = MAX_SELECTED_TAG_TRANSITIONS,
+} = {}) {
+  const limit = Number.isInteger(maxTags) && maxTags >= 0 ? maxTags : MAX_SELECTED_TAG_TRANSITIONS;
+  return pairSharedElements(sourceRects, targetRects).slice(0, limit);
 }
 
 function findOne(root, selector) {
@@ -216,6 +266,9 @@ function displayClone(source, document, view) {
   }
   clone.setAttribute('aria-hidden', 'true');
   copyComputedStyle(source, clone, view);
+  // Real elements are hidden before their display copies are built. Never let
+  // that inherited visibility leak into the overlay, including descendants.
+  clone.style.visibility = 'visible';
   if (interactive) {
     if (tag === 'input') {
       clone.classList.add('shared-field-value');
@@ -306,6 +359,163 @@ function animateAppearance(clone, pair, animations, view, duration) {
   }
 }
 
+function cssPixels(value) {
+  const number = Number.parseFloat(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+// A border-box rectangle alone cannot position inner content: cards and options
+// have different borders and padding in the two layouts.
+function contentRect(element, rect, view) {
+  const style = view?.getComputedStyle?.(element);
+  const left = cssPixels(style?.borderLeftWidth) + cssPixels(style?.paddingLeft);
+  const top = cssPixels(style?.borderTopWidth) + cssPixels(style?.paddingTop);
+  const right = cssPixels(style?.borderRightWidth) + cssPixels(style?.paddingRight);
+  const bottom = cssPixels(style?.borderBottomWidth) + cssPixels(style?.paddingBottom);
+  return {
+    x:rect.x + left, y:rect.y + top,
+    width:Math.max(0, rect.width - left - right),
+    height:Math.max(0, rect.height - top - bottom),
+    left, top,
+    paddingLeft:cssPixels(style?.paddingLeft), paddingTop:cssPixels(style?.paddingTop),
+  };
+}
+
+function positionContent(content, rect) {
+  Object.assign(content.style, {
+    position:'fixed', top:'0', left:'0', width:rect.width + 'px', height:rect.height + 'px',
+    margin:'0', padding:'0', border:'0', boxSizing:'content-box',
+    transform:'translate(' + rect.x + 'px, ' + rect.y + 'px)',
+    transformOrigin:'top left', pointerEvents:'none', visibility:'visible',
+  });
+}
+
+// The shell interpolates its own border-box. Content is a separate overlay
+// sibling, so no ancestor transform can scale typography. It appears only after
+// the shell has mostly settled, at the target's exact content-box position.
+function animateGroupCards(pairs, tagPairs, document, view, overlay, animations, duration) {
+  const ease = 'cubic-bezier(.22,.8,.28,1)';
+  const contentOffset = 0.7;
+  const movingTagIds = new Set(tagPairs.map(pair => pair.id));
+  for (const pair of pairs) {
+    const clone = displayClone(pair.source, document, view);
+    // Computed-style enumeration omits custom properties such as --gc, which
+    // carries GroupCard's validated group color.
+    for (let index = 0; index < (pair.source.style?.length || 0); index += 1) {
+      const property = pair.source.style[index];
+      if (property.startsWith('--')) clone.style.setProperty(property, pair.source.style.getPropertyValue(property));
+    }
+    const from = pair.sourceRect;
+    const to = pair.targetRect;
+    positionClone(clone, from);
+    clone.replaceChildren();
+    clone.dataset.sharedGroupClone = pair.id;
+    overlay.appendChild(clone);
+
+    const inner = contentRect(pair.target, to, view);
+    const content = document.createElement('div');
+    content.className = 'shared-group-content';
+    content.dataset.sharedGroupContent = pair.id;
+    positionContent(content, inner);
+    content.style.overflow = 'visible';
+    content.style.opacity = '0';
+    for (const child of pair.target.children || []) content.appendChild(displayClone(child, document, view));
+    // A selected option has its own flying shell. Leaving a second copy in the
+    // card's late content would double-expose its label and make counts flicker.
+    for (const moving of content.querySelectorAll?.(TAG_SELECTOR) || []) {
+      if (movingTagIds.has(moving.getAttribute('data-shared-id'))) moving.style.visibility = 'hidden';
+    }
+    overlay.appendChild(content);
+    animations.push(clone.animate([
+      {transform:'translate(' + from.x + 'px, ' + from.y + 'px)', width:from.width + 'px', height:from.height + 'px'},
+      {transform:'translate(' + to.x + 'px, ' + to.y + 'px)', width:to.width + 'px', height:to.height + 'px'},
+    ], {duration:duration * contentOffset, easing:ease, fill:'both'}));
+    animations.push(content.animate([
+      {opacity:0}, {opacity:0, offset:contentOffset}, {opacity:1},
+    ], {duration, easing:'ease-out', fill:'both'}));
+  }
+}
+
+// Selected chips keep their readable source label for the first half, then hand
+// it to the target option's label/count for the second half. Each content layer
+// uses its own content-box, so the label starts and lands exactly where the real
+// control paints it. The contextual count never appears early.
+function animateSelectedTags(pairs, document, view, overlay, animations, duration) {
+  const ease = 'cubic-bezier(.22,.8,.28,1)';
+  const half = duration / 2;
+  for (const pair of pairs) {
+    const clone = displayClone(pair.target, document, view);
+    for (let index = 0; index < (pair.target.style?.length || 0); index += 1) {
+      const property = pair.target.style[index];
+      if (property.startsWith('--')) clone.style.setProperty(property, pair.target.style.getPropertyValue(property));
+    }
+    const sourceContent = document.createElement('span');
+    sourceContent.classList.add('shared-tag-source-content');
+    for (const child of pair.source.childNodes || []) {
+      if (child.nodeType === 3) sourceContent.appendChild(document.createTextNode(child.textContent || ''));
+      else if (child.nodeType === 1) sourceContent.appendChild(displayClone(child, document, view));
+    }
+    const targetContent = document.createElement('span');
+    targetContent.className = 'shared-tag-target-content';
+    for (const child of pair.target.childNodes || []) {
+      if (child.nodeType === 3) targetContent.appendChild(document.createTextNode(child.textContent || ''));
+      else if (child.nodeType === 1) targetContent.appendChild(displayClone(child, document, view));
+    }
+    const from = pair.sourceRect;
+    const to = pair.targetRect;
+    const sourceInner = contentRect(pair.source, from, view);
+    const targetInner = contentRect(pair.target, to, view);
+    const contentStyle = (element, inner) => ({
+      // Absolutely positioned children start at the shell's padding edge, so
+      // only padding belongs here; the border is already outside that box.
+      position:'absolute', inset:'auto', left:inner.paddingLeft + 'px', top:inner.paddingTop + 'px',
+      display:'flex', alignItems:'center',
+      gap:view.getComputedStyle?.(element)?.gap || '4px', minWidth:'0',
+      width:inner.width + 'px', height:inner.height + 'px', boxSizing:'content-box',
+      pointerEvents:'none', visibility:'visible', padding:'0', border:'0',
+    });
+    const sourceStyle = view?.getComputedStyle?.(pair.source);
+    const targetStyle = view?.getComputedStyle?.(pair.target);
+    Object.assign(sourceContent.style, contentStyle(pair.source, sourceInner), {
+      background:'none', boxShadow:'none', opacity:'1',
+      color:sourceStyle?.color, fontSize:sourceStyle?.fontSize, lineHeight:sourceStyle?.lineHeight,
+    });
+    Object.assign(targetContent.style, contentStyle(pair.target, targetInner), {opacity:'0'});
+    // The real count is end-aligned by flex layout, not by a used margin value
+    // captured from the destination's current width.
+    for (const count of targetContent.querySelectorAll?.('.tag-count') || []) count.style.marginInlineStart = 'auto';
+    clone.replaceChildren(sourceContent, targetContent);
+    positionClone(clone, from);
+    clone.dataset.sharedTagClone = pair.id;
+    overlay.appendChild(clone);
+
+    const appearance = {};
+    const targetAppearance = {};
+    for (const property of ['backgroundColor', 'borderColor', 'color', 'fontSize', 'padding',
+      'borderRadius', 'boxShadow']) {
+      const start = sourceStyle?.getPropertyValue(property.replace(/[A-Z]/g, match => '-' + match.toLowerCase()));
+      const end = targetStyle?.getPropertyValue(property.replace(/[A-Z]/g, match => '-' + match.toLowerCase()));
+      if (start && end) {
+        appearance[property] = start;
+        targetAppearance[property] = end;
+      }
+    }
+    animations.push(clone.animate([{
+      ...appearance,
+      transform:'translate(' + from.x + 'px, ' + from.y + 'px)', width:from.width + 'px', height:from.height + 'px',
+    }, {
+      ...targetAppearance,
+      transform:'translate(' + to.x + 'px, ' + to.y + 'px)', width:to.width + 'px', height:to.height + 'px',
+    }], {duration, easing:ease, fill:'both'}));
+    animations.push(sourceContent.animate([
+      {opacity:1}, {opacity:0, offset:half / duration},
+    ], {duration, easing:'linear', fill:'both'}));
+    animations.push(targetContent.animate([
+      {opacity:0}, {opacity:0, offset:half / duration}, {opacity:1},
+    ], {duration, easing:'linear', fill:'both'}));
+  }
+}
+
 function chooseFocusTarget(options, target, targetRoot) {
   if (Object.prototype.hasOwnProperty.call(options, 'focusTarget')) return options.focusTarget;
   if (options.focusSelector) return findOne(targetRoot, options.focusSelector) || target.matches?.(options.focusSelector) && target;
@@ -353,9 +563,15 @@ export function startSharedTransition(options = {}) {
   const {
     sourceRoot, targetRoot, sourceSelector = SEARCH_FIELD_SELECTOR,
     targetSelector = SEARCH_FIELD_SELECTOR, reducedMotion = false, duration = 280,
-    signal,
+    groupPairs = [], tagPairs = [], signal,
   } = options;
-  const requestKey = [sourceRoot, targetRoot, sourceSelector, targetSelector];
+  const connectedPairs = pairs => Array.isArray(pairs) ? pairs.filter(pair =>
+    pair?.source?.isConnected !== false && pair?.target?.isConnected !== false &&
+    validRect(pair.sourceRect) && validRect(pair.targetRect)) : [];
+  const groups = connectedPairs(groupPairs);
+  const tags = connectedPairs(tagPairs);
+  const requestKey = [sourceRoot, targetRoot, sourceSelector, targetSelector,
+    JSON.stringify(groups.map(pair => pair.id)), JSON.stringify(tags.map(pair => pair.id))];
   if (activeTransition) {
     return activeTransition.requestKey?.every((value, index) => value === requestKey[index])
       ? activeTransition.promise : Promise.resolve(skippedResult('transition-active'));
@@ -436,8 +652,12 @@ export function startSharedTransition(options = {}) {
     positionClone(clone, pair.sourceRect);
     overlay.appendChild(clone);
     document.body.appendChild(overlay);
-    restoreVisibility = hideRealElements([pair.source, pair.target]);
+    restoreVisibility = hideRealElements([pair.source, pair.target,
+      ...groups.flatMap(group => [group.source, group.target]),
+      ...tags.flatMap(tag => [tag.source, tag.target])]);
     restoreInert = saveInert([sourceRoot, targetRoot]);
+    animateGroupCards(groups, tags, document, view, overlay, animations, duration);
+    animateSelectedTags(tags, document, view, overlay, animations, duration);
 
     const from = pair.sourceRect;
     const to = pair.targetRect;

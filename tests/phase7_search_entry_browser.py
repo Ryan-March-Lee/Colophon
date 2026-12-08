@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -71,6 +72,27 @@ def seed(page, files):
     assert preview.ok, preview.text()
     result = page.request.post('/api/share/import', data={'path': str(path), 'token': preview.json()['token']}, headers=headers)
     assert result.ok, result.text()
+
+
+def seed_many_groups(page):
+    package = json.loads((fixtures / 'sample-share.colophon.json').read_text(encoding='utf-8'))
+    sample = dict(package['items'][0], orgs=['Test Lab'])
+    package['groups'] = [{'id': f'many-group-{index}', 'name': f'Many group {index}', 'color': '#336699'}
+                         for index in range(7)]
+    package['tags'] = [{'id': f'many-tag-{index}', 'name': f'Many tag {index}', 'group_id': f'many-group-{index}'}
+                       for index in range(7)] + [
+        {'id': 'many-unfiled', 'name': 'Many unfiled', 'group_id': None},
+    ]
+    package['items'] = [dict(sample, id='many', title='Many groups paper', doi='10.1234/entry-many',
+                             tag_ids=[tag['id'] for tag in package['tags']])]
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / 'phase7-many-groups.colophon.json'
+        path.write_text(json.dumps(package), encoding='utf-8')
+        headers = {'X-Colophon-Import': '1'}
+        preview = page.request.post('/api/share/import', data={'path': str(path)}, headers=headers)
+        assert preview.ok, preview.text()
+        result = page.request.post('/api/share/import', data={'path': str(path), 'token': preview.json()['token']}, headers=headers)
+        assert result.ok, result.text()
 
 
 def check_empty_and_offline(page):
@@ -352,6 +374,132 @@ def check_submissions(browser, base_url):
             print(f'Entry submission: {name} passed')
 
 
+def check_selected_tag_handoff(page, controller):
+    controller['restart']()
+    open_entry(page)
+    included_id = tag_id(page, 'Extra tag 00')
+    excluded_id = tag_id(page, 'Beta tag')
+    page.locator(f'[data-act="entry-tag"][data-id="{included_id}"]').click()
+    page.locator(f'[data-act="entry-exclude-tag"][data-id="{excluded_id}"]').click()
+    expect(page.locator('#entryTray .tag-chip')).to_have_count(2)
+    page.evaluate('''() => {
+      window.tagSamples = [];
+      const original = Element.prototype.animate;
+      Element.prototype.animate = function(...args) {
+        const animation = original.apply(this, args);
+        if (this.hasAttribute('data-shared-tag-clone')) window.tagSamples.push({
+          id:this.dataset.sharedTagClone,
+          selection:this.dataset.selection,
+          duration:args[1].duration,
+          controls:this.querySelectorAll('button,input,select,textarea,a,[id],[tabindex],[data-act]').length,
+          sourceText:this.querySelector('.shared-tag-source-content').textContent,
+          targetText:this.querySelector('.shared-tag-target-content').textContent,
+          sourceVisibility:getComputedStyle(document.querySelector(`#entryTray [data-shared-id="${this.dataset.sharedTagClone}"]`)).visibility,
+          targetVisibility:getComputedStyle(document.querySelector(`#filterzone [data-shared-id="${this.dataset.sharedTagClone}"]`)).visibility,
+        });
+        return animation;
+      };
+    }''')
+    page.locator('.entry-submit').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    samples = page.evaluate('window.tagSamples')
+    assert [sample['id'] for sample in samples] == [included_id, excluded_id], samples
+    assert [sample['selection'] for sample in samples] == ['include', 'exclude'], samples
+    assert all(sample['duration'] == 280 and sample['controls'] == 0 for sample in samples), samples
+    assert all(sample['sourceVisibility'] == sample['targetVisibility'] == 'hidden' for sample in samples), samples
+    assert samples[1]['sourceText'].startswith('− Beta') and samples[1]['targetText'].startswith('Beta'), samples
+    card = page.locator('#filterzone .group-card').filter(has=page.locator(f'[data-shared-id="{included_id}"]'))
+    expect(card).to_have_attribute('data-expanded', 'true')
+    included = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{included_id}"]')
+    excluded = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{excluded_id}"]')
+    expect(included).to_have_attribute('data-selection', 'include')
+    expect(excluded).to_have_attribute('data-selection', 'exclude')
+    expect(page.locator(f'#filterzone [data-act="tag-exclude"][data-id="{excluded_id}"]')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
+    assert page.evaluate("document.querySelector('#app').inert") is False
+    print('Entry: selected include/exclude tags relocate into an expanded workspace group')
+
+
+def check_many_groups_handoff_geometry(page, controller):
+    seed_many_groups(page)
+    controller['restart']()
+    open_entry(page)
+    tree = page.request.get('/api/tags').json()
+    expect(page.locator('[data-act="entry-tag"]')).to_have_count(80)
+    page.locator('.entry-more').click()
+    expect(page.locator('[data-act="entry-tag"]')).to_have_count(96)
+    selected = [tag_id(page, 'Many tag 6'), tag_id(page, 'Many unfiled')]
+    selected_group = next(group['id'] for group in tree['groups'] if group['name'] == 'Many group 6')
+    for selected_id in selected:
+        page.locator(f'[data-act="entry-tag"][data-id="{selected_id}"]').click()
+    geometry = page.evaluate('''async () => {
+        document.querySelector('.entry-submit').click();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const layer = document.querySelector('[data-shared-transition-layer]');
+        for (const animation of layer.getAnimations({subtree:true})) {
+            animation.pause();
+            animation.currentTime = animation.effect.getTiming().duration;
+        }
+        const box = element => {
+            const rect = element.getBoundingClientRect();
+            return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
+        };
+        // The sidebar's ordinary entrance is still in its delay/fill phase.
+        // Compare against its final layout position, not that transient offset.
+        const targetBox = element => {
+            const result = box(element);
+            const matrix = new DOMMatrix(getComputedStyle(document.querySelector('#sidebar')).transform);
+            result.x -= matrix.m41;
+            return result;
+        };
+        const groups = [...layer.querySelectorAll('[data-shared-group-clone]')].map(clone => {
+            const id = clone.dataset.sharedGroupClone;
+            const target = document.querySelector(`#filterzone [data-shared="tag-group"][data-shared-id="${CSS.escape(id)}"]`);
+            const content = layer.querySelector(`[data-shared-group-content="${CSS.escape(id)}"]`);
+            return {id, shell:box(clone), target:targetBox(target),
+                header:box(content.querySelector('.group-card-header')),
+                targetHeader:targetBox(target.querySelector('.group-card-header')),
+                contentVisibility:[...content.querySelectorAll('*')].map(element => ({
+                    id:element.dataset.sharedId || null, visibility:getComputedStyle(element).visibility})),
+                hiddenCopies:[...content.querySelectorAll('[data-shared="tag"]')]
+                    .filter(element => getComputedStyle(element).visibility === 'hidden')
+                    .map(element => element.dataset.sharedId)};
+        });
+        const tags = [...layer.querySelectorAll('[data-shared-tag-clone]')].map(clone => {
+            const id = clone.dataset.sharedTagClone;
+            const target = document.querySelector(`#filterzone [data-shared="tag"][data-shared-id="${CSS.escape(id)}"]`);
+            return {id, name:box(clone.querySelector('.shared-tag-target-content .tag-name')),
+                target:targetBox(target.querySelector('.tag-name')),
+                visibility:[...clone.querySelectorAll('*')].map(element => getComputedStyle(element).visibility)};
+        });
+        return {groups, tags};
+    }''')
+    assert geometry['groups'], geometry
+    for group in geometry['groups']:
+        for key, target_key in (('shell', 'target'), ('header', 'targetHeader')):
+            for axis in ('x', 'y', 'width', 'height'):
+                assert abs(group[key][axis] - group[target_key][axis]) < 1, group
+        assert all(item['visibility'] == 'visible' or item['id'] in selected for item in group['contentVisibility']), group
+        assert set(group['hiddenCopies']).issubset(selected), group
+    assert any(tag['id'] == selected[0] for tag in geometry['tags']), geometry
+    for tag in geometry['tags']:
+        for axis in ('x', 'y', 'width', 'height'):
+            assert abs(tag['name'][axis] - tag['target'][axis]) < 1, tag
+        assert all(value == 'visible' for value in tag['visibility']), tag
+    page.evaluate('''async () => {
+        const layer = document.querySelector('[data-shared-transition-layer]');
+        for (const animation of layer.getAnimations({subtree:true})) animation.finish();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+    }''')
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#groupsExpand')).to_have_attribute('aria-expanded', 'true')
+    expect(page.locator('#filterzone .group-card')).to_have_count(9)
+    for group_id in (selected_group, '@unfiled'):
+        expect(page.locator(f'#filterzone [data-shared="tag-group"][data-shared-id="{group_id}"]')).to_have_attribute(
+            'data-expanded', 'true')
+    print('Entry: overflow and unfiled selections expand; real group/tag geometry lands without jumps')
+
+
 def check_homepage_defaults(page, controller):
     controller['restart']()
     open_entry(page)
@@ -582,6 +730,8 @@ def run(page, files, controller):
     check_lifecycle(page, controller)
     check_organize_deep_link(page)
     check_submissions(page.context.browser, page.url)
+    check_selected_tag_handoff(page, controller)
+    check_many_groups_handoff_geometry(page, controller)
     check_homepage_defaults(page, controller)
     check_transition_and_focus(page, controller)
     check_responsive(page, controller)

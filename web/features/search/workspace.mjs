@@ -4,7 +4,7 @@ import {transferIcon as importIcon} from '../transfer/icons.mjs';
 import {METADATA_FACETS, SCOPE_LABELS as LABEL_STATE_LABELS, labelOf, metadataValues} from './model.mjs';
 import {fieldLabel} from '../metadata/fields.mjs';
 import {renderSearchField} from '../../ui/search-field.mjs';
-import {renderGroupCard} from '../../ui/group-card.mjs';
+import {renderGroupCard, GROUP_PREVIEW_LIMIT} from '../../ui/group-card.mjs';
 
 const ORGANIZE_HASH = '#organize';
 
@@ -115,6 +115,30 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     });
   }
 
+  // Entry selections become visible destination anchors before the handoff is
+  // measured. Expansion is persistent workspace state, not a temporary animation
+  // flag, so the selected options remain discoverable after the chips land.
+  function revealTags(ids){
+    const selected = new Set(Array.isArray(ids) ? ids : []);
+    if(!selected.size) return [];
+    const groups = orderedTagGroups();
+    const regular = groups.filter(group => group.id !== Retrieval.UNFILED);
+    if(regular.slice(GROUP_PREVIEW_LIMIT).some(group => group.tags.some(tag => selected.has(tag.id)))) state.groupsExpanded = true;
+    const revealed = [];
+    for(const group of groups){
+      if(!group.tags.some(tag => selected.has(tag.id))) continue;
+      state.expandedGroups.add(group.id);
+      revealed.push(group.id);
+    }
+    return revealed;
+  }
+
+  function scrollTagIntoView(id){
+    const option = $('#filterzone')?.querySelector('[data-shared="tag"][data-shared-id="' + CSS.escape(id) + '"]');
+    option?.scrollIntoView({block:'nearest', inline:'nearest'});
+    return Boolean(option);
+  }
+
   function renderGroups(tagGroups = orderedTagGroups()){
     const el = $('#filterzone');
     const active = document.activeElement;
@@ -139,7 +163,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const tags = searchModel.tagQuery.get();
     const regular = tagGroups.filter(group => group.id !== Retrieval.UNFILED);
     const unfiled = tagGroups.find(group => group.id === Retrieval.UNFILED);
-    const limit = 6;
+    const limit = GROUP_PREVIEW_LIMIT;
     const visibleRegular = state.groupsExpanded ? regular : regular.slice(0,limit);
     const hiddenN = Math.max(0,regular.length-visibleRegular.length);
     const visible = unfiled ? [...visibleRegular, unfiled] : visibleRegular;
@@ -644,6 +668,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       renderList(papers, tagGroups);
     },
     updateBatchProgress, applyWorkspaceFromLocation, openOrganize, focusWorkspaceTitle, handleKey, setFiltersOpen,
+    revealTags, scrollTagIntoView,
     syncTopbar() { renderOrganizeButton(); $('#search').value = searchModel.getQuery(); },
     focusSearch:() => $('#search').focus(),
     isOrganizing:() => state.workspace === 'organize',
