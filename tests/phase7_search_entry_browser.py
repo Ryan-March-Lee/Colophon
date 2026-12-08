@@ -458,6 +458,16 @@ def check_many_groups_handoff_geometry(page, controller):
     selected_group = next(group['id'] for group in tree['groups'] if group['name'] == 'Many group 6')
     for selected_id in selected:
         page.locator(f'[data-act="entry-tag"][data-id="{selected_id}"]').click()
+    source = page.evaluate('''async () => {
+        const transition = await import('/static/ui/shared-transition.mjs');
+        const visible = (root, selector) => transition.captureSharedRects(root, selector)
+            .filter(item => item.visible).map(item => item.id);
+        return {
+            groups:visible(document.querySelector('#searchEntry'), transition.GROUP_CARD_SELECTOR),
+            tags:visible(document.querySelector('#entryTray'), transition.TAG_CHIP_SELECTOR),
+            groupLimit:transition.MAX_REGULAR_GROUP_TRANSITIONS,
+        };
+    }''')
     geometry = page.evaluate('''async () => {
         document.querySelector('.entry-submit').click();
         await new Promise(resolve => requestAnimationFrame(resolve));
@@ -503,15 +513,21 @@ def check_many_groups_handoff_geometry(page, controller):
     assert geometry['groups'], geometry
     # Only cards visible in the entry scroller are eligible; overflow groups must
     # not be pulled into the overlay merely to fill the six-card budget.
-    assert len(geometry['groups']) <= 7, geometry['groups']
-    assert len({group['id'] for group in geometry['groups']}) == len(geometry['groups']), geometry['groups']
+    clone_group_ids = {group['id'] for group in geometry['groups']}
+    assert len(clone_group_ids) == len(geometry['groups']), geometry['groups']
+    assert clone_group_ids.issubset(source['groups']), (clone_group_ids, source)
+    regular = [group_id for group_id in source['groups'] if group_id != '@unfiled']
+    budget = len(regular[:source['groupLimit']]) + int('@unfiled' in source['groups'])
+    assert len(clone_group_ids) <= budget, (clone_group_ids, budget, source)
+    assert set(source['tags']) == set(selected), (source, selected)
     for group in geometry['groups']:
         for key, target_key in (('shell', 'target'), ('header', 'targetHeader')):
             for axis in ('x', 'y', 'width', 'height'):
                 assert abs(group[key][axis] - group[target_key][axis]) < 1, group
         assert all(item['visibility'] == 'visible' or item['id'] in selected for item in group['contentVisibility']), group
         assert set(group['hiddenCopies']).issubset(selected), group
-    assert any(tag['id'] == selected[0] for tag in geometry['tags']), geometry
+    clone_tag_ids = {tag['id'] for tag in geometry['tags']}
+    assert clone_tag_ids and clone_tag_ids.issubset(selected), (clone_tag_ids, selected)
     for tag in geometry['tags']:
         for axis in ('x', 'y', 'width', 'height'):
             assert abs(tag['name'][axis] - tag['target'][axis]) < 1, tag

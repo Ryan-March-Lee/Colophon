@@ -265,12 +265,14 @@
   .ptags{margin-top:5px}
 
   .tag{
+    --tag-ink:color-mix(in srgb,var(--c) 88%,var(--ink));
     display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;
     border-radius:99px;font-size:11px;line-height:1;white-space:nowrap;
     background:color-mix(in srgb,var(--c) 10%,transparent);
     border:1px solid color-mix(in srgb,var(--c) 24%,transparent);
-    color:color-mix(in srgb,var(--c) 88%,var(--ink));
+    color:var(--tag-ink);
   }
+  :root[data-theme="dark"] .tag{--tag-ink:color-mix(in srgb,var(--c) 45%,var(--ink))}
   .taglabel{padding:2px 0;color:inherit}
   .tagx{color:inherit;opacity:.5;font-size:12px;line-height:1;padding:0 1px}
   .tagx:hover{opacity:1}

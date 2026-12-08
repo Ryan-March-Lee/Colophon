@@ -146,7 +146,7 @@ test('zero-sized and non-finite rectangles cannot become animations', () => {
   }
 });
 
-test('renamed tags and reordered groups pair by identity and carry destination content', () => {
+test('renamed tags and reordered groups pair by identity and retain target references', () => {
   const renamedSource = new FakeElement({type:'tag', id:'stable', variant:'chip', style:'name:Old name'});
   const renamedTarget = new FakeElement({type:'tag', id:'stable', variant:'compact', style:'name:New name'});
   const [pair] = pairTagTransitions(
