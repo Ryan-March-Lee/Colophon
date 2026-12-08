@@ -607,12 +607,12 @@
 | 2.4 | 已完成 | 新增 `scripts/generate_api_types.py`，生成并纳入 `web/api/generated/openapi.json` 与 `schema.d.ts`；README 约定生成命令和“不手工编辑”规则；审查修复见 8.13 | 76 个 OpenAPI 组件全部生成声明；重复生成字节一致，`--check` 通过；审查修复后 Python 173 项、Node 171 项通过 |
 | 2.5 | 已完成 | 新增 API 范围 JSDoc 严格类型检查、锁定 TypeScript 开发依赖、生成路由与操作级类型；审查修复见 8.13 | `npm run check:api` 零错误；错误路径、方法与路由不匹配、payload、响应字段负向测试通过 |
 | 2.6 | 已完成 | 浏览器启动先校验 `ok`、`app` 与精确整数 revision；新增生成 revision 产物、启动门禁测试和 CI；复用步骤 2.2–2.3 的关键响应契约测试 | Python 173 项、Node 171 项、类型检查、产物检查与浏览器 revision mismatch/retry 回归通过 |
-| 3.1 | 待执行 |  |  |
-| 3.2 | 待执行 |  |  |
-| 3.3 | 待执行 |  |  |
-| 3.4 | 待执行 |  |  |
-| 3.5 | 待执行 |  |  |
-| 3.6 | 待执行 |  |  |
+| 3.1 | 已完成（审查修复见 8.19） | 新增 `web/config.mjs`，集中静态资源前缀与 API 基础地址；入口资源、PDF.js Worker、健康检查与文件流统一核对 | Python 177 项、Node 177 项、API 类型检查与浏览器 PDF 阅读回归通过；默认同源 URL 保持不变 |
+| 3.2 | 已完成（审查修复见 8.19） | 新增 `scripts/dev-web-server.mjs` 与 `dev:web` 脚本；Node 内置 HTTP 静态服务器和流式 API 代理，无新增依赖 | Python 177 项、Node 183 项、API 类型检查通过；隔离书库经开发服务器完成浏览器启动、静态资源与 `/api/items` 代理冒烟 |
+| 3.3 | 已完成（审查修复见 8.19） | 新增 `scripts/build-web.mjs` 与 `build:web` / `check:web`；白名单生成 `dist/web/`，`build.ps1` 和 `Colophon.spec` 统一使用发布产物 | 79 个静态文件生成并通过一致性检查；发布目录不含测试、类型契约、source map 或书库；Python 177 项、Node 188 项、API 类型检查和生成产物检查通过 |
+| 3.4 | 已完成（审查修复见 8.19） | `app/main.py` 集中解析 `COLOPHON_WEB_DIR`；默认 `web/` / `_internal/web/` 不变，拒绝远程 URL，目录无效时启动失败；README 记录用法 | Python 184 项、Node 188 项、API 类型检查与发布产物检查通过；实际 `dist/web/` 启动冒烟覆盖首页、静态文件、favicon 与健康检查 |
+| 3.5 | 已完成（审查修复见 8.19） | 新增 `packaging/nginx/colophon.conf.example`、`packaging/caddy/Caddyfile.example` 与 `docs/same-origin-reverse-proxy.md`；README 增加入口 | Nginx 1.28.0 配置校验与本地同源冒烟通过；静态首页、`.mjs` MIME、favicon、健康检查、文献列表、分组写入/删除及浏览器启动均通过；Caddy 模板未在本机执行验证 |
+| 3.6 | 已完成（审查修复见 8.19） | README 增加三种开发/构建模式速查、进程与端口、前置条件、生成物/配置和回退说明；补齐安装包构建依赖与独立代理启动/回滚流程；反向代理文档与当前命令对齐 | 按文档生成并校验 79 个静态文件；隔离书库启动真实 FastAPI 与 Node 开发服务器，首页、入口模块、revision 和经代理健康检查均返回 200；`git diff --check` 通过 |
 | 4.1 | 待执行 |  |  |
 | 4.2 | 待执行 |  |  |
 | 4.3 | 待执行 |  |  |
@@ -762,6 +762,72 @@
 **严格响应校验**：所有 `*Out` 响应模型启用 Pydantic `strict=True`。已知字段不再把字符串数值等错误类型静默转换为合法 JSON；文献、元数据、AI coverage 等动态扩展字段仍按既有 `extra="allow"` 策略保留。新增测试逐一检查响应模型严格配置，并覆盖文献年份和整理计数的错误类型拒绝。
 
 **验证**：`python -m unittest discover -s tests -q` 为 173 项通过；`node --test tests/*.test.mjs` 为 171 项通过；`npm run check:api`、`python scripts/generate_api_types.py --check` 与 `git diff --check` 均通过。阶段 2 审查发现的三项问题已全部修复，无剩余阻塞项。
+
+### 8.14 步骤 3.1 执行详情（2026-12-08）
+
+**集中配置**：新增 `web/config.mjs`，默认 `staticBaseUrl = '/static'`、`apiBaseUrl = ''`，分别生成静态资源地址与 `/api/...` 请求地址。配置只接受根相对路径或显式 HTTP(S) API 地址，拒绝凭据、查询串、片段、反斜杠、协议相对地址及非 HTTP(S) 协议；不读取 URL 参数、localStorage 或其他页面输入。当前通过受控源码常量配置，后续构建工具可注入同样的受控覆盖值。
+
+**静态 URL 核对**：`web/index.html` 的 12 个样式表、PDF.js 脚本与模块入口改为文档相对的 `./static/...`；在当前 `/` 入口下解析结果与原有 `/static/...` 完全一致，同时避免页面自身重复依赖站点根路径。ES Module 内部原本均为相对导入，保持不变；CSS 无 `url(...)` 资源依赖。PDF.js Worker 改为通过 `staticUrl()` 生成，默认仍为 `/static/vendor/pdfjs/pdf.worker.min.js`。favicon 仍由现有后端 `/favicon.ico` 路由提供，页面未显式引用根路径。
+
+**API 地址核对**：统一 Client、轻量健康检查与 PDF.js 文件流 URL 均接入 `apiBaseUrl`；默认仍分别为 `/api/...`、`/api/health` 与 `/api/items/{id}/file`，路由模板、路径参数编码、查询串、请求方法与 payload 不变。未开放 CORS，也未增加远程地址选择入口；绝对 API 地址只属于明确的部署配置。
+
+**保护网**：新增 `tests/frontend_config.test.mjs` 与 `tests/test_frontend_resource_config.py`，覆盖默认地址、受控代理前缀/绝对地址、非法配置拒绝、入口资源存在性、Worker 配置来源及 CSS 根路径检查；扩展 Client、健康检查和文件流测试，验证配置地址与原有默认行为。
+
+**验证**：完整回归 `python -m unittest discover -s tests -q` 为 177 项通过，`node --test tests/*.test.mjs` 为 177 项通过，`npm run check:api` 与 `git diff --check` 通过。使用隔离书库和本机 Chrome 运行 `tests/phase4_reader_browser.py`，PDF 页面/文本/缩放/旋转、缺失与损坏文件、阅读器 AI、焦点及文件流回归全部通过。本步骤无用户可见行为变化，不涉及数据迁移；回滚时恢复默认配置常量及入口相对路径即可。
+
+### 8.15 步骤 3.2 执行详情（2026-12-08）
+
+**最小方案**：新增 `scripts/dev-web-server.mjs`，只使用 Node 内置 `http`、`fs` 和路径模块；不引入 Vite、打包器或新的 npm 依赖。`package.json` 新增 `npm run dev:web`，默认监听 `127.0.0.1:5173`，将 `/api`、`/api/...` 及原始查询串流式转发到 `127.0.0.1:8765`。请求体、上传内容、二进制响应和 AI 流式响应均不在代理中缓冲，保留业务请求方法与自定义头，过滤逐跳头并重写上游 Host。
+
+**静态资源与安全边界**：入口直接读取 `web/index.html`，`/static/...` 复刻现有 FastAPI 挂载规则并映射到 `web/` 根目录；CSS、ES Module、PDF.js 和图标使用对应 MIME 类型，统一返回 `no-store, must-revalidate` 以支持修改后刷新。路径解码失败、空字节、反斜杠、目录穿越和符号链接越界均被拒绝；只接受 GET/HEAD 静态请求，不提供 SPA 回退。服务器仅监听回环地址，API 目标只允许显式 HTTP 回环源，不读取页面参数，也不开放 CORS。后端未启动时静态页面仍可访问，API 返回带启动提示的 502。
+
+**开发流程**：README 新增双终端命令：`python run.py --browser --no-browser --port 8765` 与 `npm run dev:web`；记录默认端口、`--port` / `--api-url` 选项、静态映射和回退到 `python run.py --browser` 的方式。此开发服务器不替代阶段 3 的发布目录与生产反向代理。
+
+**保护网与验证**：新增 `tests/dev_web_server.test.mjs` 六项集成测试，覆盖入口/MIME/禁缓存、HEAD、静态修改免重启、非法路径与请求方法、API 路径/查询/方法/头/二进制体透传、多 Set-Cookie、后端 409 原样透传和 502、CLI 默认值与回环限制。完整回归 Python 177 项、Node 183 项通过，`npm run check:api`、`python scripts/generate_api_types.py --check` 与 `git diff --check` 通过。使用隔离书库和本机 Chrome 同时启动真实 FastAPI 与开发服务器，页面进入 `data-app-startup="ready"`，浏览器 `/api/items` 经代理返回 200，`/static/app.mjs` 返回 200，无页面未处理异常。本步骤不改变后端协议、数据库或生产行为，不涉及数据迁移；回滚时删除脚本与 `dev:web` 即可继续使用同源模式。
+
+### 8.16 步骤 3.3 执行详情（2026-12-08）
+
+**发布边界**：`web/` 继续作为源码开发目录。入口、favicon、根目录运行时模块与样式，以及 `api/`、`features/`、`library/`、`styles/`、`ui/`、`vendor/` 中的运行时 JS/CSS/HTML/图片/字体属于可发布资源。`api/tsconfig.json`、`openapi.json`、`schema.d.ts` 保留在源码树供检查使用，不复制；测试目录、source map、空文件和符号链接同样排除。运行时门禁依赖的 `api/generated/revision.mjs` 是必发布文件。
+
+**统一命令**：`npm run build:web` 调用无第三方依赖的 `scripts/build-web.mjs`，校验后通过同父目录暂存目录替换 `dist/web/`；`npm run check:web` 不修改产物，逐文件比较内容并拒绝缺失、新增或过期文件。支持 `--out <目录>`，并禁止输出覆盖项目根目录或 `web/` 源码树。发布前检查入口、HTML 本地引用、模块导入、CSS `url()`、`staticUrl()`、PDF.js 主库与 Worker、favicon、revision；类型专用 JSDoc 导入不视为运行时依赖。
+
+**构建接入**：`build.ps1` 在 PyInstaller 前生成静态产物，`Colophon.spec` 从 `dist/web/` 收集到 `_internal/web/`，桌面 `/static` 映射保持不变。README 记录发布白名单、命令、生成物规则及当前 `/static` 前缀限制；本步骤不实现后端指定静态目录或反向代理，留待 3.4 / 3.5。
+
+**验收与回滚**：实际生成 79 个文件，`check:web` 通过；新增五项 Node 测试覆盖白名单、漂移检测、校验失败不覆盖旧产物、缺失资源/Worker 配置/路径穿越及输出目录保护。完整回归 Python 177 项、Node 188 项通过，API 类型检查和生成产物检查通过。未运行完整 Inno Setup 安装包构建。回滚时将 `Colophon.spec` 恢复为收集 `web/`，移除 `build.ps1` 中的静态构建调用及新脚本即可；`dist/` 已 gitignore。
+
+### 8.17 步骤 3.5 执行详情（2026-12-08）
+
+**示例与文档**：新增 Nginx `server {}` 与 Caddy 独立 `Caddyfile` 模板，均将 `/`、`/static/*`、`/favicon.ico` 指向 `dist/web/`，并把 `/api/*` 保留原路径和查询串转发到回环地址 `127.0.0.1:8765`。代理默认监听 `127.0.0.1:8080`，关闭静态缓存，不开放 CORS、不提供 SPA 回退、目录列表或 `/design` 代理。Nginx 关闭请求/响应缓冲并延长 AI 超时；Caddy 使用 `flush_interval -1`。上传代理上限示例为 100 MiB，不替代应用自身校验。
+
+**部署约定**：`docs/same-origin-reverse-proxy.md` 记录静态构建、API 启动、路径映射、代理安装/校验/回滚和本地验收命令，README 增加文档与模板入口。文档明确 `.mjs` 的 MIME 配置：Nginx 自带类型表可能缺省，需在 `http {}` 的 `include mime.types;` 后追加 `types { application/javascript mjs; }`。安全边界明确后端只监听回环或另行设计的受控网络，不公开本地文件浏览接口；示例不含认证/TLS，不能直接作为公网安全方案。
+
+**验证**：使用仓库外隔离书库启动真实 FastAPI（18765）与 Nginx 1.28.0（18080）。`nginx -t` 通过；首页、`/static/app.mjs`、favicon、`/api/health`、`/api/items` 均返回 200，`.mjs` 返回 `application/javascript`，未知路径与 `/design` 返回 404。经代理创建并删除测试分组成功，确认 JSON 请求体和 DELETE 方法透传。本机 Chrome 打开代理首页进入 `data-app-startup="ready"`，健康检查 revision 为 2，无页面未处理异常。完整回归 Python 184 项、Node 188 项、API 类型检查、OpenAPI 产物检查、静态构建检查与 `git diff --check` 均通过。Caddy 官方二进制下载受网络连接重置影响，未完成本机 `caddy validate` 或运行验证，文档保留明确的本地验收步骤；不将其记为已验证。
+
+**回滚与范围**：删除模板、部署文档与 README 入口即可，无产品代码、接口契约、数据库或安装包构建变化。开发服务器和桌面同源模式不受影响。
+
+### 8.18 步骤 3.6 执行详情（2026-12-08）
+
+**模式与进程**：README 新增速查表，明确源码同源开发（FastAPI `8765`）、前后端分离开发（FastAPI `8765` + Node `5173`）、桌面安装包（运行时 exe 内 FastAPI `8765`，由窗口访问）和独立静态部署（FastAPI `8765` + Nginx/Caddy `8080`）各自的进程、访问地址、静态资源来源与前置条件。说明默认端口可用 `--port` / `COLOPHON_PORT` 调整，非 `--reload` 模式端口占用时以启动日志中的顺延结果为准。
+
+**命令与产物**：源码运行明确普通模式不需要 Node；分离开发、静态构建和类型检查需要 Node.js 22。保留并核对 `dev:web`、`build:web`、`check:web`、`check:api` 与 `generate_api_types.py --check` 的实际命令；记录 `web/`、`dist/web/`、`_internal/web/` 的来源与“不手工编辑”规则。安装包章节补齐 Python、Node、PyInstaller 和 Inno Setup 前置条件，说明 `build.ps1` 的依赖安装、产物检查、静态构建、`-Python` 与 `-SkipDependencies` 行为。
+
+**配置与回退**：记录 `COLOPHON_WEB_DIR`、`COLOPHON_LIBRARY`、`COLOPHON_PORT`、`COLOPHON_DEBUG` 的用途；分离开发通过停止 Node 与 API 后运行 `python run.py --browser` 回退；安装包回退需重新构建并替换发布文件；独立部署通过停止代理并移除配置回退。反向代理文档改为先检查生成产物再构建/校验，明确代理模式无需设置 `COLOPHON_WEB_DIR`，并将 Caddy 配置路径示例改为 `%USERPROFILE%`，避免依赖特定用户目录。
+
+**验证**：在 Node v24.18.0、Python 3.10.0 环境按文档运行 `npm.cmd run build:web` 与 `npm.cmd run check:web`，79 个文件生成且一致性检查通过。使用仓库外隔离书库在 `18765` 启动真实 FastAPI、在 `15173` 启动真实 Node 开发服务器；首页、`/static/app.mjs`、`/static/api/generated/revision.mjs` 与经代理的 `/api/health` 均返回 200，健康检查 `ok=true`、`apiRevision=2`，结束后已停止测试进程。`git diff --check` 通过。本步骤仅修改文档与计划记录，无产品代码或接口行为变化；如需回滚文档，恢复本次修改前的 README 和部署文档即可。
+
+### 8.19 阶段 3 审查修复与收尾（2026-12-08）
+
+**开发服务器边界**：`scripts/dev-web-server.mjs` 只公开 `/`、`/favicon.ico` 和 `/static/*`，根目录模块、配置文件、`/static` 与 `/static/`、目录入口和未知路径均返回 404，不再提供目录 index 回退。字符串与 `URL` 实例形式的 API 目标统一经过回环 HTTP origin 校验，不能再通过直接传 `URL` 绕过协议、主机、路径或凭据限制。新增根文件、目录和恶意 `URL` 对象回归用例。
+
+**静态前缀决定**：阶段 3 保持 `/static` 为唯一静态挂载，不引入尚未贯通 HTML、Python、开发服务器和代理的构建时配置机制。`web/config.mjs` 导出固定 `STATIC_BASE_URL`；`staticBaseUrl` 的非 `/static` 覆盖会明确报错，`apiBaseUrl` 仍支持受控根相对路径或显式 HTTP(S) 地址。入口 14 个资源、PDF.js Worker 与代理继续使用同一映射。
+
+**发布校验与恢复**：`scripts/build-web.mjs` 的模块依赖扫描扩展到 `.js`，入口资源只从实际 `script` / `link` 标签提取并忽略 HTML 注释；空的可选资源按文档排除，必需资源为空仍报错。发布切换改为“完整暂存树 → 旧产物备份 → 安装新树”，安装失败自动恢复旧产物，恢复失败则保留备份并报告路径；明确该过程不是跨平台原子替换，文档要求发布窗口内短暂停止访问。新增普通 JS 导入、注释资源、安装失败恢复及恢复失败保留备份测试。输出位置继续拒绝项目根、源码树、文件与符号链接。
+
+**代理公开范围**：Nginx 使用精确首页/favicon、`/static/` 文件路由与 404 兜底，拒绝目录及无尾斜杠目录重定向；Caddy 使用具名精确首页/favicon 匹配器，并只对构建发布的扩展名开放 `/static/*`。文档明确构建器是发布内容白名单，Nginx 不冒充文件类型白名单，代理不公开 `/app.mjs`、`/config.mjs`、`/static/` 或 `/design`。
+
+**持续集成**：CI 与 release 回归步骤在 API 类型检查后增加 `build:web` 和 `check:web`，防止发布产物校验未进入自动检查。
+
+**验证**：完整回归 `python -m unittest discover -s tests -q` 为 184 项通过，`node --test tests/*.test.mjs` 为 191 项通过；`npm run check:api`、`python scripts/generate_api_types.py --check`、`npm run build:web`、`npm run check:web` 与 `git diff --check` 均通过。使用隔离书库同时启动真实 FastAPI 与 Node 开发服务器，首页、favicon、静态模块、健康检查和文献列表返回 200，根文件与目录路径返回 404，健康检查 `apiRevision=2`。Nginx 本地配置校验和公开路径冒烟通过，包含无尾斜杠目录 404；Caddy 已完成静态语法与路由审查，但本机二进制下载超时，仍未完成 `caddy validate` 与运行验证，不将其记为已验证。未运行完整 Inno Setup 安装包构建。本步骤不改变 API 契约、数据库或桌面默认行为，不涉及数据迁移。
 
 ## 9. 完成定义
 

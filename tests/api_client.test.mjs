@@ -37,6 +37,17 @@ test('JSON GET preserves the relative path and does not send credentials or a bo
   assert.ok(call[1].signal instanceof AbortSignal);
 });
 
+test('API base address is applied without changing route encoding or query strings', async () => {
+  let url;
+  const client = createApiClient({apiBaseUrl:'https://api.example.test', fetchImpl:async path => {
+    url = path;
+    return response({items:[]});
+  }});
+
+  await client.request('/api/items');
+  assert.equal(url, 'https://api.example.test/api/items');
+});
+
 test('JSON writes serialize the body and merge custom headers without mutating them', async () => {
   const headers = {'X-Colophon-Delete':'permanent'};
   let call;

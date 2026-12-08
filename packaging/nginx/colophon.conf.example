@@ -1,0 +1,75 @@
+# Colophon 本地同源反向代理示例（Nginx）。
+#
+# 部署：复制到 Nginx 的 conf.d/（或放入 sites-enabled/），修改 root 为 dist/web 的
+# 绝对路径，然后执行 nginx -t 和 nginx -s reload。本文件属于 http {} 上下文。
+# 入口仍使用 /static 前缀：/static/app.mjs -> dist/web/app.mjs。
+# 静态 URL 只公开 /、/favicon.ico 和 /static/*；/api/* 仅作为后端代理例外。
+# 发布目录必须由 build:web 生成并通过 check:web，不要手工复制其他文件。
+# 主配置的 http {} 还需在 include mime.types 后追加：
+#   types { application/javascript mjs; }
+# 部分 Nginx 自带的 mime.types 未包含 .mjs，缺失时 ES Module 会被拒绝加载。
+# 默认只监听 127.0.0.1:8080，不提供 TLS、认证或公网访问配置。
+
+server {
+    listen 127.0.0.1:8080;
+    server_name localhost;
+
+    root /srv/colophon/dist/web;
+
+    # PDF 上传可能较大；这里只放大代理接收上限，不替代服务端业务校验。
+    client_max_body_size 100m;
+
+    # / -> 发布目录中的 index.html；不提供 SPA 回退。
+    location = / {
+        try_files /index.html =404;
+        add_header Cache-Control "no-store, must-revalidate" always;
+    }
+
+    # favicon 是唯一直接公开的根目录文件。
+    location = /favicon.ico {
+        try_files /favicon.ico =404;
+        expires off;
+        add_header Cache-Control "no-store, must-revalidate" always;
+    }
+
+    # /static 本身及目录入口不公开；目录不能触发 index 或重定向。
+    location = /static/ {
+        return 404;
+    }
+
+    # 保留前端现有的 /static URL，但物理文件位于发布目录根目录。
+    location ^~ /static/ {
+        rewrite ^/static/(.*)$ /$1 break;
+        if ($uri ~ /$) {
+            return 404;
+        }
+        # try_files 对无尾斜杠目录可能发起重定向；先确认它是普通文件。
+        if (!-f $request_filename) {
+            return 404;
+        }
+        try_files $uri =404;
+        expires off;
+        add_header Cache-Control "no-store, must-revalidate" always;
+    }
+
+    # 无尾斜杠的 proxy_pass 保留原始 /api 路径和查询串。
+    # 上传请求体与 AI 流式响应不经过代理缓冲。
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # 精确路由与 ^~ /static/、^~ /api/ 已在上方匹配；其余路径一律 404。
+    # 不要恢复为按原路径提供文件的通用 location /，否则会公开 app.mjs 等文件。
+    location ~ ^/ {
+        return 404;
+    }
+}

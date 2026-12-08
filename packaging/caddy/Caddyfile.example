@@ -1,0 +1,68 @@
+# Colophon 本地同源反向代理示例（Caddy）。
+#
+# 部署：复制为 Caddyfile，修改 root 为 dist/web 的绝对路径，再运行
+# caddy validate --config Caddyfile && caddy run --config Caddyfile。
+# 浏览器打开 http://127.0.0.1:8080/。默认只监听回环地址。
+# 静态 URL 只公开 /、/favicon.ico 和 /static/*；/api/* 仅作为后端代理例外。
+# 发布目录必须由 build:web 生成并通过 check:web，不要手工复制其他文件。
+
+{
+	admin off
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	root * /srv/colophon/dist/web
+
+	# PDF 上传可能较大；这里只放大代理接收上限，不替代服务端业务校验。
+	request_body {
+		max_size 100MB
+	}
+
+	header {
+		Cache-Control "no-store, must-revalidate"
+		-Server
+	}
+
+	# 只允许构建脚本发布的扩展名；匹配不到扩展名或目录入口时返回 404。
+	@published_static {
+		path_regexp ^/static/.+\.(mjs|js|css|html|ico|png|svg|jpe?g|webp|woff2?)$
+	}
+
+	# 首页与 favicon 使用具名精确匹配器，公开范围一目了然。
+	@home path /
+	@favicon path /favicon.ico
+
+	# 首页只映射到 index.html，不对其他路径做 index 回退。
+	handle @home {
+		rewrite * /index.html
+		file_server
+	}
+
+	# favicon 是唯一直接公开的根目录文件。
+	handle @favicon {
+		file_server
+	}
+
+	# 保留前端现有的 /static URL，但物理文件位于发布目录根目录。
+	# handle_path 会剥掉 /static 前缀；上面的扩展名匹配排除了目录路径。
+	handle @published_static {
+		handle_path /static/*
+		file_server
+	}
+
+	# 反向代理保留原始 /api 路径、查询串和请求体；AI 流式响应立即刷新。
+	# 不启用 CORS；浏览器始终只访问 http://127.0.0.1:8080 这一个源。
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8765 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto {scheme}
+			flush_interval -1
+		}
+	}
+
+	# 其余路径一律 404，不提供 /app.mjs、/config.mjs、/static/、/design 等入口。
+	handle {
+		respond "Not Found" 404
+	}
+}

@@ -1,3 +1,5 @@
+import {apiUrl, frontendConfig} from '../config.mjs';
+
 /** @typedef {import('./generated/schema.d.ts').ApiRequestPath} ApiRequestPath */
 /** @typedef {import('./generated/schema.d.ts').ApiRouteTemplate} ApiRouteTemplate */
 /**
@@ -69,8 +71,9 @@ export class ApiError extends Error {
  * @param {object} [options]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {number} [options.timeoutMs]
+ * @param {string} [options.apiBaseUrl]
  */
-export function createApiClient({fetchImpl = globalThis.fetch, timeoutMs = 30_000} = {}) {
+export function createApiClient({fetchImpl = globalThis.fetch, timeoutMs = 30_000, apiBaseUrl = frontendConfig.apiBaseUrl} = {}) {
   /**
    * @template {ApiRequestPath} P
    * @template {import('./generated/schema.d.ts').ApiMethod} [M='GET']
@@ -101,7 +104,7 @@ export function createApiClient({fetchImpl = globalThis.fetch, timeoutMs = 30_00
     if (body !== undefined && !isFormData) requestHeaders.set('Content-Type', 'application/json');
 
     try {
-      const response = await fetchImpl(path, {
+      const response = await fetchImpl(apiUrl(path, apiBaseUrl), {
         ...options,
         method,
         headers:requestHeaders,

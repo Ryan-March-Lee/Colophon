@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev:web": "node scripts/dev-web-server.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "check:web": "node scripts/build-web.mjs --check",
     "check:api": "tsc --noEmit -p web/api/tsconfig.json"
   },
   "devDependencies": {

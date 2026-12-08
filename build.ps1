@@ -45,6 +45,8 @@ if (!$SkipDependencies) {
 if ($LASTEXITCODE -ne 0) { throw "Build metadata generation failed." }
 & $Python scripts/generate_api_types.py --check
 if ($LASTEXITCODE -ne 0) { throw "Generated API artifacts are stale." }
+& node scripts/build-web.mjs
+if ($LASTEXITCODE -ne 0) { throw "Static frontend build failed." }
 & $Python -m PyInstaller --noconfirm --clean Colophon.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed." }
 

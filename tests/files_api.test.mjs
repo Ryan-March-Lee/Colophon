@@ -40,6 +40,12 @@ test('itemFileUrl encodes the id for the PDF.js stream resource', () => {
   assert.equal(api.itemFileUrl('paper/one'), '/api/items/paper%2Fone/file');
 });
 
+test('PDF file stream uses the configured API base address and keeps the id encoded', () => {
+  const api = createFilesApi({apiBaseUrl:'https://api.example.test', request:async () => { throw new Error('must not request'); }});
+
+  assert.equal(api.itemFileUrl('paper/one'), 'https://api.example.test/api/items/paper%2Fone/file');
+});
+
 test('file listing HTTP errors preserve server details', async () => {
   const cause = new ApiError('HTTP 404', {kind:'http', status:404, data:{detail:'文件夹不存在或不可读'}});
   const api = createFilesApi({request:async () => { throw cause; }});

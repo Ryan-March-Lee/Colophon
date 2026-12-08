@@ -17,6 +17,17 @@ test('startup health keeps the lightweight GET and response object unchanged', a
   assert.deepEqual(call, ['/api/health']);
 });
 
+test('startup health uses the configured API base address', async () => {
+  let url;
+  const api = createHealthApi({apiBaseUrl:'/backend', fetchImpl:async path => {
+    url = path;
+    return {ok:true};
+  }});
+
+  await api.getHealth();
+  assert.equal(url, '/backend/api/health');
+});
+
 test('startup health leaves network failure handling to the retryable offline state', async () => {
   const cause = new TypeError('offline');
   const api = createHealthApi({fetchImpl:async () => { throw cause; }});

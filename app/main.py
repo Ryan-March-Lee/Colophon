@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import os
+import re
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -21,10 +24,29 @@ from .release import installed_build
 from . import repo
 
 RESOURCE = resource_root()
-WEB = RESOURCE / "web"
-DOCS = RESOURCE / "docs"
 # One identity per service process; unlike browser storage this survives WebView restarts.
 STARTUP_ID = uuid4().hex
+
+
+def resolve_web_dir(default: Path | None = None) -> Path:
+    """Resolve the local static directory once, before mounting the application.
+
+    Unset or empty COLOPHON_WEB_DIR keeps the bundled/source ``web/`` directory.
+    Relative overrides are resolved against the process working directory.
+    """
+    configured = os.environ.get("COLOPHON_WEB_DIR", "").strip()
+    if configured and re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", configured):
+        raise ValueError("COLOPHON_WEB_DIR 只接受本地目录路径，不接受远程 URL")
+    directory = Path(configured).expanduser() if configured else (default or RESOURCE / "web")
+    directory = directory.resolve()
+    if not directory.is_dir():
+        source = "COLOPHON_WEB_DIR" if configured else "默认静态目录"
+        raise FileNotFoundError(f"{source}不存在或不是目录：{directory}")
+    return directory
+
+
+WEB = resolve_web_dir()
+DOCS = RESOURCE / "docs"
 
 
 class NoCacheStaticFiles(StaticFiles):

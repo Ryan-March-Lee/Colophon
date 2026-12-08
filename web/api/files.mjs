@@ -1,3 +1,4 @@
+import {apiUrl, frontendConfig} from '../config.mjs';
 import {ApiError, apiClient, buildApiPath} from './client.mjs';
 /** @typedef {import('./generated/schema.d.ts').FSListOut} FSListOut */
 
@@ -21,13 +22,14 @@ function listFailure(error) {
  *
  * @param {object} [options]
  * @param {typeof apiClient.request} [options.request]
+ * @param {string} [options.apiBaseUrl]
  */
-export function createFilesApi({request = apiClient.request} = {}) {
+export function createFilesApi({request = apiClient.request, apiBaseUrl = frontendConfig.apiBaseUrl} = {}) {
   // Resource locator for PDF.js, which streams the response itself instead of
   // using the JSON client. Keep the URL construction at the API boundary.
   /** @param {string} itemId @returns {string} */
   function itemFileUrl(itemId) {
-    return buildApiPath('/api/items/{item_id}/file', {item_id:itemId});
+    return apiUrl(buildApiPath('/api/items/{item_id}/file', {item_id:itemId}), apiBaseUrl);
   }
 
   /**

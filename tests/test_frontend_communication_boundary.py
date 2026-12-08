@@ -43,7 +43,7 @@ class FrontendCommunicationBoundaryTests(unittest.TestCase):
 
     def test_health_uses_the_lightweight_api_not_the_json_client(self):
         text = (API / "health.mjs").read_text(encoding="utf-8")
-        self.assertIn("fetchImpl('/api/health')", text)
+        self.assertIn("fetchImpl(apiUrl('/api/health', apiBaseUrl))", text)
         self.assertNotIn("apiClient", text)
 
 

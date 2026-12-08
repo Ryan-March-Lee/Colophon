@@ -40,3 +40,9 @@ jobs:
 
       - name: Check frontend API types
         run: npm.cmd run check:api
+
+      - name: Check static frontend build
+        run: |
+          npm.cmd run build:web
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd run check:web

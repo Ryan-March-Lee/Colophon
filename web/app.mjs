@@ -40,9 +40,10 @@ import {createModal} from './ui/modal.mjs';
 import {bindKeyboard} from './ui/keyboard.mjs';
 import {createToast, escapeHTML} from './ui/dom.mjs';
 import {prepareStartup} from './startup.mjs';
+import {staticUrl} from './config.mjs';
 
 const $ = selector => document.querySelector(selector);
-if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.js';
+if (window.pdfjsLib) window.pdfjsLib.GlobalWorkerOptions.workerSrc = staticUrl('vendor/pdfjs/pdf.worker.min.js');
 
 const notify = createToast($('#toast'));
 const readerRoot = $('#reader');

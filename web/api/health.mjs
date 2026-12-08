@@ -1,3 +1,4 @@
+import {apiUrl, frontendConfig} from '../config.mjs';
 import {API_REVISION} from './generated/revision.mjs';
 
 /**
@@ -29,11 +30,12 @@ export function compatibleStartupId(payload, expectedRevision) {
  * @param {object} [options]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {number} [options.expectedRevision]
+ * @param {string} [options.apiBaseUrl]
  */
-export function createHealthApi({fetchImpl = globalThis.fetch, expectedRevision = API_REVISION} = {}) {
+export function createHealthApi({fetchImpl = globalThis.fetch, expectedRevision = API_REVISION, apiBaseUrl = frontendConfig.apiBaseUrl} = {}) {
   /** @returns {Promise<Response>} Raw response so callers can inspect transport failures. */
   async function getHealth() {
-    return fetchImpl('/api/health');
+    return fetchImpl(apiUrl('/api/health', apiBaseUrl));
   }
 
   /**

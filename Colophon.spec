@@ -14,7 +14,7 @@ from PyInstaller.utils.hooks import collect_all
 ROOT = Path(SPECPATH)
 
 datas = [
-    (str(ROOT / "web"), "web"),
+    (str(ROOT / "dist" / "web"), "web"),
     (str(ROOT / "docs"), "docs"),
     (str(ROOT / "app" / "schema.sql"), "app"),
     (str(ROOT / "build" / "colophon-build.json"), "."),
