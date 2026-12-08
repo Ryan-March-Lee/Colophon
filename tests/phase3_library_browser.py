@@ -53,7 +53,7 @@ def navigate(page):
     tag = page.locator('#filterzone [data-act="tag-toggle"]')
     tag.click()
     expect(tag).to_have_attribute('aria-pressed', 'true')
-    expect(tag.locator('.fcount')).to_have_text('24')
+    expect(tag.locator('.tag-count')).to_have_text('24')
     page.locator('#filterzone [data-act="tag-exclude"]').click()
     expect(tag).to_have_attribute('aria-pressed', 'false')
     expect(page.locator('#papers .paper')).to_have_count(0)
@@ -381,7 +381,11 @@ def check_list_tag_order(page):
         complete_entry_search(test_page, keyword='Tag order fixture')
         rows = [test_page.locator(f'#papers .paper[data-id="order-{i}"] .ptags .tag') for i in range(2)]
         expected = [t['name'] for t in ordered]
-        group_more = test_page.locator('#filterzone [data-act="group-expand"][data-group="group-1"]')
+        first_card = test_page.locator('#filterzone .group-card[data-shared-id="group-1"]')
+        expect(first_card).to_have_attribute('data-variant', 'compact')
+        expect(first_card).to_have_attribute('data-count-mode', 'contextual')
+        expect(first_card.locator('.tag-option')).to_have_count(4)
+        group_more = first_card.locator('[data-act="group-expand"]')
         groups_more = test_page.locator('#groupsExpand')
         expect(test_page.locator('#tag-toggle-alpha')).to_have_count(0)
         expect(test_page.locator('#tag-toggle-tag-7')).to_have_count(0)

@@ -47,7 +47,10 @@ function item(id, opts) {
   const button = {
     id:'tag-toggle-tag-1',
     dataset:{id:'tag-1', act:'tag-toggle'},
-    closest:() => scroll,
+    closest:selector => {
+      assert.equal(selector, '.group-card-options');
+      return scroll;
+    },
   };
   const updated = {closest:() => scroll, focused:false, focus(){ this.focused = true; }};
   const root = {addEventListener:(type, listener) => listeners.set(type, listener)};

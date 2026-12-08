@@ -84,14 +84,14 @@ def metrics(page, view):
         'entryKeywordInput': '#entryKeyword',
         'entrySubmit': '.entry-submit',
         'entryTagScroll': '.entry-tag-scroll',
-        'entryFirstGroup': '.entry-tag-group',
-        'entryTagOptions': '.entry-tag-options',
-        'entryFirstOption': '.entry-tag-option',
+        'entryFirstGroup': '.group-card[data-variant="wide"]',
+        'entryTagOptions': '.group-card-options',
+        'entryFirstOption': '.tag-option',
         'workspaceSearch': '.topbar .search',
         'workspaceSearchInput': '#search',
         'workspaceSidebar': '#sidebar',
-        'workspaceFirstGroup': '.query-group',
-        'workspaceFirstGroupOptions': '.qg-options',
+        'workspaceFirstGroup': '.group-card[data-variant="compact"]',
+        'workspaceFirstGroupOptions': '.group-card-options',
         'workspaceFirstOption': '.tag-option',
     }
     if view == 'entry':
@@ -149,7 +149,7 @@ def capture(page, files, controller, output):
         page.set_viewport_size({'width': width, 'height': HEIGHT})
         open_entry(page)
         page.evaluate('document.documentElement.dataset.theme = "light"')
-        expect(page.locator('.entry-tag-group')).to_have_count(1)
+        expect(page.locator('.group-card[data-variant="wide"]')).to_have_count(1)
         page.screenshot(path=str(output / f'entry-{width}.png'))
         entry_metrics = metrics(page, 'entry')
         page.evaluate('''() => {
@@ -217,7 +217,7 @@ def capture(page, files, controller, output):
             page.screenshot(path=str(output / f'workspace-filters-{width}.png'))
             workspace_metrics.update({
                 'workspaceSidebarOpen': rect(page, '#sidebar'),
-                'workspaceFirstGroupOpen': rect(page, '.query-group'),
+                'workspaceFirstGroupOpen': rect(page, '.group-card[data-variant="compact"]'),
                 'workspaceFirstOptionOpen': rect(page, '.tag-option'),
             })
         animations = page.evaluate('window.baselineAnimations')

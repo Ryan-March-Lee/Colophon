@@ -68,13 +68,13 @@ export function createTagQuery(onMutation = () => {}) {
         const button = event.target.closest('[data-act]');
         const action = button?.dataset.act;
         if (action === 'tag-toggle' || action === 'tag-exclude') {
-          const options = button.closest('.qg-options');
+          const options = button.closest('.group-card-options');
           const scrollLeft = options?.scrollLeft;
           const scrollTop = options?.scrollTop;
           api.toggle(button.dataset.id, action === 'tag-exclude');
           onChange(button.id);
           const updated = getElementById(button.id);
-          const updatedOptions = updated?.closest('.qg-options');
+          const updatedOptions = updated?.closest('.group-card-options');
           if (updated && updatedOptions) {
             updatedOptions.scrollTo(scrollLeft, scrollTop);
             updated.focus({preventScroll:true});

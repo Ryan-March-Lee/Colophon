@@ -447,6 +447,44 @@ test('entry renders the shared hero field with the submit action outside its she
   assert.match(root.innerHTML, /<\/div><button class="btn primary entry-submit" type="submit"/);
 });
 
+test('entry renders absolute-count GroupCards with page-owned actions and stable identities', t => {
+  const {entry, root} = controllerHarness(t);
+  const results = {innerHTML:''};
+  const status = {textContent:''};
+  const more = {hidden:false};
+  root.querySelector = selector => ({'#entryTagResults':results, '#entryTagStatus':status, '.entry-more':more})[selector] || null;
+  entry.show({online:true});
+  assert.match(results.innerHTML, /class="group-card" data-shared="tag-group" data-shared-id="g1"/);
+  assert.match(results.innerHTML, /data-shared-id="g1" data-variant="wide" data-count-mode="absolute" data-expanded="true" style="--gc:var\(--c-topic\)"/);
+  assert.match(results.innerHTML, /class="group-card group-card-unfiled" data-shared="tag-group" data-shared-id="@unfiled"/);
+  assert.match(results.innerHTML, /data-shared-id="@unfiled"[^>]*style="--gc:var\(--warn\)"/);
+  assert.match(results.innerHTML, /data-variant="wide" data-count-mode="absolute"/);
+  assert.doesNotMatch(results.innerHTML, /entry-tag-group|entry-tag-options/);
+  assert.match(results.innerHTML, /id="entry-tag-a" data-shared="tag" data-shared-id="a"/);
+  assert.match(results.innerHTML, /id="entry-exclude-a"/);
+  assert.match(results.innerHTML, /data-act="entry-tag"/);
+  assert.match(results.innerHTML, /data-act="entry-exclude-tag"/);
+  assert.match(results.innerHTML, /class="tag-option entry-tag-option"/);
+  assert.match(results.innerHTML, /<span class="tag-name">Alpha<\/span><span class="tag-count">1<\/span>/);
+  assert.doesNotMatch(results.innerHTML, /data-act="group-expand"/);
+});
+
+test('entry resolves and validates GroupCard colors in the page adapter', t => {
+  const coloredTree = {groups:[
+    {id:'g1', name:'方法', color:'#336699', tags:[{id:'a', name:'Alpha'}]},
+    {id:'invalid', name:'非法颜色', color:'red;--injected:1', tags:[{id:'b', name:'Beta'}]},
+  ], unfiled:[{id:'c', name:'中文标签'}]};
+  const {entry, root} = controllerHarness(t, {library:{getTagTree:() => coloredTree}});
+  const results = {innerHTML:''};
+  root.querySelector = selector => ({'#entryTagResults':results, '#entryTagStatus':{textContent:''}, '.entry-more':{hidden:false}})[selector] || null;
+  entry.show({online:true});
+  assert.match(results.innerHTML, /data-shared-id="g1"[^>]*style="--gc:#336699"/);
+  assert.match(results.innerHTML, /data-shared-id="invalid"[^>]*style="--gc:var\(--c-topic\)"/);
+  assert.match(results.innerHTML, /data-shared-id="@unfiled"[^>]*style="--gc:var\(--warn\)"/);
+  assert.doesNotMatch(results.innerHTML, /red;|--injected/);
+  assert.equal(coloredTree.groups[1].color, 'red;--injected:1', 'the library view model is not mutated');
+});
+
 test('entry keyboard owns slash and suppresses hidden workspace shortcuts', () => {
   const listeners = new Map();
   const document = {activeElement:null, addEventListener(type, listener) { listeners.set(type, listener); }};

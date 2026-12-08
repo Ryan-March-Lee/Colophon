@@ -148,7 +148,22 @@ def check_search_ui(page):
     expect(submit).to_be_enabled()
     expect(page.locator('#search')).to_have_value('')
 
+    card = page.locator('#entryTagResults .group-card')
+    expect(card).to_have_count(1)
+    expect(card).to_have_attribute('data-shared', 'tag-group')
+    expect(card).to_have_attribute('data-variant', 'wide')
+    expect(card).to_have_attribute('data-count-mode', 'absolute')
+    expect(card).to_have_css('border-top-style', 'solid')
+    expect(card).to_have_css('border-top-color', 'rgb(51, 102, 153)')
+    expect(card).to_have_css('border-radius', '8px')
+    group_id = card.get_attribute('data-shared-id')
+    assert group_id
+    expect(page.locator('#entryTagResults .entry-tag-group')).to_have_count(0)
+    expect(page.locator('#entryTagResults #entryTray')).to_have_count(0)
+    expect(page.locator('#entryTray .group-card')).to_have_count(0)
+
     page.locator('#entryTagFilter').fill('Shared')
+    expect(card).to_have_attribute('data-shared-id', group_id)
     shared = page.locator('[data-act="entry-tag"]').filter(has_text='Shared tag')
     shared_id = tag_id(page, 'Shared tag')
     expect(shared).to_contain_text('Shared tag')
@@ -157,7 +172,7 @@ def check_search_ui(page):
     expect(shared).to_have_attribute('data-shared-id', shared_id)
     expect(shared).to_have_css('height', '34px')
     exclude = page.locator(
-        f'.entry-tag-options .tag-controls:has([data-id="{shared_id}"]) [data-act="entry-exclude-tag"]')
+        f'.group-card-options .tag-controls:has([data-id="{shared_id}"]) [data-act="entry-exclude-tag"]')
     expect(exclude).to_have_css('height', '34px')
     expect(exclude).to_have_css('width', '30px')
     expect(shared).to_have_attribute('data-variant', 'wide')
@@ -482,7 +497,8 @@ def check_responsive(page, controller):
 def check_resources(page, resources):
     for path in ('features/search/entry.mjs', 'features/search/entry-state.mjs', 'features/search/entry.css',
                  'features/search/workspace.mjs', 'ui/search-field.mjs', 'ui/search-field.css',
-                 'ui/tag-option.mjs', 'ui/tag-option.css', 'ui/tag-chip.mjs', 'ui/tag-chip.css'):
+                 'ui/tag-option.mjs', 'ui/tag-option.css', 'ui/tag-chip.mjs', 'ui/tag-chip.css',
+                 'ui/group-card.mjs', 'ui/group-card.css'):
         assert path in resources, path
         status, mime = resources[path]
         assert status == 200, (path, status)

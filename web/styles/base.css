@@ -232,18 +232,6 @@
   .filter-option:disabled{opacity:.42;cursor:default}
   .filter-option .fcount,.filter-check .fcount{font-size:9.5px;color:var(--muted-2);font-variant-numeric:tabular-nums}
   .group-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:5px}
-  .query-group{--gc:var(--c-topic);min-width:0;border:1px solid var(--line);border-top:2px solid var(--gc);border-radius:6px;background:var(--panel-2);padding:5px 6px 6px}
-  .query-group.unfiled{--gc:var(--warn)}
-  .query-group[hidden]{display:none}
-  .qg-head{display:flex;align-items:center;gap:5px;min-width:0;margin-bottom:5px}
-  .qg-name{font-size:10.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-  .qg-mark{font-size:8.5px;color:var(--warn);flex:none}
-  .qg-foot{font-size:9px;color:var(--muted-2);font-variant-numeric:tabular-nums;flex:none}
-  .qg-controls{display:flex;align-items:flex-start;gap:4px}
-  .qg-options{display:flex;align-items:center;gap:4px;min-width:0;overflow:auto;scrollbar-width:thin}
-  .query-group.expanded .qg-options{flex-wrap:wrap;max-height:84px}
-  .qg-more{height:22px;font-size:9.5px;color:var(--accent);white-space:nowrap;flex:none;padding:2px}
-  .qg-more:hover{text-decoration:underline}
   .group-overflow{display:flex;justify-content:center;margin-top:3px}
   .group-overflow button{font-size:10px;color:var(--muted);padding:2px 6px}
   .group-overflow button:hover{color:var(--accent);text-decoration:underline}

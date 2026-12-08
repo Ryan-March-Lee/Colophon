@@ -92,44 +92,9 @@
   overflow-y:auto;
   overscroll-behavior:contain;
   scrollbar-gutter:stable;
-  border-top:1px solid var(--line);
+  padding-block:var(--space-2);
 }
-.entry-tag-group { padding:13px 0 10px; border-bottom:1px solid var(--line); }
-.entry-tag-group h3 {
-  display:flex;
-  align-items:center;
-  gap:7px;
-  margin:0 0 8px;
-  padding-inline-start:9px;
-  border-inline-start:3px solid var(--gc);
-  font-size:12px;
-  font-weight:700;
-  line-height:1.5;
-  overflow-wrap:anywhere;
-}
-.entry-tag-options { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; }
-.entry-tag-options .tag-controls { display:flex; min-width:0; }
-.entry-tag-option {
-  --tag-option-height:34px;
-  --tag-option-padding:6px 9px;
-  --tag-option-radius:7px;
-  --tag-option-font-size:12px;
-  --option-selected-bg:color-mix(in srgb, var(--tc) 12%,var(--panel));
-  --option-selected-border:color-mix(in srgb, var(--tc) 55%,var(--line));
-  --option-selected-ink:var(--ink);
-  flex:1;
-  justify-content:space-between;
-  gap:8px;
-}
-.entry-tag-options .tag-controls .entry-tag-option { border-top-right-radius:0; border-bottom-right-radius:0; }
-.entry-tag-options .tag-controls .tag-exclude-toggle {
-  width:30px;
-  height:34px;
-  border:1px solid var(--line);
-  border-left:0;
-  border-radius:0 7px 7px 0;
-  background:var(--panel);
-}
+.entry-tag-results { display:grid; gap:var(--space-3); min-width:0; }
 .entry-no-tags { margin:0; padding:28px 0; color:var(--muted); font-size:12px; text-align:center; }
 .entry-tag-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:10px; color:var(--muted-2); font-size:11px; }
 .entry-tag-foot [hidden] { display:none; }
@@ -140,7 +105,6 @@
 
 @media (max-width:960px) {
   .search-entry { padding-inline:clamp(16px, 5vw, 40px); }
-  .entry-tag-options { grid-template-columns:repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width:620px) {
@@ -153,7 +117,6 @@
 }
 
 @media (max-width:480px) {
-  .entry-tag-options { grid-template-columns:minmax(0, 1fr); }
   .entry-section-head { align-items:flex-start; flex-direction:column; gap:3px; }
   .entry-tag-foot { align-items:flex-start; }
 }

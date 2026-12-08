@@ -4,7 +4,7 @@ import {transferIcon as importIcon} from '../transfer/icons.mjs';
 import {METADATA_FACETS, SCOPE_LABELS as LABEL_STATE_LABELS, labelOf, metadataValues} from './model.mjs';
 import {fieldLabel} from '../metadata/fields.mjs';
 import {renderSearchField} from '../../ui/search-field.mjs';
-import {renderTagOption} from '../../ui/tag-option.mjs';
+import {renderGroupCard} from '../../ui/group-card.mjs';
 
 const ORGANIZE_HASH = '#organize';
 
@@ -102,25 +102,17 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
   }
 
   function renderTagGroup(def){
-    const {id:groupId, tags} = def;
-    const isUnfiled = groupId === Retrieval.UNFILED;
-    const result = groupEval(groupId);
-    const expanded = state.expandedGroups.has(groupId);
-    const visible = expanded ? tags : tags.slice(0,4);
-    const color = tagColor(def);
-    const options = visible.map(function(t){
-      const option = result && result.options.find(o => o.key === t.id);
-      const selection = tagSelection(t.id);
-      return renderTagOption({tag:{...t, count:option ? option.count : 0}, color,
-        selection:selection || null, showExclude:true, groupId,
-        includeId:'tag-toggle-' + t.id, excludeId:'tag-exclude-' + t.id});
-    }).join('');
-    const more = tags.length > 4 ? '<button class="qg-more" data-act="group-expand" data-group="' + esc(groupId) + '">' + (expanded ? '收起' : '+' + (tags.length - 4)) + '</button>' : '';
-    const foot = result && result.foot !== null ? result.foot : '';
-    return '<section class="query-group' + (isUnfiled ? ' unfiled' : '') + (expanded ? ' expanded' : '') + '" style="--gc:' + color + '">' +
-      '<div class="qg-head"><span class="qg-name" title="' + esc(def.name) + '">' + esc(def.name) + '</span>' +
-      (isUnfiled ? '<span class="qg-mark">整理</span>' : '') + '<span class="qg-foot">' + foot + '</span></div>' +
-      '<div class="qg-controls"><div class="qg-options">' + options + '</div>' + more + '</div></section>';
+    const result = groupEval(def.id);
+    const counts = new Map((result?.options || []).map(option => [option.key, option.count]));
+    return renderGroupCard({
+      group:{...def, color:tagColor(def), foot:result ? result.foot : ''},
+      layout:'compact', countMode:'contextual',
+      expanded:state.expandedGroups.has(def.id),
+      selectionFor:tagSelection,
+      countFor:id => counts.get(id) || 0,
+      showExclude:true,
+      includeIdPrefix:'tag-toggle-', excludeIdPrefix:'tag-exclude-',
+    });
   }
 
   function renderGroups(tagGroups = orderedTagGroups()){
@@ -531,7 +523,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       const id = el.dataset.group;
       if(state.expandedGroups.has(id)) state.expandedGroups.delete(id); else state.expandedGroups.add(id);
       renderGroups();
-      $(`.qg-more[data-group="${CSS.escape(id)}"]`)?.focus();
+      $(`.group-card-more[data-group="${CSS.escape(id)}"]`)?.focus();
     }
     else if(act === 'groups-expand'){
       state.groupsExpanded = !state.groupsExpanded;

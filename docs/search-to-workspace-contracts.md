@@ -2,7 +2,7 @@
 
 > 日期：2026-12-08  
 > 阶段：0.2（2026-12-08 同步阶段 1 实现）
-> 状态：实施契约，阶段 1–4 按此实现。SearchField、TagOption 与 TagChip 已抽取；GroupCard 与转场层尚未实现。
+> 状态：实施契约，阶段 1–4 按此实现。SearchField、TagOption、TagChip 与 GroupCard 已抽取并接入两页；转场层尚未实现。
 
 ## 1. 总原则
 
@@ -140,7 +140,15 @@ GroupCard({
   expanded,               // boolean
   visibleLimit,           // number；wide 为全局分配额度，compact 默认 4
   selectionFor,           // (tagId) => 'include' | 'exclude' | null
-  countFor                // (tagId) => number
+  countFor,               // (tagId) => number
+  showExclude,            // boolean，默认 false
+  action, excludeAction,  // string，标签包含/排除动作的 data-act
+  expandAction,           // string，展开/收起动作的 data-act
+  includeIdPrefix, excludeIdPrefix, // string，可选；由 tag.id 派生 DOM id
+  tagAttributes, excludeAttributes, // string，可选；可信的页面适配 markup
+  emptyText,              // string，默认「暂无标签」
+  emptyAttributes,        // string，可选；可信的页面适配 markup
+  className, attributes   // string，可选；页面适配类与可信 markup
 })
 ```
 

@@ -2,7 +2,7 @@ import {UNFILED} from '../../retrieval.mjs';
 import {tagColor} from '../../library/tag-color.mjs';
 import {createEntryState, resolveInitialDestination, validTagIds} from './entry-state.mjs';
 import {renderSearchField} from '../../ui/search-field.mjs';
-import {renderTagOption} from '../../ui/tag-option.mjs';
+import {renderGroupCard} from '../../ui/group-card.mjs';
 import {renderTagChip} from '../../ui/tag-chip.mjs';
 
 const MODE_COPY = {
@@ -267,7 +267,9 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   }
 
   function restoreView(saved) {
-    const target = saved.focusKey ? root.querySelector('[data-entry-focus="' + CSS.escape(saved.focusKey) + '"]') : null;
+    const target = saved.focusKey
+      ? root.querySelector('[data-entry-focus="' + CSS.escape(saved.focusKey) + '"]') || root.querySelector('#' + CSS.escape(saved.focusKey))
+      : null;
     if (target) {
       if (saved.values.keyword != null && target.id === 'entryKeyword') target.value = saved.values.keyword;
       if (saved.values.filter != null && target.id === 'entryTagFilter') target.value = saved.values.filter;
@@ -341,16 +343,18 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       return {group, tags};
     }).filter(entry => entry.tags.length);
     container.innerHTML = rendered.length ? rendered.map(({group, tags}) => {
-      const color = tagColor(group);
-      return '<section class="entry-tag-group" style="--gc:' + color + '"><h3 title="' + esc(group.name) + '">' + esc(group.name) + '</h3>' +
-        '<div class="entry-tag-options">' + tags.map(tag => {
-          const id = esc(tag.id);
-          const selection = excluded.has(tag.id) ? 'exclude' : selected.has(tag.id) ? 'include' : '';
-          return renderTagOption({tag, color, selection:selection || null, variant:'wide', showExclude:true,
-            action:'entry-tag', excludeAction:'entry-exclude-tag', className:'entry-tag-option',
-            attributes:'data-entry-focus="tag-' + id + '"',
-            excludeAttributes:'data-entry-focus="exclude-' + id + '"'});
-        }).join('') + '</div></section>';
+      const counts = new Map(group.tags.map(tag => [tag.id, tag.count]));
+      return renderGroupCard({
+        group:{...group, color:tagColor(group), tags:tags.map(tag => ({...tag, className:'entry-tag-option'}))},
+        layout:'wide', countMode:'absolute', expanded:true,
+        // The adapter owns the global display quota; filtering only narrows a
+        // group's options and never changes its stable identity.
+        visibleLimit:tags.length,
+        selectionFor:id => excluded.has(id) ? 'exclude' : selected.has(id) ? 'include' : null,
+        countFor:id => counts.get(id) || 0,
+        showExclude:true, action:'entry-tag', excludeAction:'entry-exclude-tag',
+        includeIdPrefix:'entry-tag-', excludeIdPrefix:'entry-exclude-',
+      });
     }).join('') : '<p class="entry-no-tags">没有匹配的标签。</p>';
     const status = root.querySelector('#entryTagStatus');
     const more = root.querySelector('.entry-more');
