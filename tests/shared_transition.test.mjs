@@ -139,9 +139,52 @@ test('missing IDs, duplicate IDs, invisible targets and missing targets are skip
 });
 
 test('zero-sized and non-finite rectangles cannot become animations', () => {
-  for (const value of [rect(0, 0, 0, 40), rect(0, 0, NaN, 40)]) {
+  for (const value of [rect(0, 0, 0, 40), rect(0, 0, NaN, 40), rect(0, 0, Infinity, 40), rect(0, 0, 100, -1)]) {
     const element = new FakeElement({type:'search-field', rect:value});
     assert.equal(pairSharedElements([{type:'search-field', id:null, element, rect:value, visible:true}],
       [{type:'search-field', id:null, element, rect:value, visible:true}]).length, 0);
   }
+});
+
+test('renamed tags and reordered groups pair by identity and carry destination content', () => {
+  const renamedSource = new FakeElement({type:'tag', id:'stable', variant:'chip', style:'name:Old name'});
+  const renamedTarget = new FakeElement({type:'tag', id:'stable', variant:'compact', style:'name:New name'});
+  const [pair] = pairTagTransitions(
+    captureSharedRects(new FakeRoot([renamedSource])), captureSharedRects(new FakeRoot([renamedTarget])));
+  assert.equal(pair.id, 'stable');
+  assert.equal(pair.source, renamedSource);
+  assert.equal(pair.target, renamedTarget);
+  assert.notEqual(pair.source.getAttribute('data-variant'), pair.target.getAttribute('data-variant'));
+  assert.notEqual(pair.source.inlineStyle, pair.target.inlineStyle);
+
+  const sourceGroup = new FakeElement({type:'tag-group', id:'g'});
+  const targetGroup = new FakeElement({type:'tag-group', id:'g', variant:'compact', style:'name:Renamed group'});
+  const [groupPair] = pairGroupTransitions(captureSharedRects(new FakeRoot([sourceGroup])),
+    captureSharedRects(new FakeRoot([targetGroup])));
+  assert.equal(groupPair.target, targetGroup);
+});
+
+test('zero, single and many groups have explicit fallback budgets', () => {
+  const capture = ids => captureSharedRects(new FakeRoot(ids.map(id => new FakeElement({type:'tag-group', id}))));
+  assert.deepEqual(pairGroupTransitions(capture([]), capture([])), []);
+  assert.deepEqual(pairGroupTransitions(capture(['only']), capture(['only'])).map(pair => pair.id), ['only']);
+  const ids = Array.from({length:MAX_REGULAR_GROUP_TRANSITIONS * 3}, (_, index) => 'g' + index);
+  const pairs = pairGroupTransitions(capture(ids), capture(ids));
+  assert.equal(pairs.length, MAX_REGULAR_GROUP_TRANSITIONS);
+  assert.deepEqual(pairs.map(pair => pair.id), ids.slice(0, MAX_REGULAR_GROUP_TRANSITIONS));
+  assert.deepEqual(pairGroupTransitions(capture(ids), capture(ids), {maxRegularGroups:0}), []);
+  assert.equal(pairGroupTransitions(capture(ids), capture(ids), {extraIds:ids}).length, ids.length,
+    'caller-supplied extra identities may exceed the regular budget');
+});
+
+test('malformed capture collections are ignored instead of breaking the handoff', () => {
+  const element = new FakeElement({type:'tag-group', id:'g'});
+  const record = {type:'tag-group', id:'g', element, rect:rect(0, 0), visible:true};
+  for (const invalid of [null, undefined, {}, [null], [undefined], [{}], [{type:''}], [{type:'tag-group'}],
+    [{type:'tag-group', id:42}]]) {
+    assert.deepEqual(pairSharedElements(invalid, [record]), []);
+    assert.deepEqual(pairSharedElements([record], invalid), []);
+  }
+  assert.equal(pairSharedElements(new Set([record]), new Map()).length, 0);
+  assert.deepEqual(pairGroupTransitions([record], [record], {maxRegularGroups:-1}).map(pair => pair.id), ['g']);
 });

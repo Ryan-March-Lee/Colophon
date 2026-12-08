@@ -186,6 +186,35 @@ test('library refreshes never redraw the source during a successful handoff', as
   assert.equal(entry.isTransitioning(), false);
 });
 
+test('background refreshes during animated exit are deferred until the source is removed', async t => {
+  let reads = 0;
+  let releaseCommit;
+  const commit = new Promise(resolve => { releaseCommit = resolve; });
+  let releaseAnimation;
+  const animation = new Promise(resolve => { releaseAnimation = resolve; });
+  const {entry, root, listeners} = controllerHarness(t, {
+    reducedMotion:false,
+    library:{getPapers() { reads++; return papers; }},
+    hooks:{onSubmit() { return commit; }},
+  });
+  entry.show({online:true});
+  root.querySelector = selector => ['.search-entry', '.entry-heading'].includes(selector)
+    ? {animate() { return {finished:animation, cancel() {}}; }} : null;
+  reads = 0;
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  const pending = entry.submit();
+  releaseCommit();
+  await new Promise(setImmediate);
+  assert.equal(entry.isTransitioning(), true);
+  assert.equal(entry.isActive(), true);
+  listeners.get('library')();
+  assert.equal(reads, 0, 'the painted source remains untouched during the exit');
+  releaseAnimation();
+  assert.equal(await pending, true);
+  assert.equal(reads, 0, 'a successful handoff discards the deferred source redraw');
+  assert.equal(entry.isActive(), false);
+});
+
 test('a deferred library refresh flushes when a failed handoff keeps the entry active', async t => {
   let reads = 0;
   let failing;
@@ -525,6 +554,84 @@ test('handoff choreographs the live entry pieces and the workspace build-up', as
   // The workspace list rises from below and the sidebar slides in from the left.
   assert.equal(workspacePapers.animateFrames[0].transform, 'translateY(72px)');
   assert.equal(workspaceTags.animateFrames[0].transform, 'translateX(-36px)');
+});
+
+test('DOM submit and Enter events during one handoff commit only once and unlock once', async t => {
+  const submissions = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  let unlocks = 0;
+  const {entry, root, listeners} = controllerHarness(t, {hooks:{
+    onSubmit(payload) { submissions.push(payload); return pending; },
+    afterTransition() { unlocks++; },
+  }});
+  entry.show({online:true});
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  const formEvent = {target:{matches:() => true}, preventDefault() {}};
+  const enterEvent = {target:{id:'entryKeyword'}, key:'Enter', keyCode:13, preventDefault() {}};
+  listeners.get('submit')(formEvent);
+  listeners.get('keydown')(enterEvent);
+  listeners.get('submit')(formEvent);
+  assert.equal(entry.isTransitioning(), true);
+  assert.equal(root.inert, true);
+  assert.equal(submissions.length, 1);
+  assert.equal(unlocks, 0);
+  release();
+  await new Promise(setImmediate);
+  assert.equal(entry.isActive(), false);
+  assert.equal(entry.isTransitioning(), false);
+  assert.equal(root.inert, false);
+  assert.equal(submissions.length, 1);
+  assert.equal(unlocks, 1, 'the dialog lock is released once on success');
+  listeners.get('submit')(formEvent);
+  assert.equal(submissions.length, 1, 'events on the removed entry cannot submit again');
+});
+
+test('a preparation exception restores the draft, title focus and submit eligibility for retry', async t => {
+  const failures = [];
+  let prepares = 0;
+  let unlocks = 0;
+  const title = {focused:false, focus() { this.focused = true; }};
+  const submit = {disabled:false};
+  const {entry, root, listeners} = controllerHarness(t, {hooks:{
+    onWorkspacePrepared() { prepares++; throw new Error('prepare failed'); },
+    onError:error => failures.push(error),
+    afterTransition() { unlocks++; },
+  }});
+  root.querySelector = selector => selector === '#entryTitle' ? title : selector === '.entry-submit' ? submit : null;
+  entry.show({online:true});
+  listeners.get('input')({target:{id:'entryKeyword', value:'  retry draft  '}});
+  assert.equal(await entry.submit(), false);
+  assert.equal(entry.isActive(), true);
+  assert.equal(entry.isTransitioning(), false);
+  assert.equal(root.inert, false);
+  assert.equal(root.hidden, false);
+  assert.equal(title.focused, true);
+  assert.equal(submit.disabled, false);
+  assert.equal(unlocks, 1);
+  assert.deepEqual(entry.getDraft(), {q:'retry draft', tagIds:[], excludeTagIds:[]});
+  assert.match(failures[0].message, /prepare failed/);
+  assert.equal(entry.mode(), 'search');
+  assert.equal(prepares, 1);
+});
+
+test('a failed handoff can be retried without duplicate completion hooks', async t => {
+  let attempts = 0;
+  const completed = [];
+  const errors = [];
+  const {entry, listeners} = controllerHarness(t, {hooks:{
+    onSubmit() { attempts++; if (attempts === 1) throw new Error('temporary'); },
+    onTransitionComplete() { completed.push(attempts); },
+    onError:error => errors.push(error),
+  }});
+  entry.show({online:true});
+  listeners.get('input')({target:{id:'entryKeyword', value:'needle'}});
+  assert.equal(await entry.submit(), false);
+  assert.equal(await entry.submit(), true);
+  assert.equal(attempts, 2);
+  assert.deepEqual(completed, [2]);
+  assert.equal(errors.length, 1);
+  assert.equal(entry.isTransitioning(), false);
 });
 
 test('AI restoration cannot delay focus and duplicate submissions are ignored', async t => {

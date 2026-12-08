@@ -47,7 +47,7 @@ def submit_entry(page, keyword='', tags=(), exclude_tags=()):
     expect(page.locator('#app')).to_be_visible()
 
 
-def seed(page, files):
+def seed(page, files, suffix=''):
     package = json.loads((fixtures / 'sample-share.colophon.json').read_text(encoding='utf-8'))
     sample = dict(package['items'][0], orgs=['Test Lab'])
     package['groups'] = [{'id': 'entry-group', 'name': 'Entry group', 'color': '#336699'}]
@@ -57,13 +57,13 @@ def seed(page, files):
         {'id': 'beta', 'name': 'Beta tag', 'group_id': 'entry-group'},
     ] + [{'id': f'extra-{i}', 'name': f'Extra tag {i:02}', 'group_id': 'entry-group'} for i in range(85)]
     package['items'] = [
-        dict(sample, id='a', title='Alpha paper', doi='10.1234/entry-a',
+        dict(sample, id='a' + suffix, title='Alpha paper', doi='10.1234/entry-a' + suffix,
              tag_ids=['shared', 'alpha'] + [f'extra-{i}' for i in range(85)]),
-        dict(sample, id='b', title='Beta paper', doi='10.1234/entry-b', tag_ids=['shared', 'beta']),
-        dict(sample, id='ab', title='Alpha Beta paper', doi='10.1234/entry-ab', tag_ids=['shared', 'alpha', 'beta']),
-        dict(sample, id='review', title='Review paper', doi='10.1234/entry-review', year=None, orgs=[],
+        dict(sample, id='b' + suffix, title='Beta paper', doi='10.1234/entry-b' + suffix, tag_ids=['shared', 'beta']),
+        dict(sample, id='ab' + suffix, title='Alpha Beta paper', doi='10.1234/entry-ab' + suffix, tag_ids=['shared', 'alpha', 'beta']),
+        dict(sample, id='review' + suffix, title='Review paper', doi='10.1234/entry-review' + suffix, year=None, orgs=[],
              tag_ids=['shared']),
-        dict(sample, id='untagged', title='Untagged paper', doi='10.1234/entry-untagged', tag_ids=[]),
+        dict(sample, id='untagged' + suffix, title='Untagged paper', doi='10.1234/entry-untagged' + suffix, tag_ids=[]),
     ]
     path = files / 'phase7.colophon.json'
     path.write_text(json.dumps(package), encoding='utf-8')
@@ -87,6 +87,31 @@ def seed_many_groups(page):
                              tag_ids=[tag['id'] for tag in package['tags']])]
     with TemporaryDirectory() as temp:
         path = Path(temp) / 'phase7-many-groups.colophon.json'
+        path.write_text(json.dumps(package), encoding='utf-8')
+        headers = {'X-Colophon-Import': '1'}
+        preview = page.request.post('/api/share/import', data={'path': str(path)}, headers=headers)
+        assert preview.ok, preview.text()
+        result = page.request.post('/api/share/import', data={'path': str(path), 'token': preview.json()['token']}, headers=headers)
+        assert result.ok, result.text()
+
+
+def import_layout(page, name, groups, tags):
+    # These cases need an isolated tag topology; server restarts deliberately
+    # keep the same temporary library, so remove prior fixture tags/groups first.
+    tree = page.request.get('/api/tags').json()
+    for group in tree['groups']:
+        assert page.request.delete(f"/api/groups/{group['id']}").ok
+    existing = [tag for group in tree['groups'] for tag in group['tags']] + tree['unfiled']
+    for tag in existing:
+        assert page.request.delete(f"/api/tags/{tag['id']}?expected_count={tag['count']}").ok
+    package = json.loads((fixtures / 'sample-share.colophon.json').read_text(encoding='utf-8'))
+    sample = dict(package['items'][0], orgs=['Test Lab'])
+    package['groups'] = groups
+    package['tags'] = tags
+    package['items'] = [dict(sample, id=name, title='Layout paper', doi=f'10.1234/{name}',
+                             tag_ids=[tag['id'] for tag in tags])]
+    with TemporaryDirectory() as temp:
+        path = Path(temp) / f'{name}.colophon.json'
         path.write_text(json.dumps(package), encoding='utf-8')
         headers = {'X-Colophon-Import': '1'}
         preview = page.request.post('/api/share/import', data={'path': str(path)}, headers=headers)
@@ -475,6 +500,10 @@ def check_many_groups_handoff_geometry(page, controller):
         return {groups, tags};
     }''')
     assert geometry['groups'], geometry
+    # Only cards visible in the entry scroller are eligible; overflow groups must
+    # not be pulled into the overlay merely to fill the six-card budget.
+    assert len(geometry['groups']) <= 7, geometry['groups']
+    assert len({group['id'] for group in geometry['groups']}) == len(geometry['groups']), geometry['groups']
     for group in geometry['groups']:
         for key, target_key in (('shell', 'target'), ('header', 'targetHeader')):
             for axis in ('x', 'y', 'width', 'height'):
@@ -685,6 +714,176 @@ def check_transition_and_focus(page, controller):
     print('Entry: inert handoff, opaque surface, reduced motion and settings focus passed')
 
 
+def check_identity_and_group_fallbacks(page, controller):
+    # Rename through the real API, then reload: the draft and transition must use
+    # the unchanged ID, never the old or new display name as identity.
+    alpha_id = tag_id(page, 'Alpha tag')
+    preview = page.request.post(f'/api/tags/{alpha_id}/rename/preview', data={'name': 'Renamed Alpha'})
+    assert preview.ok, preview.text()
+    renamed = page.request.patch(f'/api/tags/{alpha_id}/rename',
+                                 data={'name': 'Renamed Alpha', 'token': preview.json()['token']})
+    assert renamed.ok, renamed.text()
+    controller['restart']()
+    open_entry(page)
+    page.locator('#entryTagFilter').fill('Renamed')
+    option = page.locator(f'[data-act="entry-tag"][data-id="{alpha_id}"]')
+    expect(option).to_contain_text('Renamed Alpha')
+    expect(option).to_have_attribute('data-shared-id', alpha_id)
+    option.click()
+    page.locator('#entryTagFilter').fill('')
+    expect(page.locator(f'#entryTray [data-shared-id="{alpha_id}"]')).to_contain_text('Renamed Alpha')
+    page.evaluate('''() => {
+        window.renamedTagSamples = [];
+        const original = Element.prototype.animate;
+        Element.prototype.animate = function(...args) {
+            const animation = original.apply(this, args);
+            if (this.hasAttribute('data-shared-tag-clone')) window.renamedTagSamples.push({
+                id:this.dataset.sharedTagClone,
+                source:this.querySelector('.shared-tag-source-content').textContent,
+                target:this.querySelector('.shared-tag-target-content').textContent,
+            });
+            return animation;
+        };
+    }''')
+    submit_entry(page)
+    samples = page.evaluate('window.renamedTagSamples')
+    assert len(samples) == 1 and samples[0]['id'] == alpha_id, samples
+    assert 'Renamed Alpha' in samples[0]['source'] and 'Renamed Alpha' in samples[0]['target'], samples
+    expect(page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{alpha_id}"]')).to_have_attribute(
+        'data-selection', 'include')
+    expect(page.locator('#papers .paper')).to_have_count(2)
+    assert page.locator('[data-shared-transition-layer]').count() == 0
+    print('Entry: renamed tag keeps stable identity through the real handoff')
+
+    # An empty filed group must not become a transition target. The sole
+    # unfiled card remains a valid single-group handoff.
+    import_layout(page, 'single-unfiled', [{'id': 'empty-group', 'name': 'Empty group'}],
+                  [{'id': 'only-tag', 'name': 'Only tag', 'group_id': None}])
+    controller['restart']()
+    open_entry(page)
+    expect(page.locator('#entryTagResults .group-card')).to_have_count(1)
+    expect(page.locator('#entryTagResults .group-card')).to_have_attribute('data-shared-id', '@unfiled')
+    only_tag_id = tag_id(page, 'Only tag')
+    page.locator(f'[data-act="entry-tag"][data-id="{only_tag_id}"]').click()
+    page.evaluate('''() => {
+        window.groupSamples = [];
+        const original = Element.prototype.animate;
+        Element.prototype.animate = function(...args) {
+            const animation = original.apply(this, args);
+            if (this.hasAttribute('data-shared-group-clone')) window.groupSamples.push(this.dataset.sharedGroupClone);
+            return animation;
+        };
+    }''')
+    submit_entry(page)
+    assert page.evaluate('window.groupSamples') == ['@unfiled']
+    expect(page.locator('#filterzone [data-shared="tag-group"]')).to_have_count(1)
+    expect(page.locator('#filterzone [data-shared="tag-group"]')).to_have_attribute('data-shared-id', '@unfiled')
+    assert page.locator('[data-shared-transition-layer]').count() == 0
+    print('Entry: empty filed group is omitted and single unfiled group has an explicit handoff')
+
+    # No tagged papers select guidance, not a broken search transition.
+    import_layout(page, 'no-groups', [], [])
+    controller['restart']()
+    open_entry(page)
+    expect(page.locator('#entryTitle')).to_have_text('文献已导入，还没有可检索内容')
+    expect(page.locator('[data-entry-form]')).to_have_count(0)
+    page.locator('[data-act="entry-organize"]').click()
+    expect(page.locator('#organizeTitle')).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#app')).to_be_visible()
+    assert page.locator('[data-shared-transition-layer]').count() == 0
+    assert page.evaluate("document.querySelector('#app').inert") is False
+    print('Entry: no groups falls back to organize with focus and cleanup intact')
+
+
+def check_repeated_submit_and_animation_failures(page, files, controller):
+    seed(page, files, suffix='-repeat')
+    controller['restart']()
+    open_entry(page)
+    page.locator('#entryKeyword').fill('Alpha')
+    page.evaluate('''() => {
+        window.resultFocuses = 0;
+        document.addEventListener('focusin', event => {
+            if (event.target.id === 'resultsTitle') window.resultFocuses++;
+        });
+        const form = document.querySelector('[data-entry-form]');
+        form.dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}));
+        form.dispatchEvent(new Event('submit', {bubbles:true, cancelable:true}));
+        document.querySelector('#entryKeyword').dispatchEvent(new KeyboardEvent('keydown', {
+            key:'Enter', code:'Enter', bubbles:true, cancelable:true,
+        }));
+    }''')
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    assert page.evaluate('window.resultFocuses') == 1
+    expect(page.locator('#papers .paper')).to_have_count(2)
+    assert page.locator('[data-shared-transition-layer]').count() == 0
+    print('Entry: repeated DOM submit/Enter commits and focuses once')
+
+    controller['restart']()
+    open_entry(page)
+    page.locator('#entryKeyword').fill('Alpha')
+    page.evaluate('''() => {
+        window.cancelledAnimations = 0;
+        const original = Element.prototype.animate;
+        Element.prototype.animate = function(...args) {
+            const animation = original.apply(this, args);
+            if (this.hasAttribute('data-shared-transition-layer') || this.closest('[data-shared-transition-layer]')) {
+                animation.cancel();
+                window.cancelledAnimations++;
+            }
+            return animation;
+        };
+    }''')
+    page.locator('.entry-submit').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    assert page.evaluate('window.cancelledAnimations') > 0
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
+    expect(page.locator('#search')).to_have_value('Alpha')
+    assert page.locator('[data-shared-transition-layer]').count() == 0
+    assert page.evaluate("document.querySelector('#app').inert") is False
+    print('Entry: cancelled WAAPI animations settle to a usable focused workspace')
+
+    controller['restart']()
+    open_entry(page)
+    page.locator('#entryKeyword').fill('Alpha')
+    page.evaluate('''() => {
+        window.animationFailures = 0;
+        const original = Element.prototype.animate;
+        window.restoreAnimate = () => { Element.prototype.animate = original; };
+        Element.prototype.animate = function(...args) {
+            if (this.matches('.entry-heading')) {
+                window.animationFailures++;
+                throw new Error('animation fixture failure');
+            }
+            return original.apply(this, args);
+        };
+    }''')
+    page.locator('.entry-submit').click()
+    expect(page.locator('#toast')).to_contain_text('进入工作区失败，请重试')
+    expect(page.locator('#searchEntry')).to_be_visible()
+    focus_state = page.evaluate('''() => ({
+        active:document.activeElement?.id || document.activeElement?.tagName,
+        activeFocus:document.activeElement?.dataset?.entryFocus || null,
+        entryInert:document.querySelector('#searchEntry').inert,
+        entryInertAttribute:document.querySelector('#searchEntry').hasAttribute('inert'),
+        appHidden:document.querySelector('#app').hidden,
+    })''')
+    assert focus_state['activeFocus'] == 'submit', focus_state
+    expect(page.locator('.entry-submit')).to_be_focused()
+    expect(page.locator('#entryKeyword')).to_have_value('Alpha')
+    expect(page.locator('.entry-submit')).to_be_enabled()
+    assert page.evaluate('window.animationFailures') == 1
+    assert page.locator('[data-shared-transition-layer]').count() == 0
+    assert page.evaluate("document.querySelector('#searchEntry').inert") is False
+    assert page.evaluate("document.querySelector('#app').inert") is False
+    page.evaluate('window.restoreAnimate()')
+    submit_entry(page)
+    expect(page.locator('#papers .paper')).to_have_count(2)
+    print('Entry: animation exception restores draft/focus and allows a successful retry')
+
+
 def check_responsive(page, controller):
     controller['restart']()
     open_entry(page)
@@ -734,6 +933,8 @@ def run(page, files, controller):
     check_many_groups_handoff_geometry(page, controller)
     check_homepage_defaults(page, controller)
     check_transition_and_focus(page, controller)
+    check_identity_and_group_fallbacks(page, controller)
+    check_repeated_submit_and_animation_failures(page, files, controller)
     check_responsive(page, controller)
     check_resources(page, resources)
     assert not errors, errors

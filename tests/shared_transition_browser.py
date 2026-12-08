@@ -196,6 +196,35 @@ def check_layer(page, base_url):
     assert failed['result']['status'] == 'failed' and failed['result']['reason'] == 'clone-fixture-failure', failed
     assert failed['layers'] == 0 and failed['targetInert'] is False, failed
 
+    immediate = page.evaluate('''async () => {
+        const original = Element.prototype.animate;
+        let cancelled = 0;
+        Element.prototype.animate = function(...args) {
+            const animation = original.apply(this, args);
+            animation.cancel();
+            cancelled++;
+            return animation;
+        };
+        try {
+            const result = await Promise.race([
+                transition.startSharedTransition({
+                    sourceRoot:document.querySelector('#source'), targetRoot:document.querySelector('#target'), duration:1000,
+                }),
+                new Promise(resolve => setTimeout(() => resolve({status:'timeout'}), 500)),
+            ]);
+            return {result, cancelled, layers:document.querySelectorAll('[data-shared-transition-layer]').length,
+                targetInert:document.querySelector('#target').hasAttribute('inert'),
+                sourceVisibility:getComputedStyle(document.querySelector('#source [data-shared]')).visibility,
+                focus:document.activeElement.id};
+        } finally {
+            Element.prototype.animate = original;
+        }
+    }''')
+    assert immediate['result']['status'] == 'cancelled', immediate
+    assert immediate['cancelled'] > 0 and immediate['layers'] == 0, immediate
+    assert immediate['targetInert'] is False and immediate['sourceVisibility'] == 'visible', immediate
+    assert immediate['focus'] == 'target-input', immediate
+
     completed = page.evaluate('''async () => {
         const result = await transition.startSharedTransition({
             sourceRoot:document.querySelector('#source'), targetRoot:document.querySelector('#target'), duration:30,

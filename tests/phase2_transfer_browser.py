@@ -507,7 +507,7 @@ def route_fixture_roots(page, desktop, files, label='Phase 2 fixtures'):
     return roots
 
 
-def main(run_checks=run, *, phase=2, description=__doc__, args=None, server_controller=None):
+def main(run_checks=run, *, phase=2, description=__doc__, args=None, server_controller=None, browser_connector=None):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument('--browser-path', help='Path to a Chromium-based browser executable (defaults to Playwright Chromium).')
     parser.add_argument('--temp-dir', type=Path, help='Parent directory for the temporary library and fixtures.')
@@ -551,16 +551,14 @@ def main(run_checks=run, *, phase=2, description=__doc__, args=None, server_cont
                 server_controller['restart'] = restart_server
             try:
                 with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(executable_path=args.browser_path,
-                        args=[f'--explicitly-allowed-ports={port}'])
-                    try:
+                    launch_browser = browser_connector or (lambda active_playwright, url: active_playwright.chromium.launch(
+                        executable_path=args.browser_path, args=[f'--explicitly-allowed-ports={port}']))
+                    with launch_browser(playwright, base_url) as browser:
                         page = browser.new_page(base_url=base_url, accept_downloads=True)
                         if server_controller is None:
                             run_checks(page, files)
                         else:
                             run_checks(page, files, server_controller)
-                    finally:
-                        browser.close()
             finally:
                 server.terminate()
                 server.wait(timeout=10)

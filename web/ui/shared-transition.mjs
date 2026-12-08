@@ -302,7 +302,19 @@ function positionClone(clone, rect) {
   clone.style.transition = 'none';
 }
 
-function animateAppearance(clone, pair, animations, view, duration) {
+// An animation may be cancelled synchronously inside its own animate() call.
+// Register it only while the session is live; otherwise the detached overlay
+// would keep waiting on an animation that cleanup can no longer settle.
+function trackAnimation(animations, animation, session) {
+  if (session.cleaned) {
+    try { animation.cancel(); } catch (error) { /* Already finished. */ }
+    return false;
+  }
+  animations.push(animation);
+  return true;
+}
+
+function animateAppearance(clone, pair, animations, view, duration, session) {
   if (!view?.getComputedStyle) return;
   const animateProperties = (element, target, properties) => {
     if (!element || !target) return null;
@@ -321,8 +333,7 @@ function animateAppearance(clone, pair, animations, view, duration) {
     }
     if (!Object.keys(fromFrame).length) return null;
     const animation = element.animate([fromFrame, toFrame], {duration, easing:'cubic-bezier(.22,.8,.28,1)', fill:'both'});
-    animations.push(animation);
-    return animation;
+    return trackAnimation(animations, animation, session) ? animation : null;
   };
 
   const sourceInput = pair.source.querySelector?.('input');
@@ -352,10 +363,10 @@ function animateAppearance(clone, pair, animations, view, duration) {
     added.style.opacity = '0';
     control.appendChild(added);
     const animation = added.animate([{opacity:0}, {opacity:1}], {duration, fill:'both'});
-    animations.push(animation);
+    trackAnimation(animations, animation, session);
   } else if (shortcut && !targetShortcut) {
     const animation = shortcut.animate([{opacity:1}, {opacity:0}], {duration, fill:'both'});
-    animations.push(animation);
+    trackAnimation(animations, animation, session);
   }
 }
 
@@ -393,7 +404,7 @@ function positionContent(content, rect) {
 // The shell interpolates its own border-box. Content is a separate overlay
 // sibling, so no ancestor transform can scale typography. It appears only after
 // the shell has mostly settled, at the target's exact content-box position.
-function animateGroupCards(pairs, tagPairs, document, view, overlay, animations, duration) {
+function animateGroupCards(pairs, tagPairs, document, view, overlay, animations, duration, session) {
   const ease = 'cubic-bezier(.22,.8,.28,1)';
   const contentOffset = 0.7;
   const movingTagIds = new Set(tagPairs.map(pair => pair.id));
@@ -426,13 +437,13 @@ function animateGroupCards(pairs, tagPairs, document, view, overlay, animations,
       if (movingTagIds.has(moving.getAttribute('data-shared-id'))) moving.style.visibility = 'hidden';
     }
     overlay.appendChild(content);
-    animations.push(clone.animate([
+    if (!trackAnimation(animations, clone.animate([
       {transform:'translate(' + from.x + 'px, ' + from.y + 'px)', width:from.width + 'px', height:from.height + 'px'},
       {transform:'translate(' + to.x + 'px, ' + to.y + 'px)', width:to.width + 'px', height:to.height + 'px'},
-    ], {duration:duration * contentOffset, easing:ease, fill:'both'}));
-    animations.push(content.animate([
+    ], {duration:duration * contentOffset, easing:ease, fill:'both'}), session)) return;
+    trackAnimation(animations, content.animate([
       {opacity:0}, {opacity:0, offset:contentOffset}, {opacity:1},
-    ], {duration, easing:'ease-out', fill:'both'}));
+    ], {duration, easing:'ease-out', fill:'both'}), session);
   }
 }
 
@@ -440,7 +451,7 @@ function animateGroupCards(pairs, tagPairs, document, view, overlay, animations,
 // it to the target option's label/count for the second half. Each content layer
 // uses its own content-box, so the label starts and lands exactly where the real
 // control paints it. The contextual count never appears early.
-function animateSelectedTags(pairs, document, view, overlay, animations, duration) {
+function animateSelectedTags(pairs, document, view, overlay, animations, duration, session) {
   const ease = 'cubic-bezier(.22,.8,.28,1)';
   const half = duration / 2;
   for (const pair of pairs) {
@@ -500,19 +511,19 @@ function animateSelectedTags(pairs, document, view, overlay, animations, duratio
         targetAppearance[property] = end;
       }
     }
-    animations.push(clone.animate([{
+    if (!trackAnimation(animations, clone.animate([{
       ...appearance,
       transform:'translate(' + from.x + 'px, ' + from.y + 'px)', width:from.width + 'px', height:from.height + 'px',
     }, {
       ...targetAppearance,
       transform:'translate(' + to.x + 'px, ' + to.y + 'px)', width:to.width + 'px', height:to.height + 'px',
-    }], {duration, easing:ease, fill:'both'}));
-    animations.push(sourceContent.animate([
+    }], {duration, easing:ease, fill:'both'}), session)) return;
+    trackAnimation(animations, sourceContent.animate([
       {opacity:1}, {opacity:0, offset:half / duration},
-    ], {duration, easing:'linear', fill:'both'}));
-    animations.push(targetContent.animate([
+    ], {duration, easing:'linear', fill:'both'}), session);
+    trackAnimation(animations, targetContent.animate([
       {opacity:0}, {opacity:0, offset:half / duration}, {opacity:1},
-    ], {duration, easing:'linear', fill:'both'}));
+    ], {duration, easing:'linear', fill:'both'}), session);
   }
 }
 
@@ -609,6 +620,7 @@ export function startSharedTransition(options = {}) {
     controller,
     requestKey,
     promise:null,
+    get cleaned() { return cleaned; },
     finish(status, reason = null) {
       if (cleaned) return session.promise;
       cleaned = true;
@@ -656,8 +668,10 @@ export function startSharedTransition(options = {}) {
       ...groups.flatMap(group => [group.source, group.target]),
       ...tags.flatMap(tag => [tag.source, tag.target])]);
     restoreInert = saveInert([sourceRoot, targetRoot]);
-    animateGroupCards(groups, tags, document, view, overlay, animations, duration);
-    animateSelectedTags(tags, document, view, overlay, animations, duration);
+    animateGroupCards(groups, tags, document, view, overlay, animations, duration, session);
+    if (session.cleaned) return session.promise;
+    animateSelectedTags(tags, document, view, overlay, animations, duration, session);
+    if (session.cleaned) return session.promise;
 
     const from = pair.sourceRect;
     const to = pair.targetRect;
@@ -665,9 +679,15 @@ export function startSharedTransition(options = {}) {
       {transform:'translate(' + from.x + 'px, ' + from.y + 'px)', width:from.width + 'px', height:from.height + 'px'},
       {transform:'translate(' + to.x + 'px, ' + to.y + 'px)', width:to.width + 'px', height:to.height + 'px'},
     ], {duration, easing:'cubic-bezier(.22,.8,.28,1)', fill:'both'});
-    animations.push(animation);
-    animateAppearance(clone, pair, animations, view, duration);
-    Promise.all(animations.map(animation => animation.finished)).then(
+    if (!trackAnimation(animations, animation, session)) return session.promise;
+    animateAppearance(clone, pair, animations, view, duration, session);
+    if (session.cleaned) return session.promise;
+    // A WAAPI animation cancelled before its first tick can expose an idle
+    // `finished` promise that never rejects. Exclude idle animations explicitly
+    // so synchronous cancellation cannot leave the session waiting forever.
+    const running = animations.filter(animation => animation.playState !== 'idle');
+    if (!running.length) session.finish('cancelled', 'animation-cancelled');
+    else Promise.all(running.map(animation => animation.finished)).then(
       () => session.finish('completed'),
       error => session.finish(error?.name === 'AbortError' ? 'cancelled' : 'failed', error?.message || null),
     );

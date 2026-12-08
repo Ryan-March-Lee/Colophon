@@ -1,0 +1,118 @@
+{
+  "widths": [
+    1440,
+    960,
+    620,
+    320
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "cases": [
+    {
+      "kind": "normal",
+      "width": 1440,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 960,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 620,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 320,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 1440,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 960,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 620,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "normal",
+      "width": 320,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 1440,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 960,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 620,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 320,
+      "theme": "light",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 1440,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 960,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 620,
+      "theme": "dark",
+      "status": "passed"
+    },
+    {
+      "kind": "reduced-motion",
+      "width": 320,
+      "theme": "dark",
+      "status": "passed"
+    }
+  ],
+  "mode": "webview2-runtime",
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Edg/158.0.4370.61",
+    "revision": "@933a6f1fcbadb6aa7d2048f66b7228145e38e68d",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "jsVersion": "15.8.13.5"
+  }
+}

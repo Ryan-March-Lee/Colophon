@@ -481,7 +481,6 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
         // matchMedia lives on Window, not Document; reading it off the document
         // silently made reduced-motion never apply.
         reducedMotion:Boolean(viewWindow.matchMedia?.('(prefers-reduced-motion: reduce)').matches)});
-      hooks.afterTransition?.();
       // Focus is part of the visual handoff; AI history catches up independently.
       viewDocument.querySelector(titleSelector)?.focus({preventScroll:true});
       void hooks.onTransitionComplete?.();

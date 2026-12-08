@@ -602,6 +602,8 @@ finishSharedTransition()
 - reduced-motion 下无缩放、平移和视差。
 - WebView2 中动画完成状态与浏览器一致。
 
+> 已完成（2026-12-08）：新增 `tests/phase5_workspace_acceptance.py`，在真实起点页提交链路中覆盖两页卡片与搜索字段的 1440/960/620/320px、浅色/深色、普通动画与 reduced-motion 共 16 个组合。脚本冻结 WAAPI 首帧核对共享层颜色；深色下断言覆盖层不使用浅色卡片背景；断言 960px 及以下关闭抽屉不生成跨屏分组克隆；reduced-motion 下不调用 `Element.animate`、不创建覆盖层、无残留动画且焦点落到 `#resultsTitle`。Edge/Chromium（Edg/158.0.4370.45）与真实 WebView2 Runtime（Edg/158.0.4370.61，隔离 pywebview EdgeChromium 宿主）均全部通过，报告见 [`search-to-workspace-acceptance-edge.json`](search-to-workspace-acceptance-edge.json) 和 [`search-to-workspace-acceptance-webview2.json`](search-to-workspace-acceptance-webview2.json)。本机未安装 Colophon.exe，因此 WebView2 验收验证的是同一前端与真实 Runtime，不冒充已安装桌面包的端到端验收。Phase 7、Node 245 项、Python 190 项与静态构建 check 通过；Phase 6 独立运行仍在“消费启动入口后重载，`#app` 保持 hidden”的阅读器用例失败，未在 5.1 范围内改动该流程。
+
 ### 5.2 补齐自动化测试与异常路径
 
 **工作量**：1–1.5 人日
@@ -626,6 +628,8 @@ finishSharedTransition()
 - 标签改名后转场仍按 ID 正确配对。
 - 无分组、单分组、超量分组均有明确回退。
 - Python、Node 与浏览器回归全部通过。
+
+> 已完成（2026-12-08）：共享组件与配对纯函数测试补充了改名后稳定 ID、分组重排、零/单/超量分组、无效几何与畸形捕获数据的明确回退；入口控制器测试覆盖动画退出期间后台刷新延后、失败后刷新、DOM submit/Enter 重复提交、准备异常、草稿与焦点恢复及重试。修复成功转场重复调用 `afterTransition` 导致解锁钩子执行两次的问题，并修复 WAAPI 动画在创建后、登记前立即取消时 `finished` 可能永久 pending 的竞态；取消 idle 动画后统一清理覆盖层、恢复可见性/`inert` 并完成焦点交接。Phase 7 真实入口浏览器回归新增标签改名、空 filed 组、单未分组、无分组整理回退、重复提交、WAAPI 取消、动画抛错后恢复与重试，并验证大量分组只为滚动容器内可见卡片创建克隆、覆盖层清理、`inert` 与结果标题焦点。Node 252 项、Python 190 项、独立 Chromium 共享层/分组/标签回归、API 类型检查与静态构建 88 文件 check 通过。
 
 ### 5.3 更新文档、清理旧样式并发布验收
 
@@ -670,6 +674,7 @@ finishSharedTransition()
 | `web/ui/group-card.mjs` | 共享分组卡片 | 新增 |
 | `web/ui/shared-transition.mjs` | 共享元素测量、配对、动画与清理 | 新增 |
 | `tests/phase7_search_entry_browser.py` | 入口转场浏览器回归 | 中 |
+| `tests/phase5_workspace_acceptance.py` | 响应式、主题、reduced-motion 与 WebView2 验收 | 新增 |
 | `docs/retrieval-model.md` | 检索与转场约定 | 小 |
 | `docs/ui-inventory.md` | 组件与状态清单 | 小 |
 
