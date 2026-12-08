@@ -701,7 +701,3 @@ export function startSharedTransition(options = {}) {
 export function finishSharedTransition() {
   return activeTransition?.finish('cancelled') || Promise.resolve(null);
 }
-
-// Kept as a named entry point for page choreography that measures first and
-// starts an already prepared pair set later.
-export const runSharedTransition = startSharedTransition;

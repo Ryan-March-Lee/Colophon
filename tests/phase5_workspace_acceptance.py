@@ -24,9 +24,44 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
-from phase2_transfer_browser import main
+from phase2_transfer_browser import fixtures, main
 from phase7_search_entry_browser import open_entry, seed
-from search_to_workspace_baseline import add_groups
+
+
+def add_groups(page, files):
+    """Add compact groups so the workspace drawer is not a single-group fixture."""
+    package = {
+        'format': 'colophon-library-share',
+        'version': 1,
+        'groups': [
+            {'id': 'acceptance-second', 'name': 'Second group', 'color': '#7757a6'},
+            {'id': 'acceptance-third', 'name': 'Third group', 'color': '#346e69'},
+        ],
+        'tags': [
+            {'id': 'acceptance-second-a', 'name': 'Second A', 'group_id': 'acceptance-second'},
+            {'id': 'acceptance-second-b', 'name': 'Second B', 'group_id': 'acceptance-second'},
+            {'id': 'acceptance-third-a', 'name': 'Third A', 'group_id': 'acceptance-third'},
+            {'id': 'acceptance-third-b', 'name': 'Third B', 'group_id': 'acceptance-third'},
+            {'id': 'acceptance-unfiled', 'name': 'Unfiled extra', 'group_id': None},
+        ],
+        'items': [],
+    }
+    source = json.loads((fixtures / 'sample-share.colophon.json').read_text(encoding='utf-8'))
+    sample = dict(source['items'][0], orgs=['Acceptance Lab'])
+    package['items'] = [
+        dict(sample, id='acceptance-extra', title='Acceptance extra paper', doi='10.1234/acceptance-extra',
+             tag_ids=['acceptance-second-a', 'acceptance-second-b', 'acceptance-third-a',
+                      'acceptance-third-b', 'acceptance-unfiled']),
+    ]
+    # The caller supplies the temporary fixture directory; user library settings
+    # are never read.
+    fixture_path = files / 'acceptance-extra.colophon.json'
+    fixture_path.write_text(json.dumps(package), encoding='utf-8')
+    headers = {'X-Colophon-Import': '1'}
+    preview = page.request.post('/api/share/import', data={'path': str(fixture_path)}, headers=headers)
+    assert preview.ok, preview.text()
+    result = page.request.post('/api/share/import', data={'path': str(fixture_path), 'token': preview.json()['token']}, headers=headers)
+    assert result.ok, result.text()
 
 
 WIDTHS = (1440, 960, 620, 320)
