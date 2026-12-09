@@ -71,71 +71,65 @@ function runPiece(animations, element, frames, options) {
   return animation;
 }
 
-// Two beats joined by an invisible cut, never a cross-fade.
+// Three beats joined by an invisible cut, never a cross-fade.
 //
-//   exit   The heading and hint fade first (so the flying field never crosses
-//          readable text), the tag area and submit button leave independently,
-//          and the shared field shell moves to the topbar through the overlay.
-//          The entry surface stays fully opaque, so the rendered workspace
-//          behind it can never show through and double-expose.
-//   cut    The entry is switched off at the moment its own pieces finish
-//          leaving, so there is no window where the page is blank paper. Both
-//          sides paint the same paper colour, so the switch is invisible.
-//   enter  The sidebar slides in from the left, the result list rises from the
-//          bottom. The shared field overlay lands on the revealed topbar.
-//          The arrivals start well before the cut while the opaque entry still
-//          covers them, so the cut lands on a workspace that is already mostly
-//          assembled rather than a bare page. The shared field lands at 280ms;
-//          the last workspace arrival settles at 320ms.
-const EXIT_MS = 280;
-const FIELD_MS = 280;
-const ENTER_MS = 120;
-const ENTER_LEAD = 80;
+//   clear   The heading and hint leave first. Shared elements stay in place
+//           until readable text is gone, so their flight never crosses it.
+//   move    The field, group cards and selected tags travel with a sustained
+//           ease-in-out curve. The entry surface remains opaque, while the
+//           shared overlay stays above it and carries the visible components.
+//   cut     The entry switches off exactly when the shared elements land.
+//   enter   Only now does the workspace sidebar/list animate. Starting these
+//           behind the opaque entry wasted most of their visible motion.
+const CLEAR_MS = 1000;
+const SHARED_MS = 3800;
+const ENTER_MS = 2200;
+const SHARED_EASING = 'cubic-bezier(.45,0,.55,1)';
+const EXIT_EASING = 'cubic-bezier(.4,0,.2,1)';
+
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function exitChoreography(pieces) {
   const animations = [];
-  const ease = 'cubic-bezier(.22,.8,.28,1)';
-  // The heading and hint clear first, so the flying field never crosses
-  // readable text; every piece ends exactly on the cut.
+  // Clear readable copy before any shared component starts moving.
   runPiece(animations, pieces.entryHeading, [
     {opacity:1, transform:'translateY(0)'},
     {opacity:0, transform:'translateY(-14px)'},
-  ], {duration:EXIT_MS - 70, easing:'ease-out', fill:'both'});
+  ], {duration:CLEAR_MS, easing:'ease-out', fill:'both'});
   runPiece(animations, pieces.entryHint, [{opacity:1}, {opacity:0}],
-    {duration:EXIT_MS - 70, easing:'ease-out', fill:'both'});
+    {duration:CLEAR_MS, easing:'ease-out', fill:'both'});
+  // Unpaired tags and the submit action leave while the shared elements travel.
   runPiece(animations, pieces.entryTags, [
     {opacity:1, transform:'translateX(0)'},
     {opacity:0, transform:'translateX(-96px)'},
-  ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
+  ], {duration:SHARED_MS, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
   // Guidance modes (import / organize) have buttons instead of a form; they
-  // leave to the left with the same timing so no mode hard-cuts.
+  // leave to the left on the same timeline so no mode hard-cuts.
   runPiece(animations, pieces.entryActions, [
     {opacity:1, transform:'translateX(0)'},
     {opacity:0, transform:'translateX(-96px)'},
-  ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
+  ], {duration:SHARED_MS, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
   // The submit action is not a shared element: it leaves in place rather than
   // shrinking into the topbar with the field.
   runPiece(animations, pieces.entrySubmit, [
     {opacity:1, transform:'translateX(0)'},
     {opacity:0, transform:'translateX(-24px)'},
-  ], {duration:EXIT_MS - 10, delay:10, easing:ease, fill:'both'});
+  ], {duration:SHARED_MS, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
   return animations;
 }
 
-// Arrivals start before the cut while the opaque entry still covers them. At
-// the cut they are already well in, so the switch reveals motion rather than a
-// bare page, and they settle over the following ~80ms.
+// Workspace arrivals begin only after the opaque entry has been removed, so
+// their full movement is visible instead of being hidden behind the source.
 function enterChoreography(pieces) {
   const animations = [];
-  const ease = 'cubic-bezier(.22,.8,.28,1)';
   runPiece(animations, pieces.workspaceTags, [
     {opacity:0, transform:'translateX(-36px)'},
     {opacity:1, transform:'translateX(0)'},
-  ], {duration:ENTER_MS, delay:EXIT_MS - ENTER_LEAD, easing:ease, fill:'both'});
+  ], {duration:ENTER_MS, easing:SHARED_EASING, fill:'both'});
   runPiece(animations, pieces.workspacePapers, [
-    {opacity:0, transform:'translateY(72px)'},
+    {opacity:0, transform:'translateY(56px)'},
     {opacity:1, transform:'translateY(0)'},
-  ], {duration:ENTER_MS + 20, delay:EXIT_MS - ENTER_LEAD, easing:ease, fill:'both'});
+  ], {duration:ENTER_MS, easing:SHARED_EASING, fill:'both'});
   return animations;
 }
 
@@ -195,31 +189,38 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
       finish();
       return {groupTransition, tagTransition};
     }
-    // Beat 1: every visible entry piece leaves; the surface stays fully opaque,
-    // so the workspace behind can never show through. The cut is driven by the
-    // clock, not by the last animation promise, so it lands exactly when the
-    // entry content reaches zero and no blank-paper frame is left between.
+    // Beat 1: readable entry copy clears while the surface stays fully opaque.
+    // The workspace is already rendered underneath, but nothing from it shows
+    // through the source until the shared components have completed their trip.
     showWorkspace();
+    const exit = exitChoreography(pieces);
+    animations = exit;
+    await wait(CLEAR_MS);
+
+    // Beat 2: shared components travel after the title is gone. A skipped or
+    // failed pairing still waits for the same cut point, so fallback paths keep
+    // the intended rhythm instead of collapsing into an immediate page switch.
     if (hasSharedField) {
       // Both real fields are hidden by the layer until its clone lands. The
       // result title, not the transient input, receives focus afterwards.
       // The topbar is a sibling of #app, not a descendant. Measure inside the
       // topbar while transitionEntryToWorkspace keeps the whole #app inert.
       fieldHandoff = startSharedTransition({sourceRoot:entryRoot, targetRoot:topbarRoot || workspaceRoot,
-        duration:FIELD_MS, reducedMotion:false, focusTarget:null, groupPairs:groupTransition, tagPairs:tagTransition});
+        duration:SHARED_MS, easing:SHARED_EASING, reducedMotion:false, focusTarget:null,
+        groupPairs:groupTransition, tagPairs:tagTransition});
     }
-    const exit = exitChoreography(pieces);
-    const enter = enterChoreography(pieces);
-    animations = exit.concat(enter);
-    await Promise.race([
-      new Promise(resolve => setTimeout(resolve, EXIT_MS)),
-      Promise.all([...exit.map(animation => animation.finished.catch(() => {})), fieldHandoff].filter(Boolean)),
+    await Promise.all([
+      wait(SHARED_MS),
+      ...(fieldHandoff ? [fieldHandoff] : []),
     ]);
     // Never reveal the restored source field underneath a cancelled/skipped
     // handoff: the layer's cleanup settles before the opaque entry is removed.
-    await fieldHandoff;
     finish();
     for (const animation of exit) animation.cancel();
+
+    // Beat 3: the workspace is finally visible, so its entrance motion is seen
+    // in full rather than spending most of its duration behind the entry.
+    const enter = enterChoreography(pieces);
     animations = enter;
     await Promise.all(enter.map(animation => animation.finished.catch(() => {})));
   } finally {

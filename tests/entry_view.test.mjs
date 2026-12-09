@@ -382,7 +382,7 @@ test('failed commit keeps the entry available, reports the error, and never comp
   assert.equal(completed, false);
 });
 
-test('handoff keeps both regions inert through both beats of the staged handoff', async () => {
+test('handoff keeps both regions inert through clear, move and enter beats', async () => {
   const nodes = new Map();
   const resolvers = [];
   const makePiece = rect => ({style:{}, getBoundingClientRect:() => rect,
@@ -402,15 +402,21 @@ test('handoff keeps both regions inert through both beats of the staged handoff'
   assert.equal(workspaceRoot.inert, true);
   assert.equal(prepared, true, 'the rendered destination is prepared first');
   assert.equal(hidden, false, 'the entry stays painted while its pieces leave');
-  assert.equal(resolvers.length, 6, 'entry fades and workspace arrivals are scheduled up front');
+  assert.equal(resolvers.length, 4, 'only entry pieces are scheduled before the shared trip');
   for (const resolve of resolvers) resolve();
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  assert.equal(hidden, false, 'the opaque entry remains through the shared trip');
+  assert.equal(entryRoot.inert, true);
+  assert.equal(workspaceRoot.inert, true);
+  while (resolvers.length < 6) await new Promise(setImmediate);
+  for (const resolve of resolvers.slice(4)) resolve();
   await pending;
   assert.equal(hidden, true);
   assert.equal(entryRoot.inert, false);
   assert.equal(workspaceRoot.inert, false);
 });
 
-test('staged handoff holds the workspace at zero until the entry has left', async () => {
+test('staged handoff starts workspace entrances only after the opaque entry cuts away', async () => {
   const nodes = new Map();
   const calls = [];
   const finishAnimations = [];
@@ -428,7 +434,6 @@ test('staged handoff holds the workspace at zero until the entry has left', asyn
   makePiece('entry-hint-animate', '#entryKeywordHint');
   makePiece('entry-submit-animate', '.entry-submit');
   makePiece('entry-tags-animate', '.entry-tags');
-  makePiece('entry-heading-animate', '.entry-heading');
   makePiece('workspace-sidebar-animate', '#sidebar');
   makePiece('workspace-papers-animate', '#papers');
   const entryRoot = {inert:false, classList:{add() {}, remove() {}},
@@ -440,21 +445,20 @@ test('staged handoff holds the workspace at zero until the entry has left', asyn
     prepareWorkspace() { workspaceRoot.hidden = false; calls.push('prepare'); },
     hide() { calls.push('hide'); }});
   assert.equal(calls[0], 'prepare', 'the destination is prepared before any piece moves');
-  // The shared field has its own overlay choreography; these five animations
-  // handle the independent entry pieces and workspace arrivals. Workspace
-  // backwards fill pins them at zero until the opaque entry cuts away.
-  const scheduled = calls.filter(call => Array.isArray(call));
-  assert.deepEqual(scheduled.map(call => call[0]),
-    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate', 'entry-submit-animate',
-      'workspace-sidebar-animate', 'workspace-papers-animate']);
-  const workspaceCalls = scheduled.filter(call => call[0].startsWith('workspace'));
-  assert.equal(workspaceCalls.every(call => call[2].delay > 0), true,
-    'every workspace piece waits while the opaque entry is still up');
+  const scheduledBeforeCut = calls.filter(call => Array.isArray(call));
+  assert.deepEqual(scheduledBeforeCut.map(call => call[0]),
+    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate', 'entry-submit-animate']);
+  assert.equal(calls.includes('hide'), false, 'workspace entrances never run behind the opaque entry');
+  for (const finish of finishAnimations) finish();
+  await new Promise(resolve => setTimeout(resolve, 5020));
+  assert.equal(calls.includes('hide'), true, 'the entry hides at the shared-element landing');
+  const workspaceCalls = calls.filter(call => Array.isArray(call) && call[0].startsWith('workspace'));
+  assert.deepEqual(workspaceCalls.map(call => call[0]),
+    ['workspace-sidebar-animate', 'workspace-papers-animate']);
+  assert.equal(workspaceCalls.every(call => call[2].delay === undefined), true,
+    'workspace entrances start immediately once the entry is gone');
   assert.equal(workspaceCalls.every(call => call[1][0].opacity === 0), true,
     'every workspace piece starts invisible');
-  for (const finish of finishAnimations) finish();
-  await new Promise(setImmediate);
-  assert.equal(calls.includes('hide'), true, 'the entry hides at the cut');
   for (const finish of finishAnimations) finish();
   await pending;
 });
@@ -545,14 +549,22 @@ test('handoff choreographs the live entry pieces and the workspace build-up', as
   // live page and therefore cannot scale its input or drag the button along.
   assert.equal(entrySearch.animateFrames, undefined);
   assert.equal(entrySubmit.animateFrames.at(-1).transform, 'translateX(-24px)');
-  assert.equal(entrySubmit.animateOptions.delay, 10);
-  // The heading and hint go first, so the flying field never crosses readable
-  // text; the tag area slides left while fading.
+  assert.equal(entrySubmit.animateOptions.delay, 1000);
+  assert.equal(entrySubmit.animateOptions.duration, 3800);
+  assert.equal(entrySubmit.animateOptions.easing, 'cubic-bezier(.4,0,.2,1)');
+  // The heading and hint clear first, so the flying field never crosses
+  // readable text; the tag area slides left while fading.
+  assert.equal(entryHeading.animateOptions.duration, 1000);
   assert.equal(entryHeading.animateFrames[0].opacity, 1);
   assert.equal(entryHeading.animateFrames.at(-1).opacity, 0);
+  assert.equal(entryTags.animateOptions.delay, 1000);
   assert.equal(entryTags.animateFrames.at(-1).transform, 'translateX(-96px)');
-  // The workspace list rises from below and the sidebar slides in from the left.
-  assert.equal(workspacePapers.animateFrames[0].transform, 'translateY(72px)');
+  // The workspace list rises from below and the sidebar slides in from the left
+  // only after the cut, with the same sustained curve as the shared elements.
+  assert.equal(workspacePapers.animateOptions.delay, undefined);
+  assert.equal(workspacePapers.animateOptions.duration, 2200);
+  assert.equal(workspacePapers.animateOptions.easing, 'cubic-bezier(.45,0,.55,1)');
+  assert.equal(workspacePapers.animateFrames[0].transform, 'translateY(56px)');
   assert.equal(workspaceTags.animateFrames[0].transform, 'translateX(-36px)');
 });
 

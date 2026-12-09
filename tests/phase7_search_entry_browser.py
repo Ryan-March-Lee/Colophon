@@ -431,7 +431,7 @@ def check_selected_tag_handoff(page, controller):
     samples = page.evaluate('window.tagSamples')
     assert [sample['id'] for sample in samples] == [included_id, excluded_id], samples
     assert [sample['selection'] for sample in samples] == ['include', 'exclude'], samples
-    assert all(sample['duration'] == 280 and sample['controls'] == 0 for sample in samples), samples
+    assert all(sample['duration'] == 3800 and sample['controls'] == 0 for sample in samples), samples
     assert all(sample['sourceVisibility'] == sample['targetVisibility'] == 'hidden' for sample in samples), samples
     assert samples[1]['sourceText'].startswith('− Beta') and samples[1]['targetText'].startswith('Beta'), samples
     card = page.locator('#filterzone .group-card').filter(has=page.locator(f'[data-shared-id="{included_id}"]'))
@@ -470,7 +470,11 @@ def check_many_groups_handoff_geometry(page, controller):
     }''')
     geometry = page.evaluate('''async () => {
         document.querySelector('.entry-submit').click();
-        await new Promise(resolve => requestAnimationFrame(resolve));
+        await new Promise(resolve => {
+          const waitForLayer = () => document.querySelector('[data-shared-transition-layer]')
+            ? resolve() : requestAnimationFrame(waitForLayer);
+          requestAnimationFrame(waitForLayer);
+        });
         const layer = document.querySelector('[data-shared-transition-layer]');
         for (const animation of layer.getAnimations({subtree:true})) {
             animation.pause();
@@ -480,8 +484,8 @@ def check_many_groups_handoff_geometry(page, controller):
             const rect = element.getBoundingClientRect();
             return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
         };
-        // The sidebar's ordinary entrance is still in its delay/fill phase.
-        // Compare against its final layout position, not that transient offset.
+        // The sidebar entrance has not started yet; compare against its final
+        // layout position rather than a transient entrance offset.
         const targetBox = element => {
             const result = box(element);
             const matrix = new DOMMatrix(getComputedStyle(document.querySelector('#sidebar')).transform);
@@ -627,14 +631,18 @@ def check_transition_and_focus(page, controller):
     assert field['cloneControls'] == 0 and 'Alpha' in field['cloneText'], field
     assert field['sourceVisibility'] == field['targetVisibility'] == 'hidden', field
     assert field['targetValue'] == 'Alpha' and field['overlayPointer'] == 'none', field
-    assert field['options']['duration'] == 280, field
+    assert field['options']['duration'] == 3800, field
+    assert field['options']['easing'] == 'cubic-bezier(.45,0,.55,1)', field
     assert [frame['width'] for frame in field['frames']][-1].endswith('px'), field
     assert all('scale' not in frame['transform'] for frame in field['frames']), field
     assert page.locator('#searchEntry [data-shared="search-field"]').count() == 0
     expect(page.locator('#search')).to_have_value('Alpha')
-    # All spatial motion fits the 250–350ms budget; focus follows the handoff.
+    # Slow preview: shared motion lands at 4.8s; the visible workspace entrance
+    # then gets its own 2.2s instead of running behind the opaque entry surface.
     latest = max(sample['options'].get('delay', 0) + sample['options'].get('duration', 0) for sample in samples)
-    assert 250 <= latest <= 350, latest
+    assert 4500 <= latest <= 5500, latest
+    focused_after = page.evaluate('window.handoffFocusedAt - window.handoffStartedAt')
+    assert focused_after >= 6500, focused_after
     assert page.evaluate("document.querySelector('#searchEntry').inert") is False
     assert page.locator('#searchEntry').is_hidden()
     expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
@@ -676,7 +684,7 @@ def check_transition_and_focus(page, controller):
           sidebar:+getComputedStyle(sidebar).opacity,
           papers:+getComputedStyle(papers).opacity,
         });
-        if (window.opacitySamples.length < 120) requestAnimationFrame(tick);
+        if (window.opacitySamples.length < 480) requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     }''')
@@ -685,16 +693,20 @@ def check_transition_and_focus(page, controller):
     opacity_samples = page.evaluate('window.opacitySamples')
     # The entry never turns translucent: a cross-fade would put its text over the
     # workspace text and double-expose it.
-    moving = [s for s in opacity_samples if 40 < s['t'] < 340]
+    moving = [s for s in opacity_samples if 40 < s['t'] < 5000]
     assert moving, opacity_samples
     assert all(s['entry'] == 1 for s in moving), moving
-    # At the cut the workspace must already be well on its way in, otherwise the
-    # switch reveals a bare paper page for a few frames.
+    # Workspace entrances start at the cut, not behind the opaque entry. Their
+    # full movement must therefore be visible after the source disappears.
     cut_frames = [s for s in opacity_samples if s['entryHidden']]
     assert cut_frames, opacity_samples
     first_cut = cut_frames[0]
-    assert first_cut['sidebar'] > 0.6, first_cut
-    assert first_cut['papers'] > 0.6, first_cut
+    assert first_cut['sidebar'] < 0.2, first_cut
+    assert first_cut['papers'] < 0.2, first_cut
+    arriving = [s for s in cut_frames if 0.05 < s['sidebar'] < 0.95 or 0.05 < s['papers'] < 0.95]
+    assert arriving, cut_frames
+    assert max(s['sidebar'] for s in cut_frames) > 0.95, cut_frames
+    assert max(s['papers'] for s in cut_frames) > 0.95, cut_frames
 
     controller = page.context.browser.new_context(base_url=page.url, reduced_motion='reduce')
     try:

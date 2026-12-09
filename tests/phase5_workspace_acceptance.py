@@ -179,10 +179,18 @@ def card_and_field_geometry(page, view):
 
 
 def freeze_transition(page):
-    """Stop at the first painted frame so assertions never depend on wall time."""
+    """Stop when the shared layer appears, after the entry copy clears."""
     return page.evaluate('''async () => {
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        const layer = document.querySelector('[data-shared-transition-layer]');
+        const layer = await new Promise(resolve => {
+            const started = performance.now();
+            const waitForLayer = () => {
+                const found = document.querySelector('[data-shared-transition-layer]');
+                if (found) return resolve(found);
+                if (performance.now() - started > 1000) return resolve(null);
+                requestAnimationFrame(waitForLayer);
+            };
+            requestAnimationFrame(waitForLayer);
+        });
         if (!layer) return null;
         for (const animation of document.getAnimations()) {
             animation.pause();

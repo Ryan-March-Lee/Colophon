@@ -314,7 +314,7 @@ function trackAnimation(animations, animation, session) {
   return true;
 }
 
-function animateAppearance(clone, pair, animations, view, duration, session) {
+function animateAppearance(clone, pair, animations, view, duration, easing, session) {
   if (!view?.getComputedStyle) return;
   const animateProperties = (element, target, properties) => {
     if (!element || !target) return null;
@@ -332,7 +332,7 @@ function animateAppearance(clone, pair, animations, view, duration, session) {
       }
     }
     if (!Object.keys(fromFrame).length) return null;
-    const animation = element.animate([fromFrame, toFrame], {duration, easing:'cubic-bezier(.22,.8,.28,1)', fill:'both'});
+    const animation = element.animate([fromFrame, toFrame], {duration, easing, fill:'both'});
     return trackAnimation(animations, animation, session) ? animation : null;
   };
 
@@ -404,8 +404,8 @@ function positionContent(content, rect) {
 // The shell interpolates its own border-box. Content is a separate overlay
 // sibling, so no ancestor transform can scale typography. It appears only after
 // the shell has mostly settled, at the target's exact content-box position.
-function animateGroupCards(pairs, tagPairs, document, view, overlay, animations, duration, session) {
-  const ease = 'cubic-bezier(.22,.8,.28,1)';
+function animateGroupCards(pairs, tagPairs, document, view, overlay, animations, duration, easing, session) {
+  const ease = easing;
   const contentOffset = 0.7;
   const movingTagIds = new Set(tagPairs.map(pair => pair.id));
   for (const pair of pairs) {
@@ -451,8 +451,8 @@ function animateGroupCards(pairs, tagPairs, document, view, overlay, animations,
 // it to the target option's label/count for the second half. Each content layer
 // uses its own content-box, so the label starts and lands exactly where the real
 // control paints it. The contextual count never appears early.
-function animateSelectedTags(pairs, document, view, overlay, animations, duration, session) {
-  const ease = 'cubic-bezier(.22,.8,.28,1)';
+function animateSelectedTags(pairs, document, view, overlay, animations, duration, easing, session) {
+  const ease = easing;
   const half = duration / 2;
   for (const pair of pairs) {
     const clone = displayClone(pair.target, document, view);
@@ -574,7 +574,7 @@ export function startSharedTransition(options = {}) {
   const {
     sourceRoot, targetRoot, sourceSelector = SEARCH_FIELD_SELECTOR,
     targetSelector = SEARCH_FIELD_SELECTOR, reducedMotion = false, duration = 280,
-    groupPairs = [], tagPairs = [], signal,
+    easing = 'cubic-bezier(.22,.8,.28,1)', groupPairs = [], tagPairs = [], signal,
   } = options;
   const connectedPairs = pairs => Array.isArray(pairs) ? pairs.filter(pair =>
     pair?.source?.isConnected !== false && pair?.target?.isConnected !== false &&
@@ -668,9 +668,9 @@ export function startSharedTransition(options = {}) {
       ...groups.flatMap(group => [group.source, group.target]),
       ...tags.flatMap(tag => [tag.source, tag.target])]);
     restoreInert = saveInert([sourceRoot, targetRoot]);
-    animateGroupCards(groups, tags, document, view, overlay, animations, duration, session);
+    animateGroupCards(groups, tags, document, view, overlay, animations, duration, easing, session);
     if (session.cleaned) return session.promise;
-    animateSelectedTags(tags, document, view, overlay, animations, duration, session);
+    animateSelectedTags(tags, document, view, overlay, animations, duration, easing, session);
     if (session.cleaned) return session.promise;
 
     const from = pair.sourceRect;
@@ -678,9 +678,9 @@ export function startSharedTransition(options = {}) {
     const animation = clone.animate([
       {transform:'translate(' + from.x + 'px, ' + from.y + 'px)', width:from.width + 'px', height:from.height + 'px'},
       {transform:'translate(' + to.x + 'px, ' + to.y + 'px)', width:to.width + 'px', height:to.height + 'px'},
-    ], {duration, easing:'cubic-bezier(.22,.8,.28,1)', fill:'both'});
+    ], {duration, easing, fill:'both'});
     if (!trackAnimation(animations, animation, session)) return session.promise;
-    animateAppearance(clone, pair, animations, view, duration, session);
+    animateAppearance(clone, pair, animations, view, duration, easing, session);
     if (session.cleaned) return session.promise;
     // A WAAPI animation cancelled before its first tick can expose an idle
     // `finished` promise that never rejects. Exclude idle animations explicitly
