@@ -1,21 +1,38 @@
-/* Shared group shell and header. Only the tag grid density is variant-specific;
-   neither selector depends on the entry page or workspace sidebar. */
+/* Group card: a small index slip. The group colour washes the paper, marks the
+   header with a diamond, and reappears only where a tag is active. */
 .group-card {
   --group-accent:var(--gc,var(--c-topic));
+  --group-wash:color-mix(in srgb,var(--group-accent) 6%,var(--panel));
+  --group-wash-strong:color-mix(in srgb,var(--group-accent) 12%,var(--panel));
+  --group-hairline:color-mix(in srgb,var(--group-accent) 16%,var(--line));
   min-width:0;
-  padding:var(--space-3);
-  border:1px solid var(--card-border);
-  border-top:2px solid var(--group-accent);
-  border-radius:var(--radius-md);
-  background:var(--card-bg);
+  padding:12px;
+  border:1px solid var(--group-hairline);
+  border-radius:var(--radius-xl);
+  background:
+    linear-gradient(155deg,color-mix(in srgb,var(--group-accent) 7%,transparent) 0%,transparent 52%),
+    var(--panel);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--group-accent) 18%,transparent);
 }
 .group-card[hidden] { display:none; }
 .group-card-header {
   display:flex;
   align-items:center;
-  gap:var(--space-2);
+  gap:8px;
   min-width:0;
-  margin-bottom:var(--space-3);
+  margin-bottom:6px;
+  padding:1px 2px 9px;
+  border-bottom:1px solid color-mix(in srgb,var(--group-accent) 13%,var(--line));
+}
+.group-card-header::before {
+  content:"";
+  flex:none;
+  width:7px;
+  height:7px;
+  border-radius:2px;
+  background:var(--group-accent);
+  transform:rotate(45deg);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--group-accent) 10%,transparent);
 }
 .group-card-name {
   flex:1;
@@ -23,73 +40,91 @@
   margin:0;
   overflow:hidden;
   color:var(--ink);
-  font-size:12px;
+  font-size:12.5px;
   font-weight:650;
   line-height:1.5;
+  letter-spacing:.01em;
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.group-card-mark { flex:none; color:var(--warn); font-size:10px; }
+.group-card[data-variant="wide"] .group-card-name { font-size:13.5px; }
+.group-card-mark {
+  flex:none;
+  padding:1px 7px;
+  border-radius:var(--radius-pill);
+  background:color-mix(in srgb,var(--warn) 9%,var(--panel));
+  color:var(--warn);
+  font-size:10px;
+  font-weight:650;
+  line-height:1.7;
+  letter-spacing:.04em;
+}
 .group-card-foot {
   flex:none;
   margin-inline-start:auto;
-  color:var(--muted-2);
+  padding:1px 7px;
+  border-radius:var(--radius-pill);
+  background:var(--group-wash);
+  color:color-mix(in srgb,var(--group-accent) 50%,var(--muted));
   font-size:10px;
+  line-height:1.7;
   font-variant-numeric:tabular-nums;
 }
-.group-card-content { display:flex; align-items:flex-start; gap:var(--space-2); min-width:0; }
+.group-card-content {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  min-width:0;
+}
 .group-card-options {
   display:grid;
   grid-template-columns:minmax(0,1fr);
-  gap:var(--space-2);
-  flex:1;
+  gap:0;
   min-width:0;
 }
 .group-card-options .tag-controls { display:flex; min-width:0; }
-.group-card[data-variant="wide"] .group-card-options { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.group-card[data-variant="compact"] .group-card-options .tag-option {
+  --tag-option-height:27px;
+  --tag-option-padding:0 7px;
+  --tag-option-font-size:11.5px;
+}
+.group-card[data-variant="wide"] .group-card-options {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:2px 12px;
+}
 .group-card[data-variant="wide"] .group-card-options .tag-option {
-  --tag-option-height:34px;
-  --tag-option-padding:var(--space-2) var(--space-3);
-  --tag-option-radius:var(--radius-sm);
+  --tag-option-height:30px;
+  --tag-option-padding:0 8px;
   --tag-option-font-size:12px;
-  --option-selected-bg:color-mix(in srgb,var(--tc) 12%,var(--panel));
-  --option-selected-border:color-mix(in srgb,var(--tc) 55%,var(--line));
-  --option-selected-ink:var(--ink);
-  flex:1;
-  justify-content:space-between;
-}
-.group-card[data-variant="wide"] .group-card-options .tag-controls:has(.tag-exclude-toggle) .tag-option {
-  border-top-right-radius:0;
-  border-bottom-right-radius:0;
-}
-.group-card[data-variant="wide"] .group-card-options .tag-exclude-toggle {
-  width:30px;
-  height:34px;
-  border:1px solid var(--line);
-  border-left:0;
-  border-radius:0 var(--radius-sm) var(--radius-sm) 0;
-  background:var(--option-bg);
 }
 .group-card-more {
+  align-self:flex-start;
   flex:none;
   min-height:24px;
-  padding:var(--space-1) var(--space-1);
-  border-radius:var(--radius-xs);
-  color:var(--accent);
+  padding:3px 9px;
+  border-radius:var(--radius-pill);
+  background:var(--group-wash);
+  color:color-mix(in srgb,var(--group-accent) 60%,var(--ink));
   font-size:10.5px;
+  font-weight:600;
   white-space:nowrap;
+  transition:background var(--motion-fast),color var(--motion-fast);
 }
-.group-card-more:hover { background:var(--accent-soft); }
+.group-card-more:hover { background:var(--group-wash-strong); color:var(--ink); }
 .group-card-empty {
   flex:1;
   min-width:0;
   margin:0;
-  padding:var(--space-3) 0;
+  padding:12px 10px;
+  border:1px dashed var(--group-hairline);
+  border-radius:var(--radius-md);
+  background:var(--group-wash);
   color:var(--muted);
   font-size:11px;
-  line-height:1.5;
+  line-height:1.6;
   overflow-wrap:anywhere;
 }
+.group-card-unfiled { --group-accent:var(--warn); }
 @media (max-width:840px) {
   .group-card[data-variant="wide"] .group-card-options { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
