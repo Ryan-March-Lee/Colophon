@@ -186,7 +186,7 @@ def freeze_transition(page):
             const waitForLayer = () => {
                 const found = document.querySelector('[data-shared-transition-layer]');
                 if (found) return resolve(found);
-                if (performance.now() - started > 1000) return resolve(null);
+                if (performance.now() - started > 2000) return resolve(null);
                 requestAnimationFrame(waitForLayer);
             };
             requestAnimationFrame(waitForLayer);

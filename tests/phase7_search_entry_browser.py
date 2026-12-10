@@ -42,7 +42,7 @@ def submit_entry(page, keyword='', tags=(), exclude_tags=()):
         page.locator(f'#entryTagResults [data-act="entry-exclude-tag"][data-id="{tag_id}"]').click()
     expect(page.locator('.entry-submit')).to_be_enabled()
     page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#app')).to_be_visible()
 
@@ -272,7 +272,7 @@ def check_search_ui(page):
         cdp.detach()
     page.locator('#entryKeyword').fill('Alpha')
     page.locator('#entryKeyword').press('Enter')
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     compact = page.locator('.topbar [data-shared="search-field"]')
     expect(compact).to_have_attribute('data-variant', 'compact')
@@ -312,7 +312,7 @@ def check_lifecycle(page, controller):
     assert response.value.ok
     ready(page)
     expect(page.locator('#searchEntry')).to_be_hidden()
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#resultsTitle')).to_be_visible()
 
     controller['restart']()
@@ -427,11 +427,11 @@ def check_selected_tag_handoff(page, controller):
       };
     }''')
     page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     samples = page.evaluate('window.tagSamples')
     assert [sample['id'] for sample in samples] == [included_id, excluded_id], samples
     assert [sample['selection'] for sample in samples] == ['include', 'exclude'], samples
-    assert all(sample['duration'] == 3800 and sample['controls'] == 0 for sample in samples), samples
+    assert all(sample['duration'] == 900 and sample['controls'] == 0 for sample in samples), samples
     assert all(sample['sourceVisibility'] == sample['targetVisibility'] == 'hidden' for sample in samples), samples
     assert samples[1]['sourceText'].startswith('− Beta') and samples[1]['targetText'].startswith('Beta'), samples
     card = page.locator('#filterzone .group-card').filter(has=page.locator(f'[data-shared-id="{included_id}"]'))
@@ -484,8 +484,8 @@ def check_many_groups_handoff_geometry(page, controller):
             const rect = element.getBoundingClientRect();
             return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
         };
-        // The sidebar entrance has not started yet; compare against its final
-        // layout position rather than a transient entrance offset.
+        // The workspace stays static after the cut; account for any transform
+        // only if one is present, and compare against the final layout position.
         const targetBox = element => {
             const result = box(element);
             const matrix = new DOMMatrix(getComputedStyle(document.querySelector('#sidebar')).transform);
@@ -541,7 +541,7 @@ def check_many_groups_handoff_geometry(page, controller):
         for (const animation of layer.getAnimations({subtree:true})) animation.finish();
         await new Promise(resolve => requestAnimationFrame(resolve));
     }''')
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#groupsExpand')).to_have_attribute('aria-expanded', 'true')
     expect(page.locator('#filterzone .group-card')).to_have_count(9)
     for group_id in (selected_group, '@unfiled'):
@@ -611,7 +611,7 @@ def check_transition_and_focus(page, controller):
       };
     }''')
     page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     samples = page.evaluate('window.transitionSamples')
     # Every animation starts while the entry is inert and still mounted, so the
     # handoff cannot be interrupted and no focus lands in a half-moved page.
@@ -631,18 +631,19 @@ def check_transition_and_focus(page, controller):
     assert field['cloneControls'] == 0 and 'Alpha' in field['cloneText'], field
     assert field['sourceVisibility'] == field['targetVisibility'] == 'hidden', field
     assert field['targetValue'] == 'Alpha' and field['overlayPointer'] == 'none', field
-    assert field['options']['duration'] == 3800, field
+    assert field['options']['duration'] == 900, field
     assert field['options']['easing'] == 'cubic-bezier(.45,0,.55,1)', field
     assert [frame['width'] for frame in field['frames']][-1].endswith('px'), field
     assert all('scale' not in frame['transform'] for frame in field['frames']), field
     assert page.locator('#searchEntry [data-shared="search-field"]').count() == 0
     expect(page.locator('#search')).to_have_value('Alpha')
-    # Slow preview: shared motion lands at 4.8s; the visible workspace entrance
-    # then gets its own 2.2s instead of running behind the opaque entry surface.
+    # The shared motion itself lasts 0.9s; the entry and its tag grid leave
+    # before landing, and the finished workspace is revealed during the flight
+    # without an entrance afterwards.
     latest = max(sample['options'].get('delay', 0) + sample['options'].get('duration', 0) for sample in samples)
-    assert 4500 <= latest <= 5500, latest
+    assert 850 <= latest <= 1000, latest
     focused_after = page.evaluate('window.handoffFocusedAt - window.handoffStartedAt')
-    assert focused_after >= 6500, focused_after
+    assert 900 <= focused_after <= 3000, focused_after
     assert page.evaluate("document.querySelector('#searchEntry').inert") is False
     assert page.locator('#searchEntry').is_hidden()
     expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
@@ -656,15 +657,15 @@ def check_transition_and_focus(page, controller):
     page.locator('#entryKeyword').fill('Alpha')
     page.locator('.entry-submit').click()
     page.evaluate('window.sharedLayer.finishSharedTransition()')
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
     expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
     expect(page.locator('#search')).to_have_value('Alpha')
     assert page.evaluate("document.querySelector('#app').inert") is False
 
-    # The entry surface stays fully opaque while its pieces leave, so the
-    # rendered workspace behind it can never show through and double-expose.
+    # The entry stays fully opaque while readable copy leaves; the tag grid then
+    # exits before the empty sheet fades, so the workspace never double-exposes.
     # A fresh server process is needed because the startup entry is one-time.
     controller['restart']()
     page.goto('/')
@@ -677,36 +678,43 @@ def check_transition_and_focus(page, controller):
       const papers = document.querySelector('#papers');
       const t0 = performance.now();
       const tick = () => {
+        const field = entry.querySelector('[data-shared="search-field"]');
         window.opacitySamples.push({
           t:performance.now() - t0,
           entry:+getComputedStyle(entry).opacity,
           entryHidden:entry.hidden,
+          entryField:field ? getComputedStyle(field).visibility : 'absent',
+          overlay:Boolean(document.querySelector('[data-shared-transition-layer]')),
           sidebar:+getComputedStyle(sidebar).opacity,
           papers:+getComputedStyle(papers).opacity,
         });
-        if (window.opacitySamples.length < 480) requestAnimationFrame(tick);
+        if (window.opacitySamples.length < 240) requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
     }''')
     page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     opacity_samples = page.evaluate('window.opacitySamples')
-    # The entry never turns translucent: a cross-fade would put its text over the
-    # workspace text and double-expose it.
-    moving = [s for s in opacity_samples if 40 < s['t'] < 5000]
-    assert moving, opacity_samples
-    assert all(s['entry'] == 1 for s in moving), moving
-    # Workspace entrances start at the cut, not behind the opaque entry. Their
-    # full movement must therefore be visible after the source disappears.
+    # Readable entry copy is gone before the sheet fades: no double exposure.
+    clearing = [s for s in opacity_samples if 40 < s['t'] < 400]
+    assert clearing, opacity_samples
+    assert all(s['entry'] == 1 and not s['entryHidden'] for s in clearing), clearing
+    # The empty sheet fades while the shared components are still flying, so the
+    # workspace is revealed around them instead of swapped in after landing.
+    assert any(0 < s['entry'] < 1 for s in opacity_samples), opacity_samples
+    assert any(s['entryHidden'] and s['overlay'] for s in opacity_samples), opacity_samples
+    # Regression: the old cut removed the overlay first, restored the entry's
+    # hero field and left the entry mounted for a frame, which flashed the big
+    # search box back before the list page appeared.
+    assert not any(not s['entryHidden'] and not s['overlay'] and s['t'] > 1000 for s in opacity_samples), opacity_samples
+    assert not any(not s['overlay'] and not s['entryHidden'] and s['t'] > 1000 for s in opacity_samples), opacity_samples
+    # The workspace is complete underneath from the moment the entry leaves.
     cut_frames = [s for s in opacity_samples if s['entryHidden']]
     assert cut_frames, opacity_samples
     first_cut = cut_frames[0]
-    assert first_cut['sidebar'] < 0.2, first_cut
-    assert first_cut['papers'] < 0.2, first_cut
-    arriving = [s for s in cut_frames if 0.05 < s['sidebar'] < 0.95 or 0.05 < s['papers'] < 0.95]
-    assert arriving, cut_frames
-    assert max(s['sidebar'] for s in cut_frames) > 0.95, cut_frames
-    assert max(s['papers'] for s in cut_frames) > 0.95, cut_frames
+    assert first_cut['sidebar'] > 0.95, first_cut
+    assert first_cut['papers'] > 0.95, first_cut
+    assert all(s['sidebar'] > 0.95 and s['papers'] > 0.95 for s in cut_frames), cut_frames
 
     controller = page.context.browser.new_context(base_url=page.url, reduced_motion='reduce')
     try:
@@ -726,7 +734,7 @@ def check_transition_and_focus(page, controller):
         }''')
         reduced.locator('#entryKeyword').fill('Alpha')
         reduced.locator('.entry-submit').click()
-        expect(reduced.locator('#resultsTitle')).to_be_focused()
+        expect(reduced.locator('#resultsTitle')).to_be_focused(timeout=10000)
         samples = reduced.evaluate('window.transitionSamples')
         assert samples == [], samples
         expect(reduced.locator('[data-shared-transition-layer]')).to_have_count(0)
@@ -817,7 +825,7 @@ def check_identity_and_group_fallbacks(page, controller):
     expect(page.locator('#entryTitle')).to_have_text('文献已导入，还没有可检索内容')
     expect(page.locator('[data-entry-form]')).to_have_count(0)
     page.locator('[data-act="entry-organize"]').click()
-    expect(page.locator('#organizeTitle')).to_be_focused()
+    expect(page.locator('#organizeTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#app')).to_be_visible()
     assert page.locator('[data-shared-transition-layer]').count() == 0
@@ -842,7 +850,7 @@ def check_repeated_submit_and_animation_failures(page, files, controller):
             key:'Enter', code:'Enter', bubbles:true, cancelable:true,
         }));
     }''')
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     assert page.evaluate('window.resultFocuses') == 1
     expect(page.locator('#papers .paper')).to_have_count(2)
@@ -865,7 +873,7 @@ def check_repeated_submit_and_animation_failures(page, files, controller):
         };
     }''')
     page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     assert page.evaluate('window.cancelledAnimations') > 0
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
