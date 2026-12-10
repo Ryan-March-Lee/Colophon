@@ -1,16 +1,30 @@
+/* A selected tag is a single quiet pill, not a coloured token. Inclusion uses
+   the accent; exclusion keeps the muted warning hue. */
 .tag-chip {
-  height:24px;
+  height:26px;
   max-width:100%;
-  padding-inline:9px;
+  padding-inline:10px;
   cursor:pointer;
 }
-.tag-chip .tag-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tag-chip:hover:not(:disabled) { border-color:var(--c); }
+.tag-chip[data-field="include"] {
+  border-color:color-mix(in srgb,var(--accent) 28%,var(--line));
+  background:var(--accent-soft);
+  color:var(--accent-2);
+}
+.tag-chip[data-field="include"]:hover:not(:disabled) {
+  border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
+  background:color-mix(in srgb,var(--accent) 13%,var(--accent-soft));
+  color:var(--accent-2);
+}
 .tag-chip[data-field="exclude"] {
-  border-color:color-mix(in srgb,var(--warn) 45%,var(--line));
-  background:color-mix(in srgb,var(--warn) 10%,var(--panel));
+  border-color:color-mix(in srgb,var(--warn) 38%,var(--line));
+  background:color-mix(in srgb,var(--warn) 9%,var(--panel));
   color:var(--warn);
 }
-.tag-chip:disabled { opacity:.42; cursor:default; }
-.tag-remove { flex:none; font-size:12px; line-height:1; opacity:.6; }
+.tag-chip[data-field="exclude"]:hover:not(:disabled) {
+  border-color:color-mix(in srgb,var(--warn) 60%,var(--line));
+}
+.tag-chip .tag-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tag-remove { flex:none; font-size:12px; line-height:1; opacity:.55; }
 .tag-chip:hover:not(:disabled) .tag-remove { opacity:1; }
+.tag-chip:disabled { opacity:.42; cursor:default; }

@@ -1,19 +1,22 @@
 
   :root{
-    --bg:#f4f1e9;
-    --panel:#fffdf8;
-    --panel-2:#f8f5ee;
-    --hover:#eeece3;
-    --ink:#292d27;
-    --muted:#74796d;
-    --muted-2:#8b8e81;
-    --line:#e3ddd0;
-    --line-2:#d2cbbb;
-    --accent:#315f4e;
-    --accent-2:#244c3e;
-    --accent-soft:#e5ede3;
-    --ok:#2f7d4f;
-    --warn:#b45309;
+    /* One warm paper base, one ink, one green accent. Secondary data colours
+       stay available for package editing but are no longer painted on the
+       browse surfaces, so the list and the entry read as one room. */
+    --bg:#f3f0e7;
+    --panel:#fbf9f4;
+    --panel-2:#f6f3eb;
+    --hover:#ebe8de;
+    --ink:#262b23;
+    --muted:#5f655a;
+    --muted-2:#717668;
+    --line:#e2dccf;
+    --line-2:#d0c9b9;
+    --accent:#2e5c4a;
+    --accent-2:#234a3c;
+    --accent-soft:#e4ebe2;
+    --ok:#3a7a55;
+    --warn:#9a5a1c;
     --c-year:#5b6f83;
     --c-author:#a2672c;
     --c-org:#7757a6;
@@ -68,20 +71,20 @@
     --card-border:var(--line);
   }
   :root[data-theme="dark"]{
-    --bg:#141613;
-    --panel:#1c201b;
-    --panel-2:#181c17;
-    --hover:#272c25;
-    --ink:#e9e8df;
-    --muted:#b0b4a7;
-    --muted-2:#8f9487;
-    --line:#30362c;
-    --line-2:#41483a;
-    --accent:#5fb59d;
-    --accent-2:#8fd0bd;
-    --accent-soft:#1c332c;
-    --ok:#6fbf8e;
-    --warn:#d99a5b;
+    --bg:#121511;
+    --panel:#1a1e18;
+    --panel-2:#161a15;
+    --hover:#252a23;
+    --ink:#e8e7de;
+    --muted:#aeb2a5;
+    --muted-2:#93988a;
+    --line:#2e342b;
+    --line-2:#3f4638;
+    --accent:#6cb9a1;
+    --accent-2:#95d4c1;
+    --accent-soft:#1d342c;
+    --ok:#72c192;
+    --warn:#d59b60;
     --c-year:#8ea3b8;
     --c-author:#d3a06a;
     --c-org:#a98dd1;
@@ -146,14 +149,14 @@
     height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;
     display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;
     font-weight:550;line-height:1;background:var(--panel);white-space:nowrap;
-    box-shadow:0 1px 1px rgba(41,45,39,.025);
+    box-shadow:none;
     transition:background .16s,border-color .16s,color .16s,box-shadow .16s,transform .16s;
   }
   .btn:hover{background:var(--hover);border-color:var(--line-2);color:var(--ink)}
   .btn:active:not(:disabled){transform:translateY(1px) scale(.985);box-shadow:none}
-  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 2px 5px color-mix(in srgb,var(--accent) 22%,transparent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 1px 2px color-mix(in srgb,var(--accent) 14%,transparent)}
   :root[data-theme="dark"] .btn.primary{color:#0f1714}
-  .btn.primary:hover{background:var(--accent-2);border-color:var(--accent-2);color:#fff;box-shadow:0 4px 10px color-mix(in srgb,var(--accent) 24%,transparent);transform:translateY(-1px)}
+  .btn.primary:hover{background:var(--accent-2);border-color:var(--accent-2);color:#fff;box-shadow:0 2px 6px color-mix(in srgb,var(--accent) 18%,transparent)}
   :root[data-theme="dark"] .btn.primary:hover{color:#0f1714}
   .btn.tiny{height:27px;padding:0 9px;font-size:11.5px;border-radius:6px}
   .btn.icon{width:34px;padding:0;justify-content:center}
@@ -257,22 +260,24 @@
   .paper-meta,.ptags{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0}
   .paper-meta{margin-bottom:4px}
   .ptags .tag{height:auto;min-height:19px;max-width:100%;padding:2px 5px;font-size:10.5px;line-height:1.25;white-space:normal;overflow-wrap:anywhere;text-align:left}
-  .paper button.tag:hover,.paper button.tag[aria-pressed="true"]{border-color:var(--c);text-decoration:underline}
+  .paper button.tag:hover{border-color:var(--line-2);background:var(--hover);color:var(--ink);text-decoration:none}
+  .paper button.tag[aria-pressed="true"]{border-color:color-mix(in srgb,var(--accent) 38%,var(--line));background:var(--accent-soft);color:var(--accent-2)}
   .paper-meta .missing-meta{border-style:dashed;color:var(--muted)}
   .paper-meta-more{max-width:100%;font-size:10.5px;color:var(--muted);cursor:pointer}
   .ptitle{flex:1;min-width:0;font-family:var(--serif);font-size:15px;line-height:1.4;font-weight:600;margin:0;overflow-wrap:anywhere}
   .ptitle button{display:block;width:100%;text-align:left}
   .ptags{margin-top:5px}
 
+  /* Topic tags read as neutral index marks on every surface. Group colour
+     survives only as the small tab on a group heading. */
   .tag{
-    --tag-ink:color-mix(in srgb,var(--c) 88%,var(--ink));
     display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;
-    border-radius:99px;font-size:11px;line-height:1;white-space:nowrap;
-    background:color-mix(in srgb,var(--c) 10%,transparent);
-    border:1px solid color-mix(in srgb,var(--c) 24%,transparent);
-    color:var(--tag-ink);
+    border-radius:99px;font-size:10.5px;line-height:1;white-space:nowrap;
+    background:color-mix(in srgb,var(--ink) 4%,transparent);
+    border:1px solid var(--line);
+    color:var(--muted);
   }
-  :root[data-theme="dark"] .tag{--tag-ink:color-mix(in srgb,var(--c) 45%,var(--ink))}
+  :root[data-theme="dark"] .tag{background:color-mix(in srgb,var(--ink) 6%,transparent);color:var(--muted)}
   .taglabel{padding:2px 0;color:inherit}
   .tagx{color:inherit;opacity:.5;font-size:12px;line-height:1;padding:0 1px}
   .tagx:hover{opacity:1}

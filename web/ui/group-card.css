@@ -1,18 +1,15 @@
-/* Group card: a small index slip. The group colour washes the paper, marks the
-   header with a diamond, and reappears only where a tag is active. */
+/* Group card: a flat directory section, not a floating box. The group colour
+   survives only as a small index tab beside the name; the body stays paper. */
 .group-card {
   --group-accent:var(--gc,var(--c-topic));
-  --group-wash:color-mix(in srgb,var(--group-accent) 6%,var(--panel));
-  --group-wash-strong:color-mix(in srgb,var(--group-accent) 12%,var(--panel));
-  --group-hairline:color-mix(in srgb,var(--group-accent) 16%,var(--line));
+  --group-mark:color-mix(in srgb,var(--group-accent) 52%,var(--muted));
   min-width:0;
-  padding:12px;
-  border:1px solid var(--group-hairline);
-  border-radius:var(--radius-xl);
-  background:
-    linear-gradient(155deg,color-mix(in srgb,var(--group-accent) 7%,transparent) 0%,transparent 52%),
-    var(--panel);
-  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--group-accent) 18%,transparent);
+  padding:14px 0 12px;
+  border:0;
+  border-top:1px solid var(--line);
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
 }
 .group-card[hidden] { display:none; }
 .group-card-header {
@@ -20,19 +17,17 @@
   align-items:center;
   gap:8px;
   min-width:0;
-  margin-bottom:6px;
-  padding:1px 2px 9px;
-  border-bottom:1px solid color-mix(in srgb,var(--group-accent) 13%,var(--line));
+  margin-bottom:9px;
+  padding:0;
+  border:0;
 }
 .group-card-header::before {
   content:"";
   flex:none;
-  width:7px;
-  height:7px;
+  width:3px;
+  height:13px;
   border-radius:2px;
-  background:var(--group-accent);
-  transform:rotate(45deg);
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--group-accent) 10%,transparent);
+  background:var(--group-mark);
 }
 .group-card-name {
   flex:1;
@@ -40,40 +35,42 @@
   margin:0;
   overflow:hidden;
   color:var(--ink);
-  font-size:12.5px;
-  font-weight:650;
-  line-height:1.5;
-  letter-spacing:.01em;
+  font-family:var(--serif);
+  font-size:14px;
+  font-weight:600;
+  line-height:1.4;
+  letter-spacing:-.01em;
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.group-card[data-variant="wide"] .group-card-name { font-size:13.5px; }
+.group-card[data-variant="wide"] .group-card-name { font-size:15px; }
 .group-card-mark {
   flex:none;
-  padding:1px 7px;
-  border-radius:var(--radius-pill);
-  background:color-mix(in srgb,var(--warn) 9%,var(--panel));
-  color:var(--warn);
-  font-size:10px;
-  font-weight:650;
-  line-height:1.7;
+  padding:0 5px;
+  border:1px solid var(--line);
+  border-radius:var(--radius-xs);
+  background:transparent;
+  color:var(--muted-2);
+  font-size:9.5px;
+  font-weight:600;
+  line-height:1.5;
   letter-spacing:.04em;
 }
 .group-card-foot {
   flex:none;
   margin-inline-start:auto;
-  padding:1px 7px;
-  border-radius:var(--radius-pill);
-  background:var(--group-wash);
-  color:color-mix(in srgb,var(--group-accent) 50%,var(--muted));
-  font-size:10px;
-  line-height:1.7;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--muted-2);
+  font-size:10.5px;
+  line-height:1.5;
   font-variant-numeric:tabular-nums;
 }
 .group-card-content {
   display:flex;
   flex-direction:column;
-  gap:6px;
+  gap:5px;
   min-width:0;
 }
 .group-card-options {
@@ -90,35 +87,36 @@
 }
 .group-card[data-variant="wide"] .group-card-options {
   grid-template-columns:repeat(3,minmax(0,1fr));
-  gap:2px 12px;
+  gap:0 16px;
 }
 .group-card[data-variant="wide"] .group-card-options .tag-option {
   --tag-option-height:30px;
   --tag-option-padding:0 8px;
-  --tag-option-font-size:12px;
+  --tag-option-font-size:12.5px;
 }
 .group-card-more {
   align-self:flex-start;
   flex:none;
-  min-height:24px;
-  padding:3px 9px;
-  border-radius:var(--radius-pill);
-  background:var(--group-wash);
-  color:color-mix(in srgb,var(--group-accent) 60%,var(--ink));
+  min-height:22px;
+  padding:2px 0;
+  border-radius:0;
+  background:transparent;
+  color:var(--accent);
   font-size:10.5px;
   font-weight:600;
   white-space:nowrap;
-  transition:background var(--motion-fast),color var(--motion-fast);
+  transition:color var(--motion-fast);
 }
-.group-card-more:hover { background:var(--group-wash-strong); color:var(--ink); }
+.group-card-more:hover { color:var(--accent-2); text-decoration:underline; text-underline-offset:2px; }
 .group-card-empty {
   flex:1;
   min-width:0;
   margin:0;
-  padding:12px 10px;
-  border:1px dashed var(--group-hairline);
-  border-radius:var(--radius-md);
-  background:var(--group-wash);
+  padding:4px 0 4px 10px;
+  border:0;
+  border-left:2px solid var(--line-2);
+  border-radius:0;
+  background:transparent;
   color:var(--muted);
   font-size:11px;
   line-height:1.6;

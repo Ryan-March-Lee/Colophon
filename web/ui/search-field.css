@@ -10,9 +10,10 @@
   flex:1;
   min-width:0;
 }
-.search-field-control { position:relative; min-width:0; }
+.search-field-control { position:relative; width:100%; min-width:0; }
 .search-field input {
   display:block;
+  width:100%;
   padding-inline:var(--field-padding-inline);
   border-radius:var(--field-radius);
 }
