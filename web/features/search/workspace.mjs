@@ -654,7 +654,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
 
   // The topbar field is rendered once. Scope changes and live typing only
   // update its value/placeholder, never replace the focused input instance.
-  $('.topbar .search').innerHTML = renderSearchField({id:'search', placeholder:'搜索文献', shortcut:true});
+  $('#workspaceSearchSlot').innerHTML = renderSearchField({id:'search', placeholder:'搜索文献', shortcut:true});
 
   searchModel.tagQuery.bindEvents($('#app'), {onChange:renderFilterChange});
 

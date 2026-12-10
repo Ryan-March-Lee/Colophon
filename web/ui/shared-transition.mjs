@@ -659,7 +659,7 @@ export function startSharedTransition(options = {}) {
     });
     // Start with the source field's geometry and typography. Interpolating the
     // outer width/height instead of scaling the whole shell keeps the value and
-    // icon upright while the field changes from the hero to compact variant.
+    // icon upright when the two fields differ in size.
     const clone = displayClone(pair.source, document, view);
     positionClone(clone, pair.sourceRect);
     overlay.appendChild(clone);

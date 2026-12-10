@@ -125,7 +125,9 @@ def check_empty_and_offline(page):
     expect(page.locator('#entryTitle')).to_have_text('把文献带进 Colophon')
     expect(page.locator('[data-entry-form]')).to_have_count(0)
     expect(action(page, 'entry-import')).to_be_visible()
-    expect(page.locator('.topbar .search')).to_be_hidden()
+    # The guidance page has no keyword form; the shared topbar slot stays empty.
+    expect(page.locator('#entrySearchSlot')).to_be_empty()
+    expect(page.locator('#workspaceSearchSlot')).to_be_hidden()
     expect(page.locator('header [data-act="export-share"]')).to_be_disabled()
 
     opener = action(page, 'entry-import')
@@ -181,12 +183,21 @@ def check_revision_mismatch(page):
 def check_search_ui(page):
     open_entry(page)
     expect(page.locator('#entryTitle')).to_have_text('从关心的标签开始')
-    hero = page.locator('#searchEntry [data-shared="search-field"]')
-    expect(hero).to_have_attribute('data-variant', 'hero')
+    expect(page.locator('#searchEntry .entry-eyebrow')).to_have_count(0)
+    expect(page.locator('#searchEntry .entry-description')).to_have_count(0)
+    # The keyword field lives in the topbar search slot, so the entry and the
+    # workspace share one position instead of the field flying between views.
+    hero = page.locator('#entrySearchSlot [data-shared="search-field"]')
+    expect(hero).to_have_attribute('data-variant', 'compact')
     expect(hero.locator('.search-field-icon svg')).to_have_count(1)
     expect(hero.locator('button')).to_have_count(0)
     expect(page.locator('.entry-keyword-row > [data-shared="search-field"] + .entry-submit')).to_have_count(1)
-    expect(page.locator('.entry-total')).to_have_text('3 篇已打标文献可供检索')
+    expect(page.locator('#searchEntry [data-shared="search-field"]')).to_have_count(0)
+    expect(page.locator('.entry-total')).to_have_count(0)
+    entry_field_box = page.locator('#entryKeyword').bounding_box()
+    workspace_field_box = page.locator('#search').bounding_box()
+    assert entry_field_box and workspace_field_box
+    assert entry_field_box == workspace_field_box, (entry_field_box, workspace_field_box)
     submit = page.locator('.entry-submit')
     expect(submit).to_be_disabled()
     page.locator('#entryKeyword').fill('   ')
@@ -200,9 +211,12 @@ def check_search_ui(page):
     expect(card).to_have_attribute('data-shared', 'tag-group')
     expect(card).to_have_attribute('data-variant', 'wide')
     expect(card).to_have_attribute('data-count-mode', 'absolute')
+    # The flat paper-index card keeps the group colour on its tab, not its
+    # border; --gc is the validated value the card resolved.
     expect(card).to_have_css('border-top-style', 'solid')
-    expect(card).to_have_css('border-top-color', 'rgb(51, 102, 153)')
-    expect(card).to_have_css('border-radius', '8px')
+    expect(card).to_have_css('border-top-color', 'rgb(226, 220, 207)')
+    expect(card).to_have_css('--gc', '#336699')
+    expect(card).to_have_css('border-radius', '0px')
     group_id = card.get_attribute('data-shared-id')
     assert group_id
     expect(page.locator('#entryTagResults .entry-tag-group')).to_have_count(0)
@@ -217,11 +231,11 @@ def check_search_ui(page):
     expect(shared.locator('.tag-count')).to_have_text('3')
     expect(shared).to_have_attribute('data-shared', 'tag')
     expect(shared).to_have_attribute('data-shared-id', shared_id)
-    expect(shared).to_have_css('height', '34px')
+    expect(shared).to_have_css('height', '30px')
     exclude = page.locator(
         f'.group-card-options .tag-controls:has([data-id="{shared_id}"]) [data-act="entry-exclude-tag"]')
-    expect(exclude).to_have_css('height', '34px')
-    expect(exclude).to_have_css('width', '30px')
+    expect(exclude).to_have_css('height', '18px')
+    expect(exclude).to_have_css('width', '18px')
     expect(shared).to_have_attribute('data-variant', 'wide')
     shared.click()
     expect(page.locator('#entryTray')).to_contain_text('Shared tag')
@@ -279,6 +293,8 @@ def check_search_ui(page):
     expect(compact.locator('.search-field-icon svg')).to_have_count(1)
     expect(compact.locator('button')).to_have_count(0)
     expect(compact.locator('.search-field-shortcut')).to_have_text('/')
+    post_box = page.locator('#search').bounding_box()
+    assert post_box == entry_field_box, (entry_field_box, post_box)
     page.locator('#search').evaluate("el => el.dataset.instance = 'original'")
     page.locator('#search').fill('Beta')
     expect(page.locator('#papers .paper')).to_have_count(2)
@@ -373,7 +389,7 @@ def check_submissions(browser, base_url):
             for selected_id in selected_ids:
                 workspace_option = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{selected_id}"]')
                 expect(workspace_option).to_have_attribute('data-shared-id', selected_id)
-                expect(workspace_option).to_have_css('height', '30px')
+                expect(workspace_option).to_have_css('height', '27px')
             if selected_ids:
                 first_id = selected_ids[0]
                 toggle = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{first_id}"]')
@@ -596,8 +612,8 @@ def check_transition_and_focus(page, controller):
           shared:true,
           cloneText:this.textContent,
           cloneControls:this.querySelectorAll('input,button,select,textarea,a,[tabindex]').length,
-          sourceVisibility:getComputedStyle(document.querySelector('#searchEntry [data-shared="search-field"]')).visibility,
-          targetVisibility:getComputedStyle(document.querySelector('.topbar [data-shared="search-field"]')).visibility,
+          sourceVisibility:getComputedStyle(document.querySelector('#entrySearchSlot [data-shared="search-field"]')).visibility,
+          targetVisibility:getComputedStyle(document.querySelector('#workspaceSearchSlot [data-shared="search-field"]')).visibility,
           targetValue:document.querySelector('#search').value,
           targetFontSize:getComputedStyle(document.querySelector('#search')).fontSize,
           targetHeight:getComputedStyle(document.querySelector('#search')).height,
@@ -622,11 +638,16 @@ def check_transition_and_focus(page, controller):
     assert fields, shared
     field = fields[0]
     assert field['topbarInert'] is True, field
-    assert all(sample['topbarInert'] for sample in shared if sample.get('valueFrames')), shared
+    # Both fields share the topbar geometry, so the value does not interpolate
+    # font or height; only the right-edge padding hands the 检索 button's space
+    # to the shortcut key.
     value_sample = next(sample for sample in shared if sample.get('valueFrames'))
     value_last = value_sample['valueFrames'][-1]
-    assert value_last['fontSize'] == value_sample['targetFontSize'], value_sample
-    assert value_last['height'] == value_sample['targetHeight'], value_sample
+    assert 'fontSize' not in value_last and 'height' not in value_last, value_sample
+    assert value_sample['valueFrames'][0]['paddingInlineEnd'] == '66px', value_sample
+    assert value_last['paddingInlineEnd'] == '44px', value_sample
+    assert field['frames'][0]['transform'] == field['frames'][-1]['transform'], field
+    assert field['frames'][0]['width'] == field['frames'][-1]['width'], field
     assert field['id'] == 'search-field', field
     assert field['cloneControls'] == 0 and 'Alpha' in field['cloneText'], field
     assert field['sourceVisibility'] == field['targetVisibility'] == 'hidden', field
@@ -678,7 +699,7 @@ def check_transition_and_focus(page, controller):
       const papers = document.querySelector('#papers');
       const t0 = performance.now();
       const tick = () => {
-        const field = entry.querySelector('[data-shared="search-field"]');
+        const field = document.querySelector('#entrySearchSlot [data-shared="search-field"]');
         window.opacitySamples.push({
           t:performance.now() - t0,
           entry:+getComputedStyle(entry).opacity,
@@ -704,8 +725,8 @@ def check_transition_and_focus(page, controller):
     assert any(0 < s['entry'] < 1 for s in opacity_samples), opacity_samples
     assert any(s['entryHidden'] and s['overlay'] for s in opacity_samples), opacity_samples
     # Regression: the old cut removed the overlay first, restored the entry's
-    # hero field and left the entry mounted for a frame, which flashed the big
-    # search box back before the list page appeared.
+    # field and left the entry mounted for a frame, which flashed the search box
+    # back before the list page appeared.
     assert not any(not s['entryHidden'] and not s['overlay'] and s['t'] > 1000 for s in opacity_samples), opacity_samples
     assert not any(not s['overlay'] and not s['entryHidden'] and s['t'] > 1000 for s in opacity_samples), opacity_samples
     # The workspace is complete underneath from the moment the entry leaves.

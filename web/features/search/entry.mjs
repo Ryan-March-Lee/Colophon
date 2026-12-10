@@ -49,16 +49,21 @@ function transitionPieces(entryRoot, viewDocument) {
   const find = (root, selector) => {
     try { return root?.querySelector?.(selector) || null; } catch (error) { return null; }
   };
+  // The keyword field lives in the topbar's entry slot so it never changes
+  // position between the entry and the workspace.
+  const entrySlot = find(viewDocument, '#entrySearchSlot');
   return {
     entrySurface:find(entryRoot, '.search-entry'),
-    entrySearch:find(entryRoot, '[data-shared="search-field"]'),
-    entrySubmit:find(entryRoot, '.entry-submit'),
+    entrySearch:find(entrySlot || entryRoot, '[data-shared="search-field"]'),
+    entrySubmit:find(entrySlot || entryRoot, '.entry-submit'),
     entryHint:find(entryRoot, '#entryKeywordHint'),
     entryTags:find(entryRoot, '.entry-tags'),
     entryTray:find(entryRoot, '#entryTray'),
     entryHeading:find(entryRoot, '.entry-heading'),
     entryActions:find(entryRoot, '.entry-guidance-actions'),
+    entrySlot,
     workspaceSearch:find(viewDocument, '.topbar .search'),
+    workspaceSlot:find(viewDocument, '#workspaceSearchSlot'),
   };
 }
 
@@ -73,16 +78,17 @@ function runPiece(animations, element, frames, options) {
 //
 //   clear   The heading and hint leave first. Shared elements stay in place
 //           until readable text is gone, so their flight never crosses it.
-//   morph   The shared field, group cards and selected tags lift into the overlay
-//           and travel toward their workspace positions. The tag grid and submit
-//           leave on a short exit, then the empty paper sheet fades out; the
-//           workspace was rendered underneath before the motion started, so it
-//           is revealed around the flying components instead of being swapped
-//           in after they land.
+//   morph   The keyword field hands over in the topbar slot without moving;
+//           group cards and selected tags lift into the overlay and travel
+//           toward their workspace positions. The tag grid leaves on a short
+//           exit, then the empty paper sheet fades out; the workspace was
+//           rendered underneath before the motion started, so it is revealed
+//           around the moving components instead of being swapped in after
+//           they land.
 //
 // The entry is removed while the overlay still carries the components, never
 // after its cleanup. This keeps one continuous scene: the workspace surrounds
-// the flight, and no source field or entry layout can flash back at the cut.
+// the motion, and no source field or entry layout can flash back at the cut.
 const CLEAR_MS = 420;
 const CONTENT_EXIT_MS = 200;
 const REVEAL_MS = 260;
@@ -112,12 +118,9 @@ function exitChoreography(pieces, secondaryMs = SHARED_MS) {
     {opacity:1, transform:'translateX(0)'},
     {opacity:0, transform:'translateX(-96px)'},
   ], {duration:secondaryMs, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
-  // The submit action is not a shared element: it leaves in place rather than
-  // shrinking into the topbar with the field.
-  runPiece(animations, pieces.entrySubmit, [
-    {opacity:1, transform:'translateX(0)'},
-    {opacity:0, transform:'translateX(-24px)'},
-  ], {duration:secondaryMs, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
+  // The keyword field and its submit action stay in the topbar while the page
+  // copy clears; the field is handed over in place, so the submit is not slid
+  // out with the page content.
   return animations;
 }
 
@@ -187,32 +190,36 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
     await wait(CLEAR_MS);
 
     // Beat 2: the shared components lift into the overlay and start moving.
-    // The tag grid and submit leave on a short exit while the flight is under
-    // way; once they are gone, the paper sheet fades and reveals the workspace
+    // The tag grid exits on a short timeline while the flight is under way;
+    // once it is gone, the paper sheet fades and reveals the workspace
     // already rendered underneath, instead of swapping pages after landing.
     if (hasSharedField) {
       // The workspace field stays hidden through the clear beat. Make it
       // measurable only now, immediately before the layer hides both real
-      // fields and shows the flying clone, so the topbar never displays a
-      // second search box while the entry's hero field is still on screen.
+      // fields and shows the in-place clone, so the topbar never displays a
+      // second search box while the entry's field is still on screen.
       topbarRoot?.classList?.add('entry-transition-target');
+      // The submit action is not part of the field shell; it must not float
+      // over the in-place clone while the field hands over.
+      pieces.entrySubmit?.style?.setProperty?.('visibility', 'hidden', 'important');
       // Both real fields are hidden by the layer until its clone lands. The
       // result title, not the transient input, receives focus afterwards.
-      // The topbar is a sibling of #app, not a descendant. Measure inside the
-      // topbar while transitionEntryToWorkspace keeps the whole #app inert.
-      fieldHandoff = startSharedTransition({sourceRoot:entryRoot, targetRoot:topbarRoot || workspaceRoot,
+      // The topbar is a sibling of #app, not a descendant, so the field roots
+      // are the two slots that share the topbar cell.
+      fieldHandoff = startSharedTransition({sourceRoot:pieces.entrySlot || entryRoot,
+        targetRoot:pieces.workspaceSlot || topbarRoot || workspaceRoot,
         duration:SHARED_MS, easing:SHARED_EASING, reducedMotion:false, focusTarget:null,
         groupPairs:groupTransition, tagPairs:tagTransition});
       // Leave only the paper sheet before revealing the workspace: the tag grid
-      // and submit button finish their quick exit first, so the list never
-      // cross-fades with entry content.
+      // finishes its quick exit first, so the list never cross-fades with entry
+      // content.
       await wait(CONTENT_EXIT_MS);
       runPiece(animations, entryRoot, [{opacity:1}, {opacity:0}],
         {duration:REVEAL_MS, easing:'ease-out', fill:'both'});
       await wait(REVEAL_MS);
       // Cut now, not at landing: the overlay's completion will restore the real
       // target field afterwards, and a still-mounted entry would flash its own
-      // hero field for a frame before disappearing.
+      // field for a frame before disappearing.
       finish();
       for (const animation of animations) animation.cancel();
       animations = [];
@@ -231,6 +238,7 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
   } finally {
     await finishSharedTransition();
     for (const animation of animations) animation.cancel();
+    pieces.entrySubmit?.style?.removeProperty?.('visibility');
     entryRoot.classList?.remove('entry-transitioning');
     workspaceRoot?.classList?.remove('entry-transition-target');
     topbarRoot?.classList?.remove('entry-transition-target');
@@ -262,10 +270,30 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   };
   const countAll = () => data.groups.reduce((sum, group) => sum + group.tags.length, 0);
 
+  // The keyword field is rendered into the topbar's search slot so the box
+  // keeps exactly the workspace position across the handoff. A harness with no
+  // slot renders the form inline so the controller stays testable.
+  function searchSlot() {
+    try { return root.ownerDocument?.querySelector?.('#entrySearchSlot') || null; } catch (error) { return null; }
+  }
+  function entryScope() { return searchSlot() || root; }
+
+  function buildSearchForm() {
+    return '<form class="entry-search-form" data-entry-form>' +
+      '<div class="entry-keyword-row">' +
+        renderSearchField({id:'entryKeyword', value:draft.get().q,
+          placeholder:'标题、摘要、作者…（可选）', label:'关键词', describedBy:'entryKeywordHint',
+          attributes:'data-entry-focus="keyword"'}) +
+        '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button>' +
+      '</div></form>';
+  }
+
   function preserveView() {
     const focused = document.activeElement;
-    const focusKey = focused?.closest('#searchEntry') ? focused.dataset.entryFocus || focused.id : null;
-    const keyword = root.querySelector('#entryKeyword');
+    const focusKey = (focused?.closest?.('#searchEntry') || focused?.closest?.('#entrySearchSlot'))
+      ? focused.dataset.entryFocus || focused.id : null;
+    const scope = entryScope();
+    const keyword = scope.querySelector('#entryKeyword');
     const tagFilter = root.querySelector('#entryTagFilter');
     const scroller = root.querySelector('.entry-tag-scroll');
     return {
@@ -277,8 +305,9 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   }
 
   function restoreView(saved) {
+    const findFocusable = selector => (searchSlot()?.querySelector?.(selector) || root.querySelector(selector));
     const target = saved.focusKey
-      ? root.querySelector('[data-entry-focus="' + CSS.escape(saved.focusKey) + '"]') || root.querySelector('#' + CSS.escape(saved.focusKey))
+      ? findFocusable('[data-entry-focus="' + CSS.escape(saved.focusKey) + '"]') || findFocusable('#' + CSS.escape(saved.focusKey))
       : null;
     if (target) {
       if (saved.values.keyword != null && target.id === 'entryKeyword') target.value = saved.values.keyword;
@@ -293,18 +322,21 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   function renderShell() {
     const copy = MODE_COPY[mode];
     const searchable = mode === 'search';
+    const slot = searchSlot();
+    const form = searchable ? buildSearchForm() : '';
+    if (slot) slot.innerHTML = form;
     root.innerHTML = '<section class="search-entry' + (searchable ? ' is-search' : ' is-guidance') + '" aria-labelledby="entryTitle">' +
-      '<header class="entry-heading"><p class="entry-eyebrow">' + copy.eyebrow + '</p>' +
+      // The search form explains itself; the heading stays only as an accessible
+      // label so the page is still announced and focus has somewhere to land.
+      '<header class="entry-heading' + (searchable ? ' entry-visually-hidden' : '') + '">' +
+        (searchable ? '' : '<p class="entry-eyebrow">' + copy.eyebrow + '</p>') +
         '<h1 id="entryTitle" tabindex="-1" data-entry-focus="title">' + copy.title + '</h1>' +
-        '<p class="entry-description">' + copy.description + '</p>' +
-        (searchable ? '<p class="entry-total">' + esc(data.taggedCount) + ' 篇已打标文献可供检索</p>' : '') + '</header>' +
-      (searchable ? '<form class="entry-search-form" data-entry-form>' +
-        '<div class="entry-keyword-row">' +
-          renderSearchField({variant:'hero', id:'entryKeyword', value:draft.get().q,
-            placeholder:'标题、摘要、作者…（可选）', label:'关键词', describedBy:'entryKeywordHint',
-            attributes:'data-entry-focus="keyword"'}) +
-          '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button></div>' +
-        '<p id="entryKeywordHint" class="entry-hint">只输入关键词也可以检索；关键词、包含标签与排除标签需同时满足。</p></form>' +
+        (searchable ? '' : '<p class="entry-description">' + copy.description + '</p>') +
+      '</header>' +
+      (searchable ? (slot ? '' : form) +
+        // The field sits in the topbar; this line explains it and anchors the
+        // tag grid that follows.
+        '<p id="entryKeywordHint" class="entry-keyword-hint">在顶部输入关键词检索；关键词、包含标签与排除标签需同时满足。</p>' +
         '<section class="entry-tags" aria-label="标签选择">' +
           '<div class="entry-section-head"><h2>标签</h2><span class="entry-hint">可多选，固定 AND</span></div>' +
           '<div class="entry-tray" id="entryTray" aria-label="已选标签"></div>' +
@@ -374,7 +406,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   }
 
   function updateSubmit() {
-    const button = root.querySelector('.entry-submit');
+    const button = entryScope().querySelector('.entry-submit');
     if (button) button.disabled = submitting || !draft.canSubmit();
   }
 
@@ -403,7 +435,9 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     renderTagOptions();
     updateSubmit();
     restoreView(saved);
-    if (!root.contains(document.activeElement)) focusTitle();
+    // The keyword field is in the topbar slot, outside the entry root, so both
+    // regions must be checked before taking focus back to the hidden title.
+    if (!root.contains(document.activeElement) && !searchSlot()?.contains?.(document.activeElement)) focusTitle();
   }
 
   function refresh() {
@@ -463,6 +497,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     mode = null;
     root.hidden = true;
     root.replaceChildren();
+    searchSlot()?.replaceChildren?.();
     hooks.onActiveChange?.(false);
   }
 
@@ -523,7 +558,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   }
 
   function focusKeyword() {
-    root.querySelector('#entryKeyword')?.focus({preventScroll:true});
+    entryScope().querySelector('#entryKeyword')?.focus({preventScroll:true});
   }
 
   function handleKey(event) {
@@ -534,7 +569,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     }
   }
 
-  root.addEventListener('input', event => {
+  function handleInput(event) {
     if (!active) return;
     if (event.target.id === 'entryKeyword') {
       draft.setKeyword(event.target.value);
@@ -545,21 +580,31 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       // Replace only the result list: never rebuild the input while the user types.
       renderTagOptions();
     }
-  });
+  }
 
-  root.addEventListener('keydown', event => {
+  function handleEntryKeydown(event) {
     if (event.target.id !== 'entryKeyword' || event.key !== 'Enter') return;
     // Let the browser confirm IME candidates; only a committed Enter submits.
     if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     submit();
-  });
+  }
 
-  root.addEventListener('submit', event => {
+  function handleEntrySubmit(event) {
     if (!event.target.matches('[data-entry-form]')) return;
     event.preventDefault();
     submit();
-  });
+  }
+
+  root.addEventListener('input', handleInput);
+  root.addEventListener('keydown', handleEntryKeydown);
+  root.addEventListener('submit', handleEntrySubmit);
+  // The keyword form lives in the topbar slot, outside the entry root, so it
+  // needs its own delegated handlers. The slot element is stable across renders.
+  const slot = searchSlot();
+  slot?.addEventListener?.('input', handleInput);
+  slot?.addEventListener?.('keydown', handleEntryKeydown);
+  slot?.addEventListener?.('submit', handleEntrySubmit);
 
   root.addEventListener('click', async event => {
     const button = event.target.closest('[data-act]');
@@ -604,6 +649,6 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     isTransitioning:() => transitioning,
     mode:() => mode,
     getDraft:draft.get,
-    destroy() { unsubscribe(); root.replaceChildren(); },
+    destroy() { unsubscribe(); root.replaceChildren(); searchSlot()?.replaceChildren?.(); },
   });
 }

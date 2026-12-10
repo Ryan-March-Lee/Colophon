@@ -403,7 +403,7 @@ test('handoff keeps both regions inert through the clear and move beats', async 
   assert.equal(workspaceRoot.inert, true);
   assert.equal(prepared, true, 'the rendered destination is prepared first');
   assert.equal(hidden, false, 'the entry stays painted while its pieces leave');
-  assert.equal(resolvers.length, 4, 'only entry pieces are scheduled before the shared trip');
+  assert.equal(resolvers.length, 3, 'only entry page pieces are scheduled before the shared trip');
   for (const resolve of resolvers) resolve();
   await new Promise(resolve => setTimeout(resolve, 520));
   assert.equal(hidden, false, 'the opaque entry remains through the clear beat');
@@ -447,7 +447,7 @@ test('handoff cuts straight to the finished workspace without a second entrance'
   assert.equal(calls[0], 'prepare', 'the destination is prepared before any piece moves');
   const scheduledBeforeCut = calls.filter(call => Array.isArray(call));
   assert.deepEqual(scheduledBeforeCut.map(call => call[0]),
-    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate', 'entry-submit-animate']);
+    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate']);
   assert.equal(calls.includes('hide'), false, 'workspace entrances never run behind the opaque entry');
   for (const finish of finishAnimations) finish();
   await new Promise(resolve => setTimeout(resolve, 1450));
@@ -539,13 +539,10 @@ test('handoff choreographs the live entry pieces and reveals the finished worksp
   });
   assert.equal(prepares, 1, 'the rendered workspace is prepared before the animation');
   assert.equal(hides, 1);
-  // Only the submit button leaves here; the field shell never animates on the
-  // live page and therefore cannot scale its input or drag the button along.
+  // The field and its submit stay in the topbar; only the page copy and the
+  // tag grid leave before the in-place handoff.
   assert.equal(entrySearch.animateFrames, undefined);
-  assert.equal(entrySubmit.animateFrames.at(-1).transform, 'translateX(-24px)');
-  assert.equal(entrySubmit.animateOptions.delay, 420);
-  assert.equal(entrySubmit.animateOptions.duration, 200);
-  assert.equal(entrySubmit.animateOptions.easing, 'cubic-bezier(.4,0,.2,1)');
+  assert.equal(entrySubmit.animateFrames, undefined);
   // The heading and hint clear first, so the flying field never crosses
   // readable text; the tag area slides left while fading.
   assert.equal(entryHeading.animateOptions.duration, 420);
@@ -653,15 +650,29 @@ test('AI restoration cannot delay focus and duplicate submissions are ignored', 
   finishAI();
 });
 
-test('entry renders the shared hero field with the submit action outside its shell', t => {
+test('entry renders the compact keyword field with the submit action outside its shell', t => {
   const {entry, root} = controllerHarness(t);
   entry.show({online:true});
-  assert.match(root.innerHTML, /data-shared="search-field" data-variant="hero"/);
+  assert.match(root.innerHTML, /data-shared="search-field" data-variant="compact"/);
   assert.match(root.innerHTML, /id="entryKeyword"/);
   const field = root.innerHTML.match(/<div class="search-field"[\s\S]*?<\/div><\/div>/)?.[0];
   assert.ok(field);
   assert.doesNotMatch(field, /<button/);
   assert.match(root.innerHTML, /<\/div><button class="btn primary entry-submit" type="submit"/);
+});
+
+test('entry mounts the keyword form in the topbar slot when the page provides one', t => {
+  const {entry, root, viewDocument} = controllerHarness(t);
+  const slot = {innerHTML:'', addEventListener() {}, replaceChildren() { this.innerHTML = ''; }, querySelector: () => null};
+  viewDocument.querySelector = selector => selector === '#entrySearchSlot' ? slot : null;
+  entry.show({online:true});
+  assert.match(slot.innerHTML, /data-entry-form/);
+  assert.match(slot.innerHTML, /data-variant="compact"/);
+  assert.match(slot.innerHTML, /id="entryKeyword"/);
+  assert.doesNotMatch(root.innerHTML, /id="entryKeyword"/);
+  assert.match(root.innerHTML, /id="entryKeywordHint"/);
+  entry.hide();
+  assert.equal(slot.innerHTML, '');
 });
 
 test('entry renders absolute-count GroupCards with page-owned actions and stable identities', t => {

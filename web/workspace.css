@@ -56,7 +56,11 @@
   letter-spacing:-.04em;
 }
 .mark { width:32px; height:32px; border-radius:50%; box-shadow:none; }
-.search { margin:0; justify-self:center; width:100%; }
+.search { margin:0; justify-self:center; width:100%; display:grid; grid-template-columns:minmax(0,1fr); }
+/* The entry and the workspace each keep their own field instance, but both
+   occupy this one cell. Only one is visible at a time, so switching views
+   never moves the search box. */
+.search-slot { grid-area:1 / 1; min-width:0; }
 .topacts { justify-self:end; margin-left:0; gap:4px; min-width:0; }
 .topacts .btn { height:34px; white-space:nowrap; }
 .topacts .organize-btn { min-inline-size:calc(4em + 24px); justify-content:center; border-color:transparent; background:transparent; color:var(--muted); box-shadow:none; }

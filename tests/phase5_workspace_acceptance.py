@@ -165,11 +165,13 @@ def no_overflow(page, selectors):
 
 
 def card_and_field_geometry(page, view):
-    selectors = [f'#{view} [data-shared="search-field"]']
     if view == 'searchEntry':
-        selectors += ['#searchEntry .group-card', '#searchEntry .entry-keyword-row']
+        # The entry keyword field lives in the topbar slot shared with the
+        # workspace, so geometry is checked there instead of inside #searchEntry.
+        selectors = ['#entrySearchSlot [data-shared="search-field"]', '#entrySearchSlot .entry-keyword-row',
+                     '#searchEntry .group-card']
     else:
-        selectors += ['.topbar .search', '.topbar [data-shared="search-field"]']
+        selectors = ['#workspaceSearchSlot [data-shared="search-field"]', '.topbar .search']
     no_overflow(page, selectors)
     if view == 'searchEntry':
         expected = {1440: 3, 960: 3, 620: 2, 320: 1}[page.viewport_size['width']]
@@ -289,7 +291,7 @@ def check_normal_motion(page, controller, width, theme):
         '(elements) => elements.slice(0, 2).map(element => element.dataset.id)')
     page.locator(f'#entryTagResults [data-act="entry-tag"][data-id="{included_id}"]').click()
     page.locator(f'#entryTagResults [data-act="entry-exclude-tag"][data-id="{excluded_id}"]').click()
-    source_colors = computed_palette(page.locator('#searchEntry [data-shared="search-field"]'))
+    source_colors = computed_palette(page.locator('#entrySearchSlot [data-shared="search-field"]'))
     source_tag = computed_palette(page.locator(f'#entryTray [data-shared="tag"][data-shared-id="{included_id}"]'))
     assert source_tag['color'] != source_colors['color'], (source_tag, source_colors)
     group = page.locator('#searchEntry .group-card').first
