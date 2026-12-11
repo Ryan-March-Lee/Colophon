@@ -1,1 +1,4 @@
 *.pdf binary
+
+# Generated API artifacts are compared byte-for-byte by the test suite; keep LF on every platform.
+web/api/generated/* text eol=lf
