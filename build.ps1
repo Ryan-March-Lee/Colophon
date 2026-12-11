@@ -8,24 +8,8 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-# Interpreter: activated conda env, then conda env "colophon", then legacy .venv, then PATH
-$candidates = @()
-if ($env:CONDA_PREFIX) { $candidates += (Join-Path $env:CONDA_PREFIX "python.exe") }
-$conda = Get-Command conda -ErrorAction SilentlyContinue
-if ($conda) {
-    $condaBase = & conda info --base 2>$null
-    if ($condaBase -and (Test-Path $condaBase)) {
-        $candidates += (Join-Path $condaBase "envs\colophon\python.exe")
-    }
-}
-$candidates += (Join-Path $PSScriptRoot ".venv\Scripts\python.exe")
-
-if (!$Python) {
-    $Python = "python"
-    foreach ($candidate in $candidates) {
-        if (Test-Path $candidate) { $Python = (Resolve-Path $candidate).Path; break }
-    }
-}
+# Interpreter: the project .venv created by `uv sync`, then PATH python
+$venvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 
 $compiler = Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
 if (!$compiler) {
@@ -38,8 +22,14 @@ if (!$compiler) {
 if (!$compiler) { throw "Inno Setup 6 (ISCC.exe) was not found." }
 
 if (!$SkipDependencies) {
-    & $Python -m pip install --disable-pip-version-check -q -r requirements.txt pyinstaller
+    $uv = Get-Command uv -ErrorAction SilentlyContinue
+    if (!$uv) { throw "uv was not found. Install it from https://docs.astral.sh/uv/getting-started/installation/" }
+    & $uv sync --frozen
     if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed." }
+}
+
+if (!$Python -or $Python -eq "python") {
+    if (Test-Path $venvPython) { $Python = (Resolve-Path $venvPython).Path } else { $Python = "python" }
 }
 & $Python packaging/release_assets.py prepare $Version
 if ($LASTEXITCODE -ne 0) { throw "Build metadata generation failed." }
