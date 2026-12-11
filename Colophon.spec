@@ -7,7 +7,6 @@ The collected directory is an intermediate build, not a release asset.
 """
 
 from pathlib import Path
-import sys
 
 from PyInstaller.utils.hooks import collect_all
 
@@ -61,19 +60,6 @@ a = Analysis(
     ],
     noarchive=False,
 )
-
-# A user PATH can resolve native dependencies from another application (such as MATLAB).
-# When building in a venv based on Conda, use the base interpreter's matching DLLs.
-runtime_bin = Path(sys.base_prefix) / "Library" / "bin"
-if (Path(sys.base_prefix) / "conda-meta").is_dir():
-    a.binaries = [
-        (name, str(runtime_bin / name), kind)
-        if name.lower().startswith(("libssl-", "libcrypto-")) and (runtime_bin / name).is_file()
-        else (name, str(runtime_bin / name), kind)
-        if name.lower() == "libexpat.dll" and (runtime_bin / name).is_file()
-        else (name, source, kind)
-        for name, source, kind in a.binaries
-    ]
 
 pyz = PYZ(a.pure)
 
