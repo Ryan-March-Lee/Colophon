@@ -32,15 +32,13 @@ Key 保存在本地书库的 `library.db` 中，请勿分享该文件或整个�
 
 ## 从源码运行
 
-使用 conda，环境名 `colophon`。普通源码运行和桌面模式只需要 Python 依赖；只有前后端分离开发、静态构建或 API 类型检查需要 Node.js（发布构建使用 Node 22）：
+使用 uv（Python 版本由 `.python-version` 固定为 3.13）。普通源码运行和桌面模式只需要 Python 依赖；只有前后端分离开发、静态构建或 API 类型检查需要 Node.js（发布构建使用 Node 22）：
 
 ```powershell
-conda create -n colophon python=3.11 -y
-conda activate colophon
-python -m pip install -r requirements.txt
+uv sync
 
-python run.py            # 桌面窗口（日常使用）
-python run.py --browser  # 浏览器模式，方便开 DevTools
+uv run python run.py            # 桌面窗口（日常使用）
+uv run python run.py --browser  # 浏览器模式，方便开 DevTools
 ```
 
 `COLOPHON_DEBUG=1` 可开 DevTools。环境变量 `COLOPHON_LIBRARY` 可覆盖书库路径。默认 API 端口为 `8765`，可用 `--port` 或 `COLOPHON_PORT` 更改；端口被占用时，非 `--reload` 模式会依次尝试后续端口，以启动日志中的地址为准。
@@ -49,7 +47,7 @@ python run.py --browser  # 浏览器模式，方便开 DevTools
 
 | 模式 | 进程与端口 | 访问地址 | 静态资源 | 前置条件 |
 | --- | --- | --- | --- | --- |
-| 源码开发（同源） | `run.py` 内的 FastAPI，`127.0.0.1:8765` | `http://127.0.0.1:8765/` | 默认 `web/`；修改后刷新，后端代码改动需重启或 `--reload` | Python 3.11 + `requirements.txt` |
+| 源码开发（同源） | `run.py` 内的 FastAPI，`127.0.0.1:8765` | `http://127.0.0.1:8765/` | 默认 `web/`；修改后刷新，后端代码改动需重启或 `--reload` | Python 3.13 + `uv sync` |
 | 源码开发（前后端分离） | FastAPI `8765` + Node 开发服务器 `5173` | `http://127.0.0.1:5173/` | Node 直接读取 `web/`；修改前端无需重启任一进程 | 上述 Python 环境 + Node.js 22；`npm ci` |
 | 桌面安装包 | 构建时 PyInstaller；运行时 exe 内的 FastAPI，`127.0.0.1:8765` | pywebview 桌面窗口，无独立浏览器端口 | `Colophon.spec` 将 `dist/web/` 收集为 `_internal/web/` | Python 依赖 + PyInstaller + Node.js 22 + Inno Setup 6 |
 | 独立静态部署 | FastAPI `8765` + Nginx/Caddy `8080` | `http://127.0.0.1:8080/` | 代理读取 `dist/web/`，仅 `/api/*` 转发到 FastAPI | 上述 Python 环境 + Node.js 22 + Nginx 或 Caddy |
@@ -62,7 +60,7 @@ python run.py --browser  # 浏览器模式，方便开 DevTools
 
 ```powershell
 # 终端 1：启动 API；修改前端无需重启此进程
-python run.py --browser --no-browser --port 8765
+uv run python run.py --browser --no-browser --port 8765
 
 # 终端 2：从仓库根目录启动前端开发服务器
 npm.cmd ci        # 首次准备开发依赖（也用于 API 类型检查）
@@ -80,7 +78,7 @@ curl.exe -I http://127.0.0.1:5173/
 curl.exe http://127.0.0.1:5173/api/health
 ```
 
-回退到同源开发模式：停止 Node 开发服务器和当前 API，再运行 `python run.py --browser`，然后打开启动日志中的地址（默认 `http://127.0.0.1:8765/`）。不需要删除文件或修改配置。
+回退到同源开发模式：停止 Node 开发服务器和当前 API，再运行 `uv run python run.py --browser`，然后打开启动日志中的地址（默认 `http://127.0.0.1:8765/`）。不需要删除文件或修改配置。
 
 ### 生产静态资源准备
 
@@ -102,7 +100,7 @@ Python 服务默认提供源码目录 `web/`，PyInstaller 构建仍默认提供
 ```powershell
 npm.cmd run build:web
 $env:COLOPHON_WEB_DIR = (Resolve-Path "dist/web").Path
-python run.py --browser --no-browser --port 8765
+uv run python run.py --browser --no-browser --port 8765
 ```
 
 此时 `/`、`/static/*` 和 `/favicon.ico` 均来自指定目录，`/api/*` 保持不变。该环境变量只接受本地目录（相对路径按进程工作目录解析），不接受远程 URL；目录不存在或不是目录时服务启动失败并明确指出配置名与路径。取消设置（或设为空）即可恢复默认目录。移除该配置并重启服务即可回退。
@@ -117,7 +115,7 @@ npm.cmd run build:web
 npm.cmd run check:web
 
 # 终端 1：仅启动 API；代理部署无需设置 COLOPHON_WEB_DIR
-python run.py --browser --no-browser --port 8765
+uv run python run.py --browser --no-browser --port 8765
 
 # 终端 2：按部署文档修改 root 后启动 Nginx 或 Caddy（默认监听 127.0.0.1:8080）
 ```
@@ -134,14 +132,14 @@ python run.py --browser --no-browser --port 8765
 
 ## 本地构建（桌面安装包）
 
-前置条件：已激活 Python 环境并安装 `requirements.txt`，Node.js 22 在 `PATH` 中，且已安装 Inno Setup 6（`ISCC.exe` 可被 `build.ps1` 找到）。
+前置条件：已安装 uv 并执行过 `uv sync`，Node.js 22 在 `PATH` 中，且已安装 Inno Setup 6（`ISCC.exe` 可被 `build.ps1` 找到）。
 
 ```powershell
 npm.cmd ci
 .\build.ps1 -Version 1.0.0
 ```
 
-`build.ps1` 会安装/核对 Python 构建依赖，生成版本元数据，检查 API 类型产物是否过期，通过 `node scripts/build-web.mjs` 生成 `dist/web/`，再运行 PyInstaller 和 Inno Setup。可用 `-Python <解释器路径>` 指定构建解释器，`-SkipDependencies` 跳过 Python 依赖安装；两者都不会跳过 Node 静态资源构建。
+`build.ps1` 会安装/核对 Python 构建依赖，生成版本元数据，检查 API 类型产物是否过期，通过 `node scripts/build-web.mjs` 生成 `dist/web/`，再运行 PyInstaller 和 Inno Setup。可用 `-Python <解释器路径>` 指定构建解释器，`-SkipDependencies` 跳过 `uv sync` 依赖同步；两者都不会跳过 Node 静态资源构建。
 
 产物在 `dist\Colophon-Setup-<版本>-windows-x64.exe`，`dist\Colophon\` 是 PyInstaller 中间产物。本地构建未配置更新公钥时不会检查线上更新。生成物不要手工编辑；源码回退不会自动撤销已构建的安装包，需要重新构建并替换发布文件。
 
@@ -149,8 +147,8 @@ npm.cmd ci
 
 ```powershell
 npm.cmd ci
-python scripts/generate_api_types.py --check
-python -m unittest discover -s tests -q
+uv run python scripts/generate_api_types.py --check
+uv run python -m unittest discover -s tests -q
 node --test tests/*.test.mjs
 npm.cmd run check:api
 npm.cmd run build:web
@@ -164,8 +162,8 @@ npm.cmd run check:web
 后端响应模型变更后，从仓库根目录重新生成 OpenAPI 与前端类型声明：
 
 ```powershell
-python scripts/generate_api_types.py
-python scripts/generate_api_types.py --check
+uv run python scripts/generate_api_types.py
+uv run python scripts/generate_api_types.py --check
 ```
 
 - `web/api/generated/openapi.json`：由 FastAPI 实时导出的 OpenAPI 3.1 契约。
