@@ -155,6 +155,12 @@ npm.cmd run build:web
 npm.cmd run check:web
 ```
 
+`tests/` 中的 `phase*_browser.py` 还需要 Playwright。它不属于运行时或默认开发依赖，用 `uv run --with playwright` 临时叠加即可；指定本机 Chrome 时无需再下载独立浏览器：
+
+```powershell
+uv run --with playwright python tests/phase7_search_entry_browser.py --browser-path "C:\Program Files\Google\Chrome\Application\chrome.exe"
+```
+
 `check:api` 使用锁定的 TypeScript 开发依赖，严格检查 `web/api/*.mjs` 与生成的声明，不检查其他前端业务模块。静态路由可直接请求，动态路由通过 `buildApiPath` 按 OpenAPI 模板构造并统一编码原始路径参数。Client 按「路径 + HTTP 方法」关联 OpenAPI 的请求体和响应类型；类型检查负向测试会确认错误路径、方法与路由不匹配、错误请求 payload 和不存在的响应字段能够被静态发现。
 
 ## API 类型产物
