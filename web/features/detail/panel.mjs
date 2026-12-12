@@ -36,6 +36,8 @@ export function createDetailPanel({library, overlay, escapeHTML:esc, icon, hooks
         '<button class="btn icon detail-close" data-act="close-detail" aria-label="关闭详情" title="关闭详情">' +
           icon('<path d="m18 6-12 12M6 6l12 12"/>') + '</button>' +
       '</div><div class="dhead" id="dhead">' +
+        '<h2 class="detail-title">' + esc(p.title) + '</h2>' +
+        '<p class="detail-byline">' + esc([p.year, p.authors?.join('、'), p.venue].filter(Boolean).join(' · ')) + '</p>' +
         '<div class="detail-actions"><button class="btn primary" data-act="' + readerAction + '" data-id="' + esc(p.id) + '">' + (p.hasFile ? '打开 PDF' : '补 PDF') + '</button>' +
           '<button class="btn" data-act="copy-cite" data-id="' + esc(p.id) + '">复制引用</button>' +
           '<button class="btn delete-paper-action delete-paper-trigger" data-act="delete-paper" data-id="' + esc(p.id) + '" aria-haspopup="dialog">删除文献</button></div>' +

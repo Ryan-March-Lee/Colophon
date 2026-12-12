@@ -13,8 +13,8 @@ const MODE_COPY = {
   incompatible:{eyebrow:'版本不匹配', title:'本地服务版本与页面不匹配', description:'请重启 Colophon 或刷新页面后重试。'},
   offline:{eyebrow:'连接中断', title:'暂时连不上本地服务', description:'请确认 Colophon 的本地服务仍在运行，再重新连接。'},
   import:{eyebrow:'开始使用', title:'把文献带进 Colophon', description:'书库还是空的。先导入 PDF 或分享包，再开始检索与整理。'},
-  organize:{eyebrow:'先整理书库', title:'文献已导入，还没有可检索内容', description:'先补全元数据并打上标签。整理完成后，这里会出现标签与关键词检索。'},
-  search:{eyebrow:'检索起点', title:'从关心的标签开始', description:'选择一个或多个标签，或输入关键词。多个标签之间按 AND 组合，点标签旁的「−」可排除。'},
+  organize:{eyebrow:'整理书库', title:'为文献添上第一个标签', description:'补全信息、添加标签，就能按主题查找文献。也可以先打开书库，浏览已导入的内容。'},
+  search:{eyebrow:'LIBRARY INDEX', title:'我的研究书房', description:'检索已归类的文献，或从下方的主题索引开始。'},
 };
 const PAGE_SIZE = 80;
 
@@ -282,7 +282,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     return '<form class="entry-search-form" data-entry-form>' +
       '<div class="entry-keyword-row">' +
         renderSearchField({id:'entryKeyword', value:draft.get().q,
-          placeholder:'标题、摘要、作者…（可选）', label:'关键词', describedBy:'entryKeywordHint',
+          placeholder:'检索已归类文献的标题、摘要、作者', label:'关键词', describedBy:'entryKeywordHint',
           attributes:'data-entry-focus="keyword"'}) +
         '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button>' +
       '</div></form>';
@@ -326,30 +326,29 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     const form = searchable ? buildSearchForm() : '';
     if (slot) slot.innerHTML = form;
     root.innerHTML = '<section class="search-entry' + (searchable ? ' is-search' : ' is-guidance') + '" aria-labelledby="entryTitle">' +
-      // The search form explains itself; the heading stays only as an accessible
-      // label so the page is still announced and focus has somewhere to land.
-      '<header class="entry-heading' + (searchable ? ' entry-visually-hidden' : '') + '">' +
-        (searchable ? '' : '<p class="entry-eyebrow">' + copy.eyebrow + '</p>') +
+      '<header class="entry-heading entry-welcome">' +
+        '<p class="entry-eyebrow">' + copy.eyebrow + '</p>' +
         '<h1 id="entryTitle" tabindex="-1" data-entry-focus="title">' + copy.title + '</h1>' +
-        (searchable ? '' : '<p class="entry-description">' + copy.description + '</p>') +
-      '</header>' +
+        '<p class="entry-description">' + copy.description + '</p>' +
+        (searchable ? '<div class="entry-library-stats"><span><strong>' + itemCount + '</strong>篇馆藏</span><i></i><span><strong>' + data.taggedCount + '</strong>篇已归类</span><i></i><span><strong>' + (itemCount - data.taggedCount) + '</strong>篇待整理</span></div>' : '') +
+        '<div class="entry-guidance-actions">' +
+          (searchable || mode === 'organize' ? '<button class="btn entry-browse-link' + (searchable ? ' primary' : '') + '" type="button" data-act="entry-browse" data-entry-focus="browse">浏览全部文献 <span aria-hidden="true">→</span></button>' : '') +
+          (mode === 'offline' || mode === 'incompatible' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
+            mode === 'import' ? '<button class="btn primary" type="button" data-act="entry-import" data-entry-focus="import">导入文献</button>' :
+            '<button class="btn' + (searchable ? '' : ' primary') + '" type="button" data-act="entry-organize" data-entry-focus="organize">开始整理</button>') +
+        '</div></header>' +
       (searchable ? (slot ? '' : form) +
         // The field sits in the topbar; this line explains it and anchors the
         // tag grid that follows.
         '<p id="entryKeywordHint" class="entry-keyword-hint">在顶部输入关键词检索；关键词、包含标签与排除标签需同时满足。</p>' +
         '<section class="entry-tags" aria-label="标签选择">' +
-          '<div class="entry-section-head"><h2>标签</h2><span class="entry-hint">可多选，固定 AND</span></div>' +
+          '<div class="entry-section-head"><h2>主题索引</h2><span class="entry-hint">多选取交集，点减号排除标签</span>' +
+            '<input id="entryTagFilter" class="entry-tag-filter" data-entry-focus="tag-filter" type="search" autocomplete="off" aria-label="按名称筛选标签" placeholder="筛选标签…" value="' + esc(filter) + '"></div>' +
           '<div class="entry-tray" id="entryTray" aria-label="已选标签"></div>' +
-          '<label class="entry-visually-hidden" for="entryTagFilter">按名称筛选标签</label>' +
-          '<input id="entryTagFilter" class="entry-tag-filter" data-entry-focus="tag-filter" type="search" autocomplete="off" placeholder="按名称筛选标签" value="' + esc(filter) + '">' +
           '<div class="entry-tag-scroll" data-entry-scroll><div class="entry-tag-results" id="entryTagResults"></div></div>' +
           '<div class="entry-tag-foot"><span id="entryTagStatus" role="status"></span>' +
             '<button class="btn tiny entry-more" type="button" data-act="entry-more" data-entry-focus="more">显示更多</button></div>' +
-        '</section>' : '<div class="entry-guidance-actions">' +
-          (mode === 'offline' || mode === 'incompatible' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
-            mode === 'import' ? '<button class="btn primary" type="button" data-act="entry-import" data-entry-focus="import">导入文献</button>' :
-              '<button class="btn primary" type="button" data-act="entry-organize" data-entry-focus="organize">开始整理</button>') +
-        '</div>') + '</section>';
+        '</section>' : '') + '</section>';
   }
 
   function renderTray() {
@@ -612,6 +611,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     const act = button.dataset.act;
     if (act === 'entry-import') await hooks.onImport?.(button);
     else if (act === 'entry-organize') await enterOrganize();
+    else if (act === 'entry-browse') await enterWorkspace(() => hooks.onBrowse?.(), '#resultsTitle');
     else if (act === 'entry-retry') {
       button.disabled = true;
       button.textContent = '正在连接…';

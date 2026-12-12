@@ -182,9 +182,9 @@ def check_revision_mismatch(page):
 
 def check_search_ui(page):
     open_entry(page)
-    expect(page.locator('#entryTitle')).to_have_text('从关心的标签开始')
-    expect(page.locator('#searchEntry .entry-eyebrow')).to_have_count(0)
-    expect(page.locator('#searchEntry .entry-description')).to_have_count(0)
+    expect(page.locator('#entryTitle')).to_have_text('我的研究书房')
+    expect(page.locator('#searchEntry .entry-description')).to_contain_text('已归类')
+    expect(page.locator('.entry-browse-link')).to_be_visible()
     # The keyword field lives in the topbar search slot, so the entry and the
     # workspace share one position instead of the field flying between views.
     hero = page.locator('#entrySearchSlot [data-shared="search-field"]')
@@ -211,12 +211,11 @@ def check_search_ui(page):
     expect(card).to_have_attribute('data-shared', 'tag-group')
     expect(card).to_have_attribute('data-variant', 'wide')
     expect(card).to_have_attribute('data-count-mode', 'absolute')
-    # The flat paper-index card keeps the group colour on its tab, not its
-    # border; --gc is the validated value the card resolved.
+    # The topic card keeps the group colour on its marker and a neutral border.
     expect(card).to_have_css('border-top-style', 'solid')
-    expect(card).to_have_css('border-top-color', 'rgb(226, 220, 207)')
+    expect(card).to_have_css('border-top-color', 'rgb(232, 229, 220)')
     expect(card).to_have_css('--gc', '#336699')
-    expect(card).to_have_css('border-radius', '0px')
+    expect(card).to_have_css('border-radius', '12px')
     group_id = card.get_attribute('data-shared-id')
     assert group_id
     expect(page.locator('#entryTagResults .entry-tag-group')).to_have_count(0)
@@ -231,11 +230,11 @@ def check_search_ui(page):
     expect(shared.locator('.tag-count')).to_have_text('3')
     expect(shared).to_have_attribute('data-shared', 'tag')
     expect(shared).to_have_attribute('data-shared-id', shared_id)
-    expect(shared).to_have_css('height', '30px')
+    expect(shared).to_have_css('height', '32px')
     exclude = page.locator(
         f'.group-card-options .tag-controls:has([data-id="{shared_id}"]) [data-act="entry-exclude-tag"]')
-    expect(exclude).to_have_css('height', '18px')
-    expect(exclude).to_have_css('width', '18px')
+    expect(exclude).to_have_css('height', '26px')
+    expect(exclude).to_have_css('width', '26px')
     expect(shared).to_have_attribute('data-variant', 'wide')
     shared.click()
     expect(page.locator('#entryTray')).to_contain_text('Shared tag')
@@ -317,7 +316,8 @@ def check_lifecycle(page, controller):
     ready(page)
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#app')).to_be_visible()
-    expect(page.locator('#papers .paper')).to_have_count(3)
+    expect(page.locator('#papers .paper')).to_have_count(5)
+    expect(page.locator('#rail-library')).to_have_attribute('aria-current', 'page')
 
     page.route('**/api/items', lambda route: route.fulfill(status=503), times=1)
     page.reload()
@@ -338,6 +338,38 @@ def check_lifecycle(page, controller):
     expect(page.locator('#entryTray')).to_be_hidden()
     submit_entry(page, 'Alpha')
     print('Entry: unsubmitted reload, consumed reload and real server restart passed')
+
+
+def check_collection_navigation(page):
+    page.locator('.brand').click()
+    page.locator('.entry-browse-link').click()
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#papers .paper')).to_have_count(5)
+    page.reload()
+    ready(page)
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#navLibraryCount')).to_have_text('5')
+    expect(page.locator('#railTaggedCount')).to_have_text('3')
+    expect(page.locator('#railPendingCount')).to_have_text('2')
+    row = page.locator('#papers .paper').filter(has_text='Untagged paper')
+    star = row.locator('.paper-star')
+    with page.expect_response(lambda r: r.request.method == 'PATCH' and '/api/items/' in r.url):
+        star.click()
+    page.locator('#rail-starred').click()
+    expect(page.locator('#papers .paper')).to_have_count(1)
+    expect(star).to_have_attribute('aria-pressed', 'true')
+    page.locator('#rail-organize').click()
+    page.locator('#rail-organize').click()
+    expect(page.locator('#organizeTitle')).to_be_visible()
+    page.locator('.organize-btn').click()
+    expect(page.locator('#rail-starred')).to_have_attribute('aria-current', 'page')
+    with page.expect_response(lambda r: r.request.method == 'PATCH' and '/api/items/' in r.url):
+        star.click()
+    expect(page.locator('#railStarCount')).to_have_text('0')
+    expect(page.locator('#papers')).to_contain_text('还没有星标文献')
+    page.locator('#rail-tagged').click()
+    expect(page.locator('#papers .paper')).to_have_count(3)
+    print('Collection: browse, reload, star an untagged item, queue return and tagged scope passed')
 
 
 def check_organize_deep_link(page):
@@ -389,7 +421,7 @@ def check_submissions(browser, base_url):
             for selected_id in selected_ids:
                 workspace_option = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{selected_id}"]')
                 expect(workspace_option).to_have_attribute('data-shared-id', selected_id)
-                expect(workspace_option).to_have_css('height', '27px')
+                expect(workspace_option).to_have_css('height', '30px')
             if selected_ids:
                 first_id = selected_ids[0]
                 toggle = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{first_id}"]')
@@ -644,8 +676,8 @@ def check_transition_and_focus(page, controller):
     value_sample = next(sample for sample in shared if sample.get('valueFrames'))
     value_last = value_sample['valueFrames'][-1]
     assert 'fontSize' not in value_last and 'height' not in value_last, value_sample
-    assert value_sample['valueFrames'][0]['paddingInlineEnd'] == '66px', value_sample
-    assert value_last['paddingInlineEnd'] == '44px', value_sample
+    assert value_sample['valueFrames'][0]['paddingInlineEnd'] == '73px', value_sample
+    assert value_last['paddingInlineEnd'] == '42px', value_sample
     assert field['frames'][0]['transform'] == field['frames'][-1]['transform'], field
     assert field['frames'][0]['width'] == field['frames'][-1]['width'], field
     assert field['id'] == 'search-field', field
@@ -843,7 +875,7 @@ def check_identity_and_group_fallbacks(page, controller):
     import_layout(page, 'no-groups', [], [])
     controller['restart']()
     open_entry(page)
-    expect(page.locator('#entryTitle')).to_have_text('文献已导入，还没有可检索内容')
+    expect(page.locator('#entryTitle')).to_have_text('为文献添上第一个标签')
     expect(page.locator('[data-entry-form]')).to_have_count(0)
     page.locator('[data-act="entry-organize"]').click()
     expect(page.locator('#organizeTitle')).to_be_focused(timeout=10000)
@@ -985,6 +1017,7 @@ def run(page, files, controller):
     seed(page, files)
     check_search_ui(page)
     check_lifecycle(page, controller)
+    check_collection_navigation(page)
     check_organize_deep_link(page)
     check_submissions(page.context.browser, page.url)
     check_selected_tag_handoff(page, controller)

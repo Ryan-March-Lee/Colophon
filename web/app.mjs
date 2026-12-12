@@ -53,7 +53,7 @@ const dialog = createModal($('#modal'), {workspace:[$('.topbar'), $('#app'), $('
 const library = createLibrary({onSaveError:() => notify('保存失败，改动只在本页')});
 const writes = createManagementWrites(library.flushPendingWrites);
 const tagLibrary = createTagLibrary({library});
-const search = createSearchModel({library});
+const search = createSearchModel({library, initialScope:'all'});
 const focusWorkspaceTitle = () => entry.isActive() ? entry.focusTitle() : searchWorkspace.focusWorkspaceTitle();
 const renderReader = () => { if (reader.isOpen()) reader.renderSidebar(); };
 let workspaceRefreshPending = false;
@@ -77,6 +77,7 @@ const {refresh:refreshPapers} = createLibrarySync({library, notice:syncNotice, n
 
 const searchWorkspace = createSearchWorkspace({library, searchModel:search, escapeHTML, notify, hooks:{
   selectedId:() => detail.selectedId(),
+  toggleStar:tagLibrary.toggleStar,
   getBatchProgress:() => batch.progress(),
   getMetadataBusy:() => metadata.busyItem(),
   createGroup:opener => tags.createGroup(opener),
@@ -229,6 +230,7 @@ const entry = createSearchEntry({root:$('#searchEntry'), library, escapeHTML, ho
   onImport:opener => shareImport.open(opener),
   onReconnect:boot,
   onSubmit(payload) { enterWorkspace({payload}); },
+  onBrowse() { enterWorkspace({browse:true}); },
   onOrganize() { enterWorkspace({organize:true}); },
   async onTransitionComplete() {
     if (workspaceRefreshPending) {
@@ -240,8 +242,10 @@ const entry = createSearchEntry({root:$('#searchEntry'), library, escapeHTML, ho
   },
   beforeTransition() { dialog.lockWorkspace(true); },
   onWorkspacePrepared(ids) {
-    // Expansion happened before rendering; only now is #app visible enough to
-    // scroll the first selected destination into the measurable viewport.
+    // The list is measurable only after the entry reveals the workspace.
+    if (searchWorkspace.isOrganizing()) return;
+    $('#papers').scrollTop = 0;
+    $('#filterzone').scrollTop = 0;
     if(ids?.[0]) searchWorkspace.scrollTagIntoView(ids[0]);
   },
   afterTransition() { dialog.lockWorkspace(false); },
@@ -260,10 +264,29 @@ function consumeStartup() {
   if (startupId) storage.setItem(STARTUP_ENTRY_KEY, startupId);
 }
 
+$('.brand').addEventListener('click', () => {
+  if (entry.isTransitioning()) return;
+  if (!entry.isActive()) {
+    if (searchWorkspace.isOrganizing()) {
+      const url = new URL(location.href);
+      url.hash = '';
+      history.replaceState(null, '', url);
+      searchWorkspace.applyWorkspaceFromLocation(false);
+    }
+    if (searchWorkspace.filtersOpen()) searchWorkspace.setFiltersOpen(false, false);
+    detail.reset();
+    listQuestions.close(false);
+    entry.show({online:library.isOnline()});
+  }
+  $('#searchEntry').scrollTop = 0;
+  entry.focusTitle();
+});
+
 // Render the destination while it is still hidden; the entry controller animates
 // only after the complete result list is ready.
-function enterWorkspace({payload, organize = false} = {}) {
+function enterWorkspace({payload, organize = false, browse = false} = {}) {
   try {
+    if (browse) { search.setScope('all'); search.clear(); }
     if (payload && !search.applyStartSearch(payload)) throw new Error('Empty or stale entry submission');
     if (payload) searchWorkspace.revealTags([...payload.tagIds, ...payload.excludeTagIds]);
     if (payload && searchWorkspace.isOrganizing()) searchWorkspace.applyWorkspaceFromLocation(false);

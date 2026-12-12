@@ -39,7 +39,7 @@ def check_topbar_layout(page):
             actions = page.locator('.topacts').bounding_box()
             assert search and actions
             assert actions['x'] + actions['width'] <= width + 1, (width, actions)
-            if width > 480:
+            if width > 620:
                 assert search['x'] + search['width'] <= actions['x'] + 1, (width, search, actions)
             else:
                 assert search['y'] >= actions['y'] + actions['height'], (width, search, actions)
@@ -494,8 +494,11 @@ def check_organize_empty_states(page):
         test_page.route('**/api/tags', lambda route: route.fulfill(json={'groups': [], 'unfiled': []}))
         test_page.goto('/')
         expect(test_page.locator('html')).to_have_attribute('data-app-startup', 'ready')
-        expect(test_page.locator('#entryTitle')).to_have_text('文献已导入，还没有可检索内容')
-        enter_workspace(test_page, allow_empty=True)
+        expect(test_page.locator('#entryTitle')).to_have_text('为文献添上第一个标签')
+        test_page.locator('.entry-browse-link').click()
+        expect(test_page.locator('#resultsTitle')).to_be_focused()
+        expect(test_page.locator('#papers .paper')).to_have_count(2)
+        test_page.locator('#rail-tagged').click()
         expect(test_page.locator('#papers')).to_contain_text('书库还有 2 篇待整理')
         expect(test_page.locator('#papers [data-act="toggle-workspace"]')).to_be_visible()
         expect(test_page.locator('#papers [data-act="import"]')).to_be_visible()

@@ -23,32 +23,25 @@
 <link rel="stylesheet" href="./static/features/metadata/dialog.css">
 <link rel="stylesheet" href="./static/features/settings/panel.css">
 <link rel="stylesheet" href="./static/features/transfer/import-notice.css">
-<link rel="stylesheet" href="./static/workspace.css">
 <link rel="stylesheet" href="./static/features/search/entry.css">
+<link rel="stylesheet" href="./static/styles/atelier.css">
 </head>
 <body>
 
 <header class="topbar">
-  <div class="brand">
+  <button class="brand" data-act="home" type="button" title="回到书房起点" aria-label="Colophon 书房起点">
     <span class="mark">
-      <svg width="15" height="15" viewBox="0 0 15 15" aria-hidden="true">
-        <g fill="currentColor">
-          <rect x="0" y="0" width="3.6" height="3.6" rx="1.1"/>
-          <rect x="5.7" y="0" width="3.6" height="3.6" rx="1.1" opacity=".55"/>
-          <rect x="11.4" y="0" width="3.6" height="3.6" rx="1.1"/>
-          <rect x="0" y="5.7" width="3.6" height="3.6" rx="1.1" opacity=".55"/>
-          <rect x="5.7" y="5.7" width="3.6" height="3.6" rx="1.1"/>
-          <rect x="11.4" y="5.7" width="3.6" height="3.6" rx="1.1" opacity=".55"/>
-          <rect x="0" y="11.4" width="3.6" height="3.6" rx="1.1"/>
-          <rect x="5.7" y="11.4" width="3.6" height="3.6" rx="1.1" opacity=".55"/>
-          <rect x="11.4" y="11.4" width="3.6" height="3.6" rx="1.1"/>
-        </g>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4.5 5.5c2.8-.9 5.3-.7 7.5.6v13c-2.2-1.3-4.7-1.5-7.5-.6z"/>
+        <path d="M19.5 5.5c-2.8-.9-5.3-.7-7.5.6v13c2.2-1.3 4.7-1.5 7.5-.6z"/>
+        <path d="M7 8.2c1.1-.2 2.1 0 3 .4M7 11c1.1-.2 2.1 0 3 .4m7-3.2c-1.1-.2-2.1 0-3 .4m3 2.4c-1.1-.2-2.1 0-3 .4"/>
       </svg>
     </span>
-    <div class="brand-text">
+    <span class="brand-text">
       <span class="brand-name">Colophon</span>
-    </div>
-  </div>
+      <span class="brand-caption">THE READING ROOM</span>
+    </span>
+  </button>
 
   <div class="search" id="workspaceSearch">
     <div class="search-slot" id="entrySearchSlot"></div>
@@ -61,13 +54,12 @@
       <span class="organize-count" id="organizeCount" hidden></span>
     </button>
     <button class="btn import-btn" data-act="import" aria-haspopup="dialog"><span aria-hidden="true">＋</span>导入</button>
-    <button class="btn export-btn" data-act="export-share" aria-haspopup="dialog">导出</button>
-    <button class="btn" data-act="open-settings" title="通用设置" aria-haspopup="dialog">
+    <button class="btn export-btn" data-act="export-share" title="分享书库" aria-label="导出分享包" aria-haspopup="dialog">分享</button>
+    <button class="btn" data-act="open-settings" title="通用设置" aria-label="通用设置" aria-haspopup="dialog">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M9.67 4.14a2.34 2.34 0 0 1 4.66 0 2.34 2.34 0 0 0 3.32 1.92 2.34 2.34 0 0 1 2.33 4.03 2.34 2.34 0 0 0 0 3.82 2.34 2.34 0 0 1-2.33 4.03 2.34 2.34 0 0 0-3.32 1.92 2.34 2.34 0 0 1-4.66 0 2.34 2.34 0 0 0-3.32-1.92 2.34 2.34 0 0 1-2.33-4.03 2.34 2.34 0 0 0 0-3.82 2.34 2.34 0 0 1 2.33-4.03 2.34 2.34 0 0 0 3.32-1.92"/>
         <circle cx="12" cy="12" r="3"/>
       </svg>
-      通用设置
     </button>
   </div>
 </header>
@@ -76,11 +68,38 @@
 
 <main class="app" id="app" hidden>
   <aside class="sidebar" id="sidebar" aria-labelledby="sidebarTitle">
+    <div class="shelf-overview">
+      <span class="shelf-kicker">YOUR COLLECTION</span>
+      <div class="shelf-total"><strong id="railPaperCount">0</strong><span>篇文献</span><span class="shelf-total-dot"></span><span><b id="railTagCount">0</b> 个主题</span></div>
+    </div>
+    <nav class="library-nav" aria-label="书库导航">
+      <span class="nav-caption">我的书房</span>
+      <button class="library-nav-item is-current" id="rail-library" data-act="rail-library" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 5.5c2.8-.9 5.3-.7 7.5.6v13c-2.2-1.3-4.7-1.5-7.5-.6zM19.5 5.5c-2.8-.9-5.3-.7-7.5.6v13c2.2-1.3 4.7-1.5 7.5-.6z"/></svg>
+        <span>全部文献</span><span class="nav-count" id="navLibraryCount">0</span>
+      </button>
+      <button class="library-nav-item" id="rail-tagged" data-act="rail-tagged">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h8l9 9-8 8-9-9z"/><circle cx="8.5" cy="8.5" r="1.25"/></svg>
+        <span>已归类</span><span class="nav-count" id="railTaggedCount">0</span>
+      </button>
+      <button class="library-nav-item" id="rail-starred" data-act="rail-starred">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg>
+        <span>星标文献</span><span class="nav-count" id="railStarCount">0</span>
+      </button>
+      <button class="library-nav-item" id="rail-organize" data-act="rail-organize">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13 6 5h12l3 8v6H3zM3 13h6l1 2h4l1-2h6"/></svg>
+        <span>待整理</span><span class="nav-count nav-count-accent" id="railPendingCount">0</span>
+      </button>
+    </nav>
     <div class="rail-head">
-      <h2 id="sidebarTitle">筛选</h2>
+      <h2 id="sidebarTitle">按主题浏览</h2>
       <button class="btn icon rail-close" data-act="close-filters" aria-label="关闭筛选">×</button>
     </div>
     <div class="filterzone" id="filterzone"></div>
+    <div class="sidebar-foot">
+      <span class="connection-led"></span><span>本地书库 · 私人空间</span>
+      <button class="sidebar-settings" data-act="open-settings" title="管理标签与偏好" aria-label="管理标签与偏好" aria-haspopup="dialog">管理书房 <span>↗</span></button>
+    </div>
   </aside>
   <section class="desk">
     <div class="listcol">

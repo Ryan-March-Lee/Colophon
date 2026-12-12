@@ -61,10 +61,10 @@ def enter_workspace(page, *, allow_empty=False):
     entry = page.locator('#searchEntry')
     if not entry.is_hidden():
         organize = page.locator('#searchEntry [data-act="entry-organize"]')
-        if organize.count():
-            organize.click()
-        elif page.locator('#entryKeyword').count():
+        if page.locator('#entryKeyword').count():
             complete_entry_search(page)
+        elif organize.count():
+            organize.click()
         else:
             page.locator('header [data-act="toggle-workspace"]').click()
     if page.locator('#organizeTitle').is_visible():
@@ -161,6 +161,7 @@ def share_import_check(page, files):
 
 
 def share_export_check(page):
+    page.locator('#rail-tagged').click()
     opener = page.locator('header [data-act="export-share"]')
     paper = next(item for item in items(page) if item['title'] == 'Tagged transfer fixture')
     main_search = page.locator('#search')
@@ -306,6 +307,7 @@ def export_order_check(page):
         ('untagged', 'queue', (0, 1, 2, 3)),
     ):
         if scope == 'tagged':
+            page.locator('#rail-tagged').click()
             page.locator('#sort').select_option('year-asc')
         if scope == 'review':
             page.locator('[data-act="toggle-workspace"]').click()

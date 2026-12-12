@@ -14,11 +14,12 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
   const findTagById = library.findTag;
   const state = {
     workspace:'search', queue:'review', filtersOpen:false,
-    metadataOpen:{tagged:false, review:true, untagged:true},
+    metadataOpen:{all:false, tagged:false, review:true, untagged:true},
     groupsExpanded:false, expandedGroups:new Set(),
   };
   const listViews = new Map();
-  const activeScope = () => state.workspace === 'organize' ? state.queue : 'tagged';
+  const activeScope = () => state.workspace === 'organize' ? state.queue : searchModel.collectionScope();
+  const isStarredView = () => activeScope() === 'all' && searchModel.terms(Retrieval.STAR_GROUP).length > 0;
 
   function tagSelection(id){
     return searchModel.tagQuery.selection(id);
@@ -199,6 +200,25 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const label = (organizing ? '返回检索' : '文献整理') + detail;
     button.setAttribute('aria-label',label);
     button.title = label;
+    const papers = library.getPapers();
+    const starred = papers.filter(paper => paper.starred).length;
+    const tagTree = library.getTagTree();
+    const topics = tagTree.groups.reduce((sum, group) => sum + group.tags.length, 0) + tagTree.unfiled.length;
+    const setText = (selector, value) => { const element = $(selector); if(element) element.textContent = String(value); };
+    setText('#railPaperCount', papers.length);
+    setText('#navLibraryCount', papers.length);
+    setText('#railTaggedCount', papers.length - counts.total);
+    setText('#railStarCount', starred);
+    setText('#railPendingCount', counts.total);
+    setText('#railTagCount', topics);
+    setText('#sidebarTitle', organizing ? '筛选队列' : '筛选文献');
+    const current = organizing ? 'organize' : isStarredView() ? 'starred' : activeScope() === 'tagged' ? 'tagged' : 'library';
+    for(const item of $$('.library-nav-item')){
+      const selected = item.id === 'rail-' + current;
+      item.classList.toggle('is-current',selected);
+      if(selected) item.setAttribute('aria-current','page');
+      else item.removeAttribute('aria-current');
+    }
   }
 
   function renderQueueHeader(){
@@ -238,9 +258,31 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
   }
 
   function renderSearchHeader(ps){
-    $('#searchHeader').innerHTML = '<div class="countrow"><div class="results-title"><h1 id="resultsTitle" tabindex="-1">文献检索</h1><span class="count" aria-live="polite">' + ps.length + ' / ' + searchModel.counts().total + ' 篇</span></div>' +
+    const evaluation = searchModel.counts();
+    const title = isStarredView() ? '星标文献' : activeScope() === 'tagged' ? '已归类文献' : '全部文献';
+    const total = isStarredView() ? library.getPapers().filter(p => p.starred).length : evaluation.total;
+    const count = ps.length === total ? '共 ' + total + ' 篇' : ps.length + ' / ' + total + ' 篇';
+    $('#searchHeader').innerHTML = '<div class="countrow collection-toolbar"><div class="results-title">' +
+      '<h1 id="resultsTitle" tabindex="-1">' + title + '</h1><span class="count" aria-live="polite">' + count + '</span></div>' +
       '<div class="countacts"><button class="btn filter-toggle" id="filterToggle" data-act="open-filters" aria-controls="sidebar" aria-expanded="' + state.filtersOpen + '">筛选</button><select class="sel" id="sort" aria-label="排序"><option value="year-desc"' + (searchModel.getSort() === 'year-desc' ? ' selected' : '') + '>年份 新→旧</option>' +
       '<option value="year-asc"' + (searchModel.getSort() === 'year-asc' ? ' selected' : '') + '>年份 旧→新</option></select></div></div>';
+  }
+
+  function browseCollection(scope, starred = false){
+    if(state.filtersOpen) setFiltersOpen(false, false);
+    if(state.workspace === 'organize'){
+      const url = new URL(location.href);
+      url.hash = '';
+      history.replaceState(null, '', url);
+      applyWorkspaceFromLocation(false);
+    }
+    searchModel.setScope(scope);
+    searchModel.clear();
+    if(starred) searchModel.setStar(true);
+    $('#search').value = '';
+    $('#papers').scrollTop = 0;
+    hooks.onFilterChange();
+    focusWorkspaceTitle();
   }
 
   function metadataLink(key,value){
@@ -293,6 +335,9 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
               : '<p>书库还是空的</p><button class="btn primary" data-act="import">导入文献</button>';
           el.innerHTML = '<div class="empty queue-complete">' + next + '</div>';
         }
+      }
+      else if(isStarredView() && !library.getPapers().some(p => p.starred)){
+        el.innerHTML = '<div class="empty"><p>还没有星标文献</p><div>点击文献旁的星形图标，方便下次查找。</div><button class="btn" data-act="rail-library">浏览全部文献</button></div>';
       }
       else if(!searchModel.counts().total){
         const pending = searchModel.pendingCounts();
@@ -361,6 +406,8 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
           (tags ? '<div class="ptags" aria-label="内容标签">' + tags + '</div>' : '') +
          '</div>' +
          '<div class="paper-actions">' +
+            '<button class="paper-star" data-act="paper-star" data-id="' + id + '" aria-pressed="' + Boolean(p.starred) + '" title="' + (p.starred ? '取消星标' : '添加星标') + '" aria-label="星标 ' + esc(p.title) + '">' +
+              '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z"/></svg></button>' +
             '<div class="paper-tools paper-primary-tools">' +
                '<button class="btn primary pdf-btn" data-act="' + readerAction + '" data-id="' + id + '">' + readerLabel + '</button>' +
               '<button class="btn" data-act="copy-cite" data-id="' + id + '">复制引用</button>' +
@@ -432,7 +479,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
 
   function rememberView(){
     listViews.set(activeScope(), {
-      listScroll:$('#papers').scrollTop, sidebarScroll:$('#sidebar').scrollTop,
+      listScroll:$('#papers').scrollTop, sidebarScroll:$('#filterzone').scrollTop,
       expanded:new Set($$('#papers .paper-meta-more[open]').map(el => el.closest('.paper').dataset.id)),
     });
   }
@@ -447,7 +494,7 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
     const saved = listViews.get(scope);
     $$('.paper-meta-more',list).forEach(el => { el.open = Boolean(saved?.expanded.has(el.closest('.paper').dataset.id)); });
     list.scrollTop = saved?.listScroll ?? 0;
-    $('#sidebar').scrollTop = saved?.sidebarScroll ?? 0;
+    $('#filterzone').scrollTop = saved?.sidebarScroll ?? 0;
   }
 
   function applyWorkspaceFromLocation(focus = true){
@@ -526,6 +573,22 @@ export function createSearchWorkspace({library, searchModel, escapeHTML:esc, not
       }
     }
     else if(act === 'switch-queue'){ switchQueue(el.dataset.queue); }
+    else if(act === 'rail-library'){ browseCollection('all'); }
+    else if(act === 'rail-tagged'){ browseCollection('tagged'); }
+    else if(act === 'rail-starred'){ browseCollection('all',true); }
+    else if(act === 'rail-organize'){
+      if(state.filtersOpen) setFiltersOpen(false,false);
+      if(state.workspace === 'organize') focusWorkspaceTitle();
+      else openOrganize();
+    }
+    else if(act === 'paper-star'){
+      const index = $$('.paper-star').indexOf(el);
+      hooks.toggleStar(el.dataset.id);
+      hooks.onScopeChange();
+      const stars = $$('.paper-star');
+      if(stars.length) stars[Math.min(index,stars.length - 1)].focus({preventScroll:true});
+      else focusWorkspaceTitle();
+    }
     else if(act === 'reconnect' && el.closest('#papers')){ hooks.reconnect(); }
     else if(act === 'new-group' && el.closest('#filterzone')){ hooks.createGroup(el); }
     else if(act === 'fetch-all'){ hooks.fetchAllMissing(); }

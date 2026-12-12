@@ -53,13 +53,15 @@ function freezeSnapshot(value) {
   return value;
 }
 
-export function createSearchModel({library}) {
-  const drafts = {tagged:emptyDraft(), review:emptyDraft(), untagged:emptyDraft()};
-  let scope = 'tagged';
+export function createSearchModel({library, initialScope = 'tagged'}) {
+  const drafts = {all:emptyDraft(), tagged:emptyDraft(), review:emptyDraft(), untagged:emptyDraft()};
+  let scope = initialScope;
+  let collection = initialScope;
+  const inCollection = () => scope === 'all' || scope === 'tagged';
   let sort = 'year-desc';
   let cached = null;
   const draft = () => drafts[scope];
-  const papersIn = key => library.getPapers().filter(paper => Retrieval.labelState(paper) === key);
+  const papersIn = key => key === 'all' ? library.getPapers() : library.getPapers().filter(paper => Retrieval.labelState(paper) === key);
   const pendingCounts = () => {
     const review = papersIn('review').length;
     const untagged = papersIn('untagged').length;
@@ -82,7 +84,7 @@ export function createSearchModel({library}) {
     const {q, filters} = draft();
     const groups = metadataGroups(papers, filters);
     const filter = {q, groups};
-    if (scope === 'tagged') {
+    if (inCollection()) {
       filter.tagQuery = tagQuery.get();
       groups.push({kind:Retrieval.ATTR, group_id:Retrieval.STAR_GROUP,
         terms:filters[Retrieval.STAR_GROUP]?.terms || [], options:[{star:true}]});
@@ -98,7 +100,7 @@ export function createSearchModel({library}) {
 
   function matched() {
     const papers = evaluation().matched.slice();
-    if (scope === 'tagged') papers.sort((a,b) => sortPapers(a, b, sort));
+    if (inCollection()) papers.sort((a,b) => sortPapers(a, b, sort));
     return Object.freeze(papers);
   }
 
@@ -130,7 +132,13 @@ export function createSearchModel({library}) {
 
   return Object.freeze({
     tagQuery, papersIn, pendingCounts, matched, groupResult,
-    setScope(next) { if (next !== scope) { scope = next; invalidate(); } },
+    collectionScope:() => collection,
+    setScope(next) {
+      if (next === scope) return;
+      scope = next;
+      if (inCollection()) collection = scope;
+      invalidate();
+    },
     getQuery:() => draft().q,
     setQuery(q) { draft().q = q; invalidate(); },
     getSort:() => sort,
@@ -187,7 +195,7 @@ export function createSearchModel({library}) {
       const submission = buildEntrySubmission(payload, validTagIds(library.getTagTree()));
       if (!submission) return false;
       // Assignment is synchronous: subscribers observe one complete query and one invalidation.
-      scope = 'tagged';
+      scope = collection = 'tagged';
       drafts.tagged = emptyDraft();
       drafts.tagged.q = submission.q;
       tagQuery.replace({op:'and', include:submission.tagIds, exclude:submission.excludeTagIds});
@@ -195,15 +203,15 @@ export function createSearchModel({library}) {
     },
     clear() {
       drafts[scope] = emptyDraft();
-      if (scope === 'tagged') tagQuery.clear();
+      if (inCollection()) tagQuery.clear();
       invalidate();
     },
     exportSnapshot() {
       const papers = library.getPapers();
       const {groups, unfiled} = library.getTagTree();
-      return freezeSnapshot({papers, scope, sort:scope === 'tagged' ? sort : 'queue',
+      return freezeSnapshot({papers, scope, sort:inCollection() ? sort : 'queue',
         groupFilters:structuredClone(draft().filters),
-        filter:{q:draft().q, tagQuery:scope === 'tagged' ? tagQuery.get() : {op:'and', include:[], exclude:[]}},
+        filter:{q:draft().q, tagQuery:inCollection() ? tagQuery.get() : {op:'and', include:[], exclude:[]}},
         choices:metadataGroups(papers).filter(group => group.kind === Retrieval.META)
           .map(group => ({...group, label:labelOf(group.group_id.slice(1))})),
         tagGroups:[...groups, {name:'未分组', tags:unfiled}],
