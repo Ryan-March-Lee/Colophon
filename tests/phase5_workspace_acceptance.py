@@ -166,15 +166,14 @@ def no_overflow(page, selectors):
 
 def card_and_field_geometry(page, view):
     if view == 'searchEntry':
-        # The entry keyword field lives in the topbar slot shared with the
-        # workspace, so geometry is checked there instead of inside #searchEntry.
-        selectors = ['#entrySearchSlot [data-shared="search-field"]', '#entrySearchSlot .entry-keyword-row',
+        # Keyword, tags, and the shared submit action now live in one entry panel.
+        selectors = ['#searchEntry [data-shared="search-field"]', '#searchEntry .entry-keyword-row',
                      '#searchEntry .group-card']
     else:
         selectors = ['#workspaceSearchSlot [data-shared="search-field"]', '.topbar .search']
     no_overflow(page, selectors)
     if view == 'searchEntry':
-        expected = {1440: 3, 960: 3, 620: 2, 320: 1}[page.viewport_size['width']]
+        expected = {1440: 4, 960: 3, 620: 3, 320: 1}[page.viewport_size['width']]
         columns = page.locator('#entryTagResults .group-card-options').first.evaluate(
             'el => getComputedStyle(el).gridTemplateColumns.split(" ").length')
         assert columns == expected, (page.viewport_size, columns)
@@ -291,9 +290,9 @@ def check_normal_motion(page, controller, width, theme):
         '(elements) => elements.slice(0, 2).map(element => element.dataset.id)')
     page.locator(f'#entryTagResults [data-act="entry-tag"][data-id="{included_id}"]').click()
     page.locator(f'#entryTagResults [data-act="entry-exclude-tag"][data-id="{excluded_id}"]').click()
-    source_colors = computed_palette(page.locator('#entrySearchSlot [data-shared="search-field"]'))
+    source_colors = computed_palette(page.locator('#searchEntry [data-shared="search-field"]'))
     source_tag = computed_palette(page.locator(f'#entryTray [data-shared="tag"][data-shared-id="{included_id}"]'))
-    assert source_tag['color'] != source_colors['color'], (source_tag, source_colors)
+    assert source_tag['background'] != source_colors['background'], (source_tag, source_colors)
     group = page.locator('#searchEntry .group-card').first
     source_group = computed_palette(group, '.group-card-name')
     page.locator('.entry-submit').click()

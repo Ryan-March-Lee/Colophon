@@ -31,7 +31,7 @@ test('tag-name filtering is case-insensitive, keeps groups, and does not mutate 
   assert.equal(data.groups[0].tags.length, 2);
 });
 
-function controllerHarness(t, {hooks = {}, reducedMotion = true, online = true, library: libraryOverrides = {}} = {}) {
+function controllerHarness(t, {hooks = {}, reducedMotion = true, online = true, topbar = null, library: libraryOverrides = {}} = {}) {
   const listeners = new Map();
   const workspace = {inert:false, hidden:true};
   const classes = new Set();
@@ -40,7 +40,7 @@ function controllerHarness(t, {hooks = {}, reducedMotion = true, online = true, 
   }]));
   const viewDocument = {
     activeElement:null,
-    querySelector(selector) { return selector === '#app' ? workspace : titles[selector] || null; },
+    querySelector(selector) { return selector === '.topbar' && topbar ? topbar : selector === '#app' ? workspace : titles[selector] || null; },
     // matchMedia lives on Window, and the controller must read it there. Keeping
     // it off the document makes the regression visible if that changes.
     defaultView:{matchMedia:() => ({matches:reducedMotion})},
@@ -650,29 +650,43 @@ test('AI restoration cannot delay focus and duplicate submissions are ignored', 
   finishAI();
 });
 
-test('entry renders the compact keyword field with the submit action outside its shell', t => {
+test('entry renders one combined search form with the submit action in its footer', t => {
   const {entry, root} = controllerHarness(t);
   entry.show({online:true});
-  assert.match(root.innerHTML, /data-shared="search-field" data-variant="compact"/);
+  assert.match(root.innerHTML, /data-shared="search-field" data-variant="hero"/);
   assert.match(root.innerHTML, /id="entryKeyword"/);
   const field = root.innerHTML.match(/<div class="search-field"[\s\S]*?<\/div><\/div>/)?.[0];
   assert.ok(field);
   assert.doesNotMatch(field, /<button/);
-  assert.match(root.innerHTML, /<\/div><button class="btn primary entry-submit" type="submit"/);
+  assert.match(root.innerHTML, /id="entryTagFilter"/);
+  assert.match(root.innerHTML, /id="entryTray"/);
+  assert.match(root.innerHTML, /class="entry-submit-bar"[\s\S]*class="btn primary entry-submit" type="submit"/);
+  assert.match(root.innerHTML, /id="entryMatchSummary"/);
 });
 
-test('entry mounts the keyword form in the topbar slot when the page provides one', t => {
-  const {entry, root, viewDocument} = controllerHarness(t);
-  const slot = {innerHTML:'', addEventListener() {}, replaceChildren() { this.innerHTML = ''; }, querySelector: () => null};
-  viewDocument.querySelector = selector => selector === '#entrySearchSlot' ? slot : null;
+test('topbar browse action enters the library while the combined search remains in the entry', async t => {
+  let browses = 0;
+  const topbarListeners = new Map();
+  const topbar = {addEventListener(type, listener) { topbarListeners.set(type, listener); }};
+  const {entry, root, workspace, titles} = controllerHarness(t, {topbar, hooks:{onBrowse() { browses++; }}});
   entry.show({online:true});
-  assert.match(slot.innerHTML, /data-entry-form/);
-  assert.match(slot.innerHTML, /data-variant="compact"/);
-  assert.match(slot.innerHTML, /id="entryKeyword"/);
-  assert.doesNotMatch(root.innerHTML, /id="entryKeyword"/);
-  assert.match(root.innerHTML, /id="entryKeywordHint"/);
-  entry.hide();
-  assert.equal(slot.innerHTML, '');
+  assert.match(root.innerHTML, /data-entry-form/);
+  assert.match(root.innerHTML, /data-variant="hero"/);
+  assert.match(root.innerHTML, /id="entryKeyword"/);
+  assert.match(root.innerHTML, /id="entryTagFilter"/);
+  const button = {disabled:false, dataset:{act:'entry-browse'}};
+  let prevented = false;
+  let stopped = false;
+  await topbarListeners.get('click')({
+    target:{closest:selector => selector === '[data-act="entry-browse"]' ? button : null},
+    preventDefault() { prevented = true; }, stopPropagation() { stopped = true; },
+  });
+  assert.equal(browses, 1);
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(entry.isActive(), false);
+  assert.equal(workspace.hidden, false);
+  assert.equal(titles['#resultsTitle'].focused, true);
 });
 
 test('entry renders absolute-count GroupCards with page-owned actions and stable identities', t => {

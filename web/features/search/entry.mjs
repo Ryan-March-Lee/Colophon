@@ -1,4 +1,4 @@
-import {UNFILED} from '../../retrieval.mjs';
+import {evaluate, UNFILED} from '../../retrieval.mjs';
 import {tagColor} from '../../library/tag-color.mjs';
 import {createEntryState, resolveInitialDestination, validTagIds} from './entry-state.mjs';
 import {renderSearchField} from '../../ui/search-field.mjs';
@@ -14,15 +14,15 @@ const MODE_COPY = {
   offline:{eyebrow:'连接中断', title:'暂时连不上本地服务', description:'请确认 Colophon 的本地服务仍在运行，再重新连接。'},
   import:{eyebrow:'开始使用', title:'把文献带进 Colophon', description:'书库还是空的。先导入 PDF 或分享包，再开始检索与整理。'},
   organize:{eyebrow:'整理书库', title:'为文献添上第一个标签', description:'补全信息、添加标签，就能按主题查找文献。也可以先打开书库，浏览已导入的内容。'},
-  search:{eyebrow:'LIBRARY INDEX', title:'我的研究书房', description:'检索已归类的文献，或从下方的主题索引开始。'},
+  search:{eyebrow:'LIBRARY SEARCH', title:'文献检索', description:'关键词与主题标签可以组合使用，所有条件同时满足。'},
 };
 const PAGE_SIZE = 80;
 
 // Absolute counts over all tagged papers, matching the homepage rather than /api/tags' whole-library count.
 export function entryTagData(tagTree, papers) {
-  const tagged = papers.filter(paper => !paper.needsReview && (paper.topicIds?.length || paper.tags?.topic?.length));
+  const taggedPapers = papers.filter(paper => !paper.needsReview && (paper.topicIds?.length || paper.tags?.topic?.length));
   const counts = new Map();
-  for (const paper of tagged) {
+  for (const paper of taggedPapers) {
     for (const id of new Set(paper.topicIds || [])) counts.set(id, (counts.get(id) || 0) + 1);
   }
   const groups = tagTree.groups.map(group => ({
@@ -30,7 +30,7 @@ export function entryTagData(tagTree, papers) {
     tags:group.tags.map(tag => ({...tag, count:counts.get(tag.id) || 0})),
   })).filter(group => group.tags.length);
   if (tagTree.unfiled.length) groups.push({id:UNFILED, name:'未分组', tags:tagTree.unfiled.map(tag => ({...tag, count:counts.get(tag.id) || 0}))});
-  return {groups, taggedCount:tagged.length};
+  return {groups, taggedPapers, taggedCount:taggedPapers.length};
 }
 
 export function filterEntryTags(groups, query) {
@@ -49,19 +49,15 @@ function transitionPieces(entryRoot, viewDocument) {
   const find = (root, selector) => {
     try { return root?.querySelector?.(selector) || null; } catch (error) { return null; }
   };
-  // The keyword field lives in the topbar's entry slot so it never changes
-  // position between the entry and the workspace.
-  const entrySlot = find(viewDocument, '#entrySearchSlot');
   return {
     entrySurface:find(entryRoot, '.search-entry'),
-    entrySearch:find(entrySlot || entryRoot, '[data-shared="search-field"]'),
-    entrySubmit:find(entrySlot || entryRoot, '.entry-submit'),
+    entrySearch:find(entryRoot, '[data-shared="search-field"]'),
+    entrySubmit:find(entryRoot, '.entry-submit'),
     entryHint:find(entryRoot, '#entryKeywordHint'),
     entryTags:find(entryRoot, '.entry-tags'),
     entryTray:find(entryRoot, '#entryTray'),
     entryHeading:find(entryRoot, '.entry-heading'),
     entryActions:find(entryRoot, '.entry-guidance-actions'),
-    entrySlot,
     workspaceSearch:find(viewDocument, '.topbar .search'),
     workspaceSlot:find(viewDocument, '#workspaceSearchSlot'),
   };
@@ -196,17 +192,16 @@ export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide
     if (hasSharedField) {
       // The workspace field stays hidden through the clear beat. Make it
       // measurable only now, immediately before the layer hides both real
-      // fields and shows the in-place clone, so the topbar never displays a
-      // second search box while the entry's field is still on screen.
+      // fields and animates the entry field into the workspace topbar.
       topbarRoot?.classList?.add('entry-transition-target');
       // The submit action is not part of the field shell; it must not float
       // over the in-place clone while the field hands over.
       pieces.entrySubmit?.style?.setProperty?.('visibility', 'hidden', 'important');
       // Both real fields are hidden by the layer until its clone lands. The
       // result title, not the transient input, receives focus afterwards.
-      // The topbar is a sibling of #app, not a descendant, so the field roots
-      // are the two slots that share the topbar cell.
-      fieldHandoff = startSharedTransition({sourceRoot:pieces.entrySlot || entryRoot,
+      // The entry field starts in the combined search panel; the destination
+      // field remains in its stable topbar slot.
+      fieldHandoff = startSharedTransition({sourceRoot:entryRoot,
         targetRoot:pieces.workspaceSlot || topbarRoot || workspaceRoot,
         duration:SHARED_MS, easing:SHARED_EASING, reducedMotion:false, focusTarget:null,
         groupPairs:groupTransition, tagPairs:tagTransition});
@@ -251,7 +246,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   const draft = createEntryState();
   let active = false;
   let mode = null;
-  let data = {groups:[], taggedCount:0};
+  let data = {groups:[], taggedPapers:[], taggedCount:0};
   let itemCount = 0;
   let filter = '';
   let limit = PAGE_SIZE;
@@ -270,30 +265,44 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   };
   const countAll = () => data.groups.reduce((sum, group) => sum + group.tags.length, 0);
 
-  // The keyword field is rendered into the topbar's search slot so the box
-  // keeps exactly the workspace position across the handoff. A harness with no
-  // slot renders the form inline so the controller stays testable.
-  function searchSlot() {
-    try { return root.ownerDocument?.querySelector?.('#entrySearchSlot') || null; } catch (error) { return null; }
-  }
-  function entryScope() { return searchSlot() || root; }
-
   function buildSearchForm() {
     return '<form class="entry-search-form" data-entry-form>' +
-      '<div class="entry-keyword-row">' +
-        renderSearchField({id:'entryKeyword', value:draft.get().q,
-          placeholder:'检索已归类文献的标题、摘要、作者', label:'关键词', describedBy:'entryKeywordHint',
-          attributes:'data-entry-focus="keyword"'}) +
-        '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">检索</button>' +
-      '</div></form>';
+      '<div class="entry-query-panel" aria-label="检索条件">' +
+        '<div class="entry-query-row entry-keyword-row">' +
+          '<label class="entry-query-label" for="entryKeyword">关键词</label>' +
+          renderSearchField({variant:'hero', id:'entryKeyword', value:draft.get().q,
+            placeholder:'标题、摘要、作者、单位、期刊或笔记', label:'关键词', describedBy:'entryKeywordHint',
+            attributes:'data-entry-focus="keyword"'}) +
+        '</div>' +
+        '<p id="entryKeywordHint" class="entry-keyword-hint">可留空，仅按标签检索；关键词与所选标签需要同时满足。</p>' +
+        '<div class="entry-query-row entry-tag-query-row">' +
+          '<label class="entry-query-label" for="entryTagFilter">主题标签</label>' +
+          '<div class="entry-tag-query-control">' +
+            '<div class="entry-tray" id="entryTray" role="group" aria-label="已选包含与排除标签"></div>' +
+            '<input id="entryTagFilter" class="entry-tag-filter" data-entry-focus="tag-filter" type="search" autocomplete="off" aria-label="搜索并筛选主题标签" aria-describedby="entryTagHint" placeholder="搜索标签，选中后加入条件" value="' + esc(filter) + '">' +
+          '</div>' +
+        '</div>' +
+        '<p id="entryTagHint" class="entry-tag-hint">包含标签需全部命中；排除标签中命中任一项即排除。</p>' +
+      '</div>' +
+      '<section class="entry-tags" aria-label="主题索引">' +
+        '<div class="entry-section-head"><h2>浏览主题</h2><span class="entry-hint">选择包含；点 − 排除</span></div>' +
+        '<div class="entry-tag-scroll" data-entry-scroll><div class="entry-tag-results" id="entryTagResults"></div></div>' +
+        '<div class="entry-tag-foot"><span id="entryTagStatus" role="status"></span>' +
+          '<button class="btn tiny entry-more" type="button" data-act="entry-more" data-entry-focus="more">显示更多</button></div>' +
+      '</section>' +
+      '<footer class="entry-submit-bar">' +
+        '<div class="entry-match-summary" id="entryMatchSummary" role="status" aria-live="polite" aria-atomic="true"></div>' +
+        '<button class="btn entry-clear" type="button" data-act="entry-clear" data-entry-focus="clear">清空条件</button>' +
+        '<button class="btn primary entry-submit" type="submit" data-entry-focus="submit">' +
+          '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>检索文献</button>' +
+      '</footer>' +
+    '</form>';
   }
 
   function preserveView() {
     const focused = document.activeElement;
-    const focusKey = (focused?.closest?.('#searchEntry') || focused?.closest?.('#entrySearchSlot'))
-      ? focused.dataset.entryFocus || focused.id : null;
-    const scope = entryScope();
-    const keyword = scope.querySelector('#entryKeyword');
+    const focusKey = focused?.closest?.('#searchEntry') ? focused.dataset.entryFocus || focused.id : null;
+    const keyword = root.querySelector('#entryKeyword');
     const tagFilter = root.querySelector('#entryTagFilter');
     const scroller = root.querySelector('.entry-tag-scroll');
     return {
@@ -305,7 +314,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   }
 
   function restoreView(saved) {
-    const findFocusable = selector => (searchSlot()?.querySelector?.(selector) || root.querySelector(selector));
+    const findFocusable = selector => root.querySelector(selector);
     const target = saved.focusKey
       ? findFocusable('[data-entry-focus="' + CSS.escape(saved.focusKey) + '"]') || findFocusable('#' + CSS.escape(saved.focusKey))
       : null;
@@ -322,33 +331,23 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   function renderShell() {
     const copy = MODE_COPY[mode];
     const searchable = mode === 'search';
-    const slot = searchSlot();
     const form = searchable ? buildSearchForm() : '';
-    if (slot) slot.innerHTML = form;
     root.innerHTML = '<section class="search-entry' + (searchable ? ' is-search' : ' is-guidance') + '" aria-labelledby="entryTitle">' +
       '<header class="entry-heading entry-welcome">' +
-        '<p class="entry-eyebrow">' + copy.eyebrow + '</p>' +
-        '<h1 id="entryTitle" tabindex="-1" data-entry-focus="title">' + copy.title + '</h1>' +
-        '<p class="entry-description">' + copy.description + '</p>' +
-        (searchable ? '<div class="entry-library-stats"><span><strong>' + itemCount + '</strong>篇馆藏</span><i></i><span><strong>' + data.taggedCount + '</strong>篇已归类</span><i></i><span><strong>' + (itemCount - data.taggedCount) + '</strong>篇待整理</span></div>' : '') +
-        '<div class="entry-guidance-actions">' +
-          (searchable || mode === 'organize' ? '<button class="btn entry-browse-link' + (searchable ? ' primary' : '') + '" type="button" data-act="entry-browse" data-entry-focus="browse">浏览全部文献 <span aria-hidden="true">→</span></button>' : '') +
-          (mode === 'offline' || mode === 'incompatible' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
-            mode === 'import' ? '<button class="btn primary" type="button" data-act="entry-import" data-entry-focus="import">导入文献</button>' :
-            '<button class="btn' + (searchable ? '' : ' primary') + '" type="button" data-act="entry-organize" data-entry-focus="organize">开始整理</button>') +
-        '</div></header>' +
-      (searchable ? (slot ? '' : form) +
-        // The field sits in the topbar; this line explains it and anchors the
-        // tag grid that follows.
-        '<p id="entryKeywordHint" class="entry-keyword-hint">在顶部输入关键词检索；关键词、包含标签与排除标签需同时满足。</p>' +
-        '<section class="entry-tags" aria-label="标签选择">' +
-          '<div class="entry-section-head"><h2>主题索引</h2><span class="entry-hint">多选取交集，点减号排除标签</span>' +
-            '<input id="entryTagFilter" class="entry-tag-filter" data-entry-focus="tag-filter" type="search" autocomplete="off" aria-label="按名称筛选标签" placeholder="筛选标签…" value="' + esc(filter) + '"></div>' +
-          '<div class="entry-tray" id="entryTray" aria-label="已选标签"></div>' +
-          '<div class="entry-tag-scroll" data-entry-scroll><div class="entry-tag-results" id="entryTagResults"></div></div>' +
-          '<div class="entry-tag-foot"><span id="entryTagStatus" role="status"></span>' +
-            '<button class="btn tiny entry-more" type="button" data-act="entry-more" data-entry-focus="more">显示更多</button></div>' +
-        '</section>' : '') + '</section>';
+        (searchable ?
+          '<div class="entry-intro"><p class="entry-eyebrow">' + copy.eyebrow + '</p>' +
+            '<h1 id="entryTitle" tabindex="-1" data-entry-focus="title">' + copy.title + '</h1>' +
+            '<p class="entry-description">' + copy.description + '</p></div>' +
+          '<div class="entry-header-meta"><div class="entry-library-stats"><strong>' + data.taggedCount + '</strong><span>篇已归类文献</span></div></div>' :
+          '<div class="entry-guidance"><p class="entry-eyebrow">' + copy.eyebrow + '</p>' +
+            '<h1 id="entryTitle" tabindex="-1" data-entry-focus="title">' + copy.title + '</h1>' +
+            '<p class="entry-description">' + copy.description + '</p>' +
+            '<div class="entry-guidance-actions">' +
+              (mode === 'offline' || mode === 'incompatible' ? '<button class="btn primary" type="button" data-act="entry-retry" data-entry-focus="retry">重新连接</button>' :
+                mode === 'import' ? '<button class="btn primary" type="button" data-act="entry-import" data-entry-focus="import">导入文献</button>' :
+                '<button class="btn primary" type="button" data-act="entry-organize" data-entry-focus="organize">开始整理</button>') +
+            '</div></div>') + '</header>' +
+      (searchable ? form : '') + '</section>';
   }
 
   function renderTray() {
@@ -404,9 +403,22 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     more.hidden = shown >= total;
   }
 
+  function matchingCount() {
+    const {q, tagIds, excludeTagIds} = draft.get();
+    return evaluate(data.taggedPapers, {q, tagQuery:{op:'and', include:tagIds, exclude:excludeTagIds}, groups:[]}).count;
+  }
+
   function updateSubmit() {
-    const button = entryScope().querySelector('.entry-submit');
-    if (button) button.disabled = submitting || !draft.canSubmit();
+    const {q, tagIds, excludeTagIds} = draft.get();
+    const hasConditions = Boolean(q || tagIds.length || excludeTagIds.length);
+    const button = root.querySelector('.entry-submit');
+    if (button) button.disabled = submitting || !hasConditions;
+    const clear = root.querySelector('.entry-clear');
+    if (clear) clear.disabled = submitting || (!hasConditions && !filter.trim());
+    const summary = root.querySelector('#entryMatchSummary');
+    if (summary) summary.innerHTML = hasConditions
+      ? '符合条件 <strong>' + matchingCount() + '</strong> 篇文献'
+      : '输入关键词或选择标签，查看匹配数量';
   }
 
   function syncTagControls(id) {
@@ -434,9 +446,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     renderTagOptions();
     updateSubmit();
     restoreView(saved);
-    // The keyword field is in the topbar slot, outside the entry root, so both
-    // regions must be checked before taking focus back to the hidden title.
-    if (!root.contains(document.activeElement) && !searchSlot()?.contains?.(document.activeElement)) focusTitle();
+    if (!root.contains(document.activeElement)) focusTitle();
   }
 
   function refresh() {
@@ -496,7 +506,6 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     mode = null;
     root.hidden = true;
     root.replaceChildren();
-    searchSlot()?.replaceChildren?.();
     hooks.onActiveChange?.(false);
   }
 
@@ -557,7 +566,7 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   }
 
   function focusKeyword() {
-    entryScope().querySelector('#entryKeyword')?.focus({preventScroll:true});
+    root.querySelector('#entryKeyword')?.focus({preventScroll:true});
   }
 
   function handleKey(event) {
@@ -578,15 +587,36 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
       limit = PAGE_SIZE;
       // Replace only the result list: never rebuild the input while the user types.
       renderTagOptions();
+      updateSubmit();
     }
   }
 
   function handleEntryKeydown(event) {
-    if (event.target.id !== 'entryKeyword' || event.key !== 'Enter') return;
+    if (!['entryKeyword', 'entryTagFilter'].includes(event.target.id) || event.key !== 'Enter') return;
     // Let the browser confirm IME candidates; only a committed Enter submits.
     if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    submit();
+    if (event.target.id === 'entryKeyword') {
+      submit();
+      return;
+    }
+    const query = filter.trim().toLocaleLowerCase();
+    if (!query) return;
+    const matches = data.groups.flatMap(group => group.tags)
+      .filter(tag => tag.name.toLocaleLowerCase().includes(query));
+    const exact = matches.find(tag => tag.name.toLocaleLowerCase() === query);
+    if (exact || matches.length === 1) {
+      draft.addTag((exact || matches[0]).id);
+      filter = '';
+      limit = PAGE_SIZE;
+      event.target.value = '';
+      renderTray();
+      renderTagOptions();
+      updateSubmit();
+      event.target.focus({preventScroll:true});
+    } else if (matches.length) {
+      root.querySelector('#entryTagResults [data-act="entry-tag"]')?.focus({preventScroll:true});
+    }
   }
 
   function handleEntrySubmit(event) {
@@ -598,13 +628,6 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
   root.addEventListener('input', handleInput);
   root.addEventListener('keydown', handleEntryKeydown);
   root.addEventListener('submit', handleEntrySubmit);
-  // The keyword form lives in the topbar slot, outside the entry root, so it
-  // needs its own delegated handlers. The slot element is stable across renders.
-  const slot = searchSlot();
-  slot?.addEventListener?.('input', handleInput);
-  slot?.addEventListener?.('keydown', handleEntryKeydown);
-  slot?.addEventListener?.('submit', handleEntrySubmit);
-
   root.addEventListener('click', async event => {
     const button = event.target.closest('[data-act]');
     if (!button || !active || button.disabled) return;
@@ -612,6 +635,13 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     if (act === 'entry-import') await hooks.onImport?.(button);
     else if (act === 'entry-organize') await enterOrganize();
     else if (act === 'entry-browse') await enterWorkspace(() => hooks.onBrowse?.(), '#resultsTitle');
+    else if (act === 'entry-clear') {
+      draft.clear();
+      filter = '';
+      limit = PAGE_SIZE;
+      render();
+      focusKeyword();
+    }
     else if (act === 'entry-retry') {
       button.disabled = true;
       button.textContent = '正在连接…';
@@ -641,6 +671,15 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     event.stopPropagation();
   });
 
+  const topbar = root.ownerDocument?.querySelector?.('.topbar');
+  topbar?.addEventListener?.('click', async event => {
+    const button = event.target.closest?.('[data-act="entry-browse"]');
+    if (!button || !active || button.disabled) return;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    await enterWorkspace(() => hooks.onBrowse?.(), '#resultsTitle');
+  });
+
   const unsubscribe = library.subscribe(() => refresh());
 
   return Object.freeze({
@@ -649,6 +688,6 @@ export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {
     isTransitioning:() => transitioning,
     mode:() => mode,
     getDraft:draft.get,
-    destroy() { unsubscribe(); root.replaceChildren(); searchSlot()?.replaceChildren?.(); },
+    destroy() { unsubscribe(); root.replaceChildren(); },
   });
 }
