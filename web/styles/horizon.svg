@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 620" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+  <!-- Four sheets of land, layered like pressed paper. No gradients: the tone
+       comes from four flat warm neutrals and a hairline along each horizon. -->
+  <g>
+    <path d="M-40 620V286c150-84 286-104 420-58 122 42 214 40 330-26 132-76 264-84 386-26 122 58 224 60 384-6v450z"
+          fill="#f3ecdd"/>
+    <path d="M-40 620V286c150-84 286-104 420-58 122 42 214 40 330-26 132-76 264-84 386-26 122 58 224 60 384-6"
+          fill="none" stroke="#a2957c" stroke-width="1.1" opacity=".45"/>
+  </g>
+  <g>
+    <path d="M-40 620V372c168-70 300-84 424-40 118 42 206 36 316-34 128-82 246-86 358-30 120 60 224 62 382 2v350z"
+          fill="#efe7d6"/>
+    <path d="M-40 620V372c168-70 300-84 424-40 118 42 206 36 316-34 128-82 246-86 358-30 120 60 224 62 382 2"
+          fill="none" stroke="#a2957c" stroke-width="1.1" opacity=".5"/>
+  </g>
+  <g>
+    <path d="M-40 620V462c152-58 282-64 396-22 116 42 202 34 306-28 118-70 224-74 326-24 110 54 208 56 306 8 48-24 84-38 160-52 96-20 160-22v300z"
+          fill="#eae1cd"/>
+    <path d="M-40 620V462c152-58 282-64 396-22 116 42 202 34 306-28 118-70 224-74 326-24 110 54 208 56 306 8 48-24 84-38 160-52 96-20 160-22"
+          fill="none" stroke="#9d9077" stroke-width="1.2" opacity=".55"/>
+  </g>
+  <g>
+    <path d="M-40 620V534c136-44 262-46 372-8 116 40 208 30 310-22 108-56 208-56 306-12 106 48 202 50 292 12 46-18 82-32 120-40 60-16 104-22 160-26v182z"
+          fill="#e3d8c1"/>
+    <path d="M-40 620V534c136-44 262-46 372-8 116 40 208 30 310-22 108-56 208-56 306-12 106 48 202 50 292 12 46-18 82-32 120-40 60-16 104-22 160-26"
+          fill="none" stroke="#94876e" stroke-width="1.3" opacity=".6"/>
+  </g>
+
+  <!-- sun behind the furthest ridge -->
+  <circle cx="916" cy="196" r="66" fill="#e9d9ba" opacity=".55"/>
+  <circle cx="916" cy="196" r="66" fill="none" stroke="#a2957c" stroke-width="1" opacity=".4"/>
+
+  <!-- three strokes of water on the near flat -->
+  <g stroke="#9d9077" stroke-width="1" opacity=".38" fill="none">
+    <path d="M540 574h210M780 592h330M660 610h150M1140 610h180"/>
+  </g>
+
+  <!-- birds -->
+  <g stroke="#7d7259" stroke-width="1.5" fill="none" opacity=".55" stroke-linecap="round">
+    <path d="M700 190q9 6 18 0"/>
+    <path d="M748 214q8 5 15 0"/>
+    <path d="M662 232q7 4 13 0"/>
+  </g>
+</svg>
