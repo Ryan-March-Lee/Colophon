@@ -25,7 +25,7 @@ from urllib.request import urlopen
 from playwright.sync_api import expect, sync_playwright
 
 from phase2_transfer_browser import fixtures, main
-from phase7_search_entry_browser import open_entry, seed
+from phase7_search_entry_browser import assert_handoff_motion, observe_handoff, open_entry, seed
 
 
 def add_groups(page, files):
@@ -68,32 +68,6 @@ WIDTHS = (1440, 960, 620, 320)
 THEMES = ('light', 'dark')
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = {}
-COLOR_FUNCTION = '''const normalizeColor = value => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 1;
-    const context = canvas.getContext('2d');
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = value;
-    context.fillRect(0, 0, 1, 1);
-    const data = context.getImageData(0, 0, 1, 1).data;
-    return `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${data[3] / 255})`;
-};'''
-
-
-def computed_palette(locator, text_selector=None):
-    return locator.evaluate('''(element, selector) => {
-        ''' + COLOR_FUNCTION + '''
-        const colors = element => {
-            const style = getComputedStyle(element);
-            return {background:normalizeColor(style.backgroundColor), color:normalizeColor(style.color),
-                    border:normalizeColor(style.borderTopColor), shadow:style.boxShadow,
-                    borderVisible:parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none'};
-        };
-        const text = selector ? colors(element.querySelector(selector)) : null;
-        return {...colors(element), text};
-    }''', text_selector)
-
-
 def source_metadata():
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=ROOT, text=True).strip()
@@ -179,103 +153,13 @@ def card_and_field_geometry(page, view):
         assert columns == expected, (page.viewport_size, columns)
 
 
-def freeze_transition(page):
-    """Stop when the shared layer appears, after the entry copy clears."""
-    return page.evaluate('''async () => {
-        const layer = await new Promise(resolve => {
-            const started = performance.now();
-            const waitForLayer = () => {
-                const found = document.querySelector('[data-shared-transition-layer]');
-                if (found) return resolve(found);
-                if (performance.now() - started > 2000) return resolve(null);
-                requestAnimationFrame(waitForLayer);
-            };
-            requestAnimationFrame(waitForLayer);
-        });
-        if (!layer) return null;
-        for (const animation of document.getAnimations()) {
-            animation.pause();
-            animation.currentTime = 0;
-        }
-        return true;
-    }''')
-
-
-def clone_colors(page, included_id):
-    return page.evaluate('''includedId => {
-        ''' + COLOR_FUNCTION + '''
-        const layer = document.querySelector('[data-shared-transition-layer]');
-        const colors = element => {
-            const style = getComputedStyle(element);
-            return {background:normalizeColor(style.backgroundColor), color:normalizeColor(style.color),
-                    border:normalizeColor(style.borderTopColor), shadow:style.boxShadow,
-                    borderVisible:parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== 'none'};
-        };
-        const group = layer?.querySelector('[data-shared-group-clone]');
-        const tag = layer?.querySelector(`[data-shared-tag-clone="${CSS.escape(includedId)}"]`);
-        return {
-            field:colors(layer.querySelector('.search-field[data-shared="search-field"]')),
-            group:group ? colors(group) : null,
-            groupTitle:group ? colors(layer.querySelector('[data-shared-group-content] .group-card-name')) : null,
-            tag:tag ? colors(tag) : null,
-            tagSource:tag ? colors(tag.querySelector('.shared-tag-source-content')) : null,
-            tagTarget:tag ? colors(tag.querySelector('.shared-tag-target-content')) : null,
-        };
-    }''', included_id)
-
-
-def assert_dark_clone_colors(colors):
-    def channels(value):
-        parts = [float(part) for part in value[value.index('(') + 1:value.index(')')].split(',')]
-        return parts[:3] + ([parts[3] if len(parts) > 3 else 1])
-    def over(value, background):
-        parts = channels(value)
-        color, alpha = parts[:3], parts[3]
-        back = channels(background)
-        return tuple(color[index] * alpha + back[index] * (1 - alpha) for index in range(3))
-    def luminance(value):
-        rgb = [channel / 255 for channel in value]
-        linear = [channel / 12.92 if channel <= .04045 else ((channel + .055) / 1.055) ** 2.4 for channel in rgb]
-        return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
-    def contrast(foreground, background):
-        back = over(background, 'rgb(0, 0, 0)')
-        front = over(foreground, background)
-        lighter, darker = sorted((luminance(front), luminance(back)), reverse=True)
-        return (lighter + .05) / (darker + .05)
-    def dark(value, background):
-        return max(over(value, background)) < 100
-    def check(name, shell, text=None, text_background=None):
-        assert dark(shell['background'], 'rgb(0, 0, 0)'), (name, shell)
-        if shell.get('borderVisible'):
-            assert max(over(shell['border'], shell['background'])) < 220, (name, shell)
-        assert 'rgb(255, 255, 255)' not in shell['shadow'], (name, shell)
-        if text:
-            assert contrast(text['color'], text_background or shell['background']) >= 4.5, (name, text, shell)
-    check('field', colors['field'])
-    if colors.get('group'):
-        check('group', colors['group'])
-        check('groupTitle', colors['group'], colors['groupTitle'])
-    if colors.get('tag'):
-        check('tag', colors['tag'])
-        check('tagSource', colors['tag'], colors['tagSource'])
-        check('tagTarget', colors['tag'], colors['tagTarget'])
-
-
 def assert_completed_handoff(page):
     expect(page.locator('#resultsTitle')).to_be_focused()
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#app')).to_be_visible()
-    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
     expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
+    expect(page.locator('.entry-handoff-rule')).to_have_count(0)
     assert page.evaluate("document.querySelector('#app').inert") is False
-
-
-def resume_transition(page):
-    """Resume sampled animations and let their real finished promises settle."""
-    page.evaluate('''async () => {
-        for (const animation of document.getAnimations()) animation.play();
-        await new Promise(resolve => requestAnimationFrame(resolve));
-    }''')
 
 
 def check_normal_motion(page, controller, width, theme):
@@ -290,34 +174,8 @@ def check_normal_motion(page, controller, width, theme):
         '(elements) => elements.slice(0, 2).map(element => element.dataset.id)')
     page.locator(f'#entryTagResults [data-act="entry-tag"][data-id="{included_id}"]').click()
     page.locator(f'#entryTagResults [data-act="entry-exclude-tag"][data-id="{excluded_id}"]').click()
-    source_colors = computed_palette(page.locator('#searchEntry [data-shared="search-field"]'))
-    source_tag = computed_palette(page.locator(f'#entryTray [data-shared="tag"][data-shared-id="{included_id}"]'))
-    assert source_tag['background'] != source_colors['background'], (source_tag, source_colors)
-    group = page.locator('#searchEntry .group-card').first
-    source_group = computed_palette(group, '.group-card-name')
-    page.locator('.entry-submit').click()
-    frozen = freeze_transition(page)
-    assert frozen
-    colors = clone_colors(page, included_id)
-    target_tag = computed_palette(page.locator(f'#filterzone [data-shared="tag"][data-shared-id="{included_id}"]'))
-    assert colors['field']['background'] == source_colors['background'], colors
-    if width > 960:
-        assert colors['tag'], colors
-        assert colors['tagSource']['color'] == source_tag['color'], (colors, source_tag)
-        assert colors['group']['background'] == source_group['background'], colors
-        assert colors['groupTitle']['color'] == source_group['text']['color'], colors
-        expect(page.locator('[data-shared-group-clone]')).not_to_have_count(0)
-    else:
-        # The workspace sidebar is a closed drawer at these widths: its clipped
-        # targets cannot participate in a cross-screen group flight.
-        assert colors['group'] is None, colors
-        expect(page.locator('[data-shared-group-clone]')).to_have_count(0)
-        expect(page.locator('#sidebar')).to_be_hidden()
-    if theme == 'dark':
-        assert_dark_clone_colors(colors)
-        assert_dark_clone_colors({'field': source_tag})
-        assert_dark_clone_colors({'field': target_tag})
-    resume_transition(page)
+    samples = observe_handoff(page)
+    assert_handoff_motion(samples, width)
     assert_completed_handoff(page)
     expect(page.locator('#search')).to_have_value('Alpha')
     expect(page.locator(f'#filterzone [data-shared="tag"][data-shared-id="{included_id}"]')).to_have_attribute(
@@ -355,7 +213,6 @@ def check_reduced_motion(page, controller, width, theme):
     expect(page.locator('#app')).to_be_visible()
     expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
     expect(page.locator('#search')).to_have_value('Alpha')
-    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
     assert page.evaluate('window.acceptanceAnimations') == []
     motion = page.evaluate('''async () => {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));

@@ -241,88 +241,159 @@ test('reduced motion is read from the window, not the document', async t => {
   assert.equal(entry.isActive(), false);
 });
 
-test('entry captures visible groups before workspace rendering and pairs them by identity afterwards', async () => {
-  const calls = [];
-  const makeGroup = (id, x) => ({
-    isConnected:true,
-    ownerDocument:{defaultView:{innerWidth:1200, innerHeight:800, getComputedStyle:() => ({display:'block', visibility:'visible'})}},
-    getAttribute:name => name === 'data-shared' ? 'tag-group' : name === 'data-shared-id' ? id : null,
-    getClientRects:() => [{}],
-    getBoundingClientRect:() => ({x, y:200, width:240, height:80, left:x, top:200, right:x + 240, bottom:280}),
-    closest:() => null,
-  });
-  const source = [makeGroup('a', 300), makeGroup('b', 560)];
-  const target = [makeGroup('b', 16), makeGroup('a', 16)];
-  let targets = [];
-  const entryRoot = {
-    inert:false,
-    classList:{add() {}, remove() {}},
-    querySelector:() => null,
-    querySelectorAll(selector) { calls.push(['source', selector]); return source; },
-    animate() { return {finished:Promise.resolve(), cancel() {}}; },
+// A handoff harness: the live nodes the choreography touches, with every
+// animation recorded so the beats can be read back in order.
+function handoffHarness({viewDocument = true} = {}) {
+  const log = [];
+  const animated = [];
+  const cancelled = [];
+  const animation = name => {
+    const handle = {name, cancel() { cancelled.push(name); }};
+    return handle;
   };
-  const workspaceRoot = {
+  const piece = (name, height = 64) => ({
     inert:false,
-    classList:{add() {}, remove() {}},
-    querySelectorAll(selector) {
-      calls.push(['target', selector]);
-      assert.deepEqual(source.map(group => group.getBoundingClientRect().x), [300, 560], 'source capture survives rendering');
-      return targets;
-    },
-  };
-  const result = await transitionEntryToWorkspace({entryRoot, workspaceRoot,
-    viewDocument:{querySelector:() => null},
-    prepareWorkspace() { calls.push('prepare'); targets = target; },
-    hide() { calls.push('hide'); },
+    classList:{add(value) { log.push(['class-add', name, value]); }, remove(value) { log.push(['class-remove', name, value]); }},
+    getBoundingClientRect:() => ({height}),
+    animate(frames, options) { animated.push([name, frames, options]); log.push(['animate', name]); return animation(name); },
   });
-  assert.deepEqual(calls.map(call => Array.isArray(call) ? call[0] : call),
-    ['source', 'prepare', 'target', 'hide']);
-  assert.deepEqual(result.groupTransition.map(pair => pair.id), ['a', 'b']);
-  assert.equal(result.groupTransition[0].sourceRect.x, 300);
-  assert.equal(result.groupTransition[0].targetRect.x, 16);
-  assert.equal(result.groupTransition[1].target.getBoundingClientRect().y, 200);
-  assert.equal(result.groupTransition.every(pair => pair.visible), true);
+  const rule = {className:'', attrs:{}, removed:false,
+    setAttribute(key, value) { this.attrs[key] = value; },
+    remove() { this.removed = true; },
+    animate(frames, options) { animated.push(['rule', frames, options]); return animation('rule'); }};
+  const topbar = piece('topbar');
+  topbar.appendChild = child => log.push(['append', child]);
+  const nodes = new Map([
+    ['.search-entry', piece('surface')],
+    ['.entry-submit', piece('submit')],
+    ['.topbar', topbar],
+    ['.topbar .topacts', piece('topacts', 0)],
+    ['#workspaceSearchSlot', piece('slot', 0)],
+  ]);
+  const entryRoot = piece('entry');
+  entryRoot.querySelector = selector => nodes.get(selector) || null;
+  const workspaceRoot = piece('workspace');
+  const document = viewDocument ? {
+    querySelector: selector => nodes.get(selector) || null,
+    createElement() { log.push(['create', 'rule']); return rule; },
+  } : {querySelector: () => null};
+  return {log, animated, cancelled, rule, entryRoot, workspaceRoot, viewDocument:document,
+    nodes, byName(name) { return animated.filter(entry => entry[0] === name); },
+    names() { return animated.map(entry => entry[0]); }};
+}
+
+test('handoff carries nothing across: no components are cloned or paired between pages', async () => {
+  const harness = handoffHarness();
+  const sharedQueries = [];
+  harness.entryRoot.querySelectorAll = selector => { sharedQueries.push(selector); return []; };
+  harness.workspaceRoot.querySelectorAll = selector => { sharedQueries.push(selector); return []; };
+  const {entryRoot, workspaceRoot, viewDocument} = harness;
+  const result = await transitionEntryToWorkspace({entryRoot, workspaceRoot, viewDocument,
+    prepareWorkspace() {}, hide() {}});
+  assert.deepEqual(result, {groupTransition:[], tagTransition:[]});
+  assert.deepEqual(sharedQueries, [], 'the entry and the workspace are never cross-measured');
+  assert.equal(harness.names().includes('workspace'), false, 'the destination is never animated as a whole');
 });
 
-test('entry captures only visible tray chips and pairs selected tags after workspace rendering', async () => {
-  const calls = [];
-  const view = {innerWidth:1200, innerHeight:800, getComputedStyle:() => ({display:'block', visibility:'visible'})};
-  const makeTag = (id, variant, x) => ({
-    isConnected:true, ownerDocument:{defaultView:view},
-    getAttribute:name => ({'data-shared':'tag', 'data-shared-id':id, 'data-variant':variant})[name] || null,
-    getClientRects:() => [{}],
-    getBoundingClientRect:() => ({x, y:200, width:80, height:24, left:x, top:200, right:x + 80, bottom:224}),
-    closest:() => null,
+test('every piece leaves on one timeline and the cut lands on a still workspace', async () => {
+  const harness = handoffHarness();
+  const order = [];
+  let hidden = 0;
+  const pending = transitionEntryToWorkspace({
+    entryRoot:harness.entryRoot, workspaceRoot:harness.workspaceRoot, viewDocument:harness.viewDocument,
+    prepareWorkspace() { order.push('prepare'); },
+    hide() { order.push('hide'); hidden++; },
   });
-  const included = makeTag('included', 'chip', 300);
-  const excluded = makeTag('excluded', 'chip', 400);
-  const notInTray = makeTag('option-only', 'wide', 500);
-  const tray = {ownerDocument:{defaultView:view}, querySelectorAll(selector) {
-    calls.push(['source-tags', selector]);
-    return [included, excluded, notInTray].filter(tag => selector === '[data-shared="tag"][data-variant="chip"]');
-  }};
-  let targets = [];
-  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
-    querySelector:selector => selector === '#entryTray' ? tray : null,
-    querySelectorAll() { return []; },
-    animate() { return {finished:Promise.resolve(), cancel() {}}; }};
-  const workspaceRoot = {inert:false, classList:{add() {}, remove() {}}, querySelectorAll(selector) {
-    calls.push(['target-tags', selector]);
-    return targets;
-  }};
-  const result = await transitionEntryToWorkspace({entryRoot, workspaceRoot,
-    viewDocument:{querySelector:() => null},
-    prepareWorkspace() {
-      calls.push('prepare');
-      targets = [makeTag('excluded', 'compact', 20), makeTag('included', 'compact', 20)];
-    },
-    hide() { calls.push('hide'); },
+  assert.deepEqual(order, ['prepare'], 'the destination is rendered before the gesture starts');
+  assert.equal(hidden, 0, 'the entry holds the screen while its own pieces leave');
+  assert.equal(harness.entryRoot.inert, true);
+  assert.equal(harness.workspaceRoot.inert, true);
+  await pending;
+  assert.equal(hidden, 1, 'the entry is removed exactly once');
+  assert.equal(harness.entryRoot.inert, false);
+  assert.equal(harness.workspaceRoot.inert, false);
+
+  // Press, hairline, page copy, masthead cluster, paper: one shared vocabulary
+  // of fades and one drawn line — no component travels between layouts.
+  assert.deepEqual(harness.names(), ['submit', 'rule', 'surface', 'topacts', 'entry', 'topacts', 'slot', 'rule']);
+  const [, , pressOptions] = harness.byName('submit')[0];
+  assert.equal(pressOptions.duration, 170, 'the pressed action answers first');
+  const [, drawFrames] = harness.byName('rule')[0];
+  assert.deepEqual(drawFrames.map(frame => frame.transform), ['scaleX(0)', 'scaleX(1)'], 'the hairline is drawn, not faded in');
+  const [, liftFrames, liftOptions] = harness.byName('surface')[0];
+  assert.equal(liftFrames.at(-1).opacity, 0);
+  assert.equal(liftFrames.at(-1).transform, 'translateY(-10px)', 'the page copy lifts a few pixels and leaves');
+  assert.equal(liftOptions.duration, 220, 'a short, single-beat exit');
+  const [, paperFrames, paperOptions] = harness.byName('entry')[0];
+  assert.deepEqual(paperFrames, [{opacity:1}, {opacity:0}], 'the bare sheet only fades');
+  assert.equal(paperOptions.delay + paperOptions.duration, 460, 'the cut waits for the paper to be gone');
+  // The masthead crosses the cut: its cluster fades through, and the field only
+  // appears once it owns the slot.
+  const clusters = harness.byName('topacts');
+  assert.deepEqual(clusters[0][1], [{opacity:1}, {opacity:0}]);
+  assert.deepEqual(clusters[1][1], [{opacity:0}, {opacity:1}]);
+  assert.deepEqual(harness.byName('slot')[0][1], [{opacity:0}, {opacity:1}]);
+});
+
+test('the entry stays mounted and both regions inert until the paper is gone', async () => {
+  const harness = handoffHarness();
+  let hidden = false;
+  const pending = transitionEntryToWorkspace({
+    entryRoot:harness.entryRoot, workspaceRoot:harness.workspaceRoot, viewDocument:harness.viewDocument,
+    prepareWorkspace() {}, hide() { hidden = true; },
   });
-  assert.deepEqual(calls, [['source-tags', '[data-shared="tag"][data-variant="chip"]'],
-    'prepare', ['target-tags', '[data-shared="tag"]'], 'hide']);
-  assert.deepEqual(result.tagTransition.map(pair => pair.id), ['included', 'excluded']);
-  assert.equal(result.tagTransition[0].source, included);
-  assert.equal(result.tagTransition[1].target.getAttribute('data-variant'), 'compact');
+  assert.equal(harness.entryRoot.inert, true);
+  assert.equal(harness.workspaceRoot.inert, true);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(hidden, false, 'the opaque sheet still covers the workspace mid-gesture');
+  assert.equal(harness.entryRoot.inert, true);
+  assert.equal(harness.workspaceRoot.inert, true);
+  await pending;
+  assert.equal(hidden, true);
+  assert.equal(harness.entryRoot.inert, false);
+  assert.equal(harness.workspaceRoot.inert, false);
+});
+
+test('the destination never re-enters: the sidebar and the list are left alone', async () => {
+  const harness = handoffHarness();
+  const workspaceNodes = new Map([['#sidebar', harness.entryRoot], ['#papers', harness.entryRoot]]);
+  harness.workspaceRoot.querySelector = selector => workspaceNodes.get(selector) || null;
+  await transitionEntryToWorkspace({entryRoot:harness.entryRoot, workspaceRoot:harness.workspaceRoot,
+    viewDocument:harness.viewDocument, prepareWorkspace() {}, hide() {}});
+  assert.equal(harness.names().includes('workspace'), false);
+  assert.deepEqual(harness.log.filter(entry => entry[0] === 'animate' && entry[1] === 'workspace'), []);
+});
+
+test('guidance modes press their action and lift on the same timeline', async () => {
+  const harness = handoffHarness();
+  harness.nodes.delete('.entry-submit');
+  harness.nodes.set('.entry-guidance-actions .btn', {animate(frames, options) {
+    harness.animated.push(['action', frames, options]); return {cancel() {}};
+  }});
+  await transitionEntryToWorkspace({entryRoot:harness.entryRoot, workspaceRoot:harness.workspaceRoot,
+    viewDocument:harness.viewDocument, prepareWorkspace() {}, hide() {}});
+  assert.deepEqual(harness.names().slice(0, 3), ['action', 'rule', 'surface'],
+    'the guidance page runs the same press, line and lift');
+  assert.equal(harness.byName('surface')[0][2].duration, 220);
+});
+
+test('a broken animation still cleans up inert state, the rule and the entry', async () => {
+  const harness = handoffHarness();
+  harness.entryRoot.animate = () => { throw new Error('animation aborted'); };
+  let hides = 0;
+  let prepares = 0;
+  try {
+    await transitionEntryToWorkspace({entryRoot:harness.entryRoot, workspaceRoot:harness.workspaceRoot,
+      viewDocument:harness.viewDocument,
+      prepareWorkspace() { prepares++; }, hide() { hides++; }});
+  } catch (error) { /* Rejections surface to the controller's error path. */ }
+  assert.equal(prepares, 1);
+  assert.equal(hides, 1);
+  assert.equal(harness.entryRoot.inert, false);
+  assert.equal(harness.workspaceRoot.inert, false);
+  assert.equal(harness.rule.removed, true, 'the drawn hairline never outlives the gesture');
+  assert.deepEqual(harness.log.filter(entry => entry[0].startsWith('class-remove')).map(entry => entry[2]),
+    ['entry-transitioning', 'entry-handoff']);
 });
 
 test('reduced motion switches directly without scheduling animations', async () => {
@@ -380,180 +451,6 @@ test('failed commit keeps the entry available, reports the error, and never comp
   assert.equal(root.inert, false);
   assert.equal(root.hidden, false);
   assert.equal(completed, false);
-});
-
-test('handoff keeps both regions inert through the clear and move beats', async () => {
-  const nodes = new Map();
-  const resolvers = [];
-  const workspaceAnimations = [];
-  const makePiece = (rect, onAnimate) => ({style:{}, getBoundingClientRect:() => rect,
-    animate() { onAnimate?.(); return {finished:new Promise(resolve => resolvers.push(resolve)), cancel() {}}; }});
-  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
-    querySelector(selector) { return nodes.get(selector) || null; }};
-  const workspaceRoot = {inert:false};
-  const viewDocument = {querySelector(selector) { return nodes.get(selector) || null; }};
-  for (const selector of ['.search-entry', '[data-shared="search-field"]', '.entry-submit', '#entryKeywordHint', '.entry-tags', '.entry-heading']) nodes.set(selector, makePiece());
-  for (const selector of ['.topbar .search', '#sidebar', '#papers']) nodes.set(selector, makePiece(undefined, () => workspaceAnimations.push(selector)));
-  let hidden = false;
-  let prepared = false;
-  const pending = transitionEntryToWorkspace({entryRoot, workspaceRoot, viewDocument,
-    prepareWorkspace() { prepared = true; },
-    hide() { hidden = true; assert.equal(prepared, true); }});
-  assert.equal(entryRoot.inert, true);
-  assert.equal(workspaceRoot.inert, true);
-  assert.equal(prepared, true, 'the rendered destination is prepared first');
-  assert.equal(hidden, false, 'the entry stays painted while its pieces leave');
-  assert.equal(resolvers.length, 3, 'only entry page pieces are scheduled before the shared trip');
-  for (const resolve of resolvers) resolve();
-  await new Promise(resolve => setTimeout(resolve, 520));
-  assert.equal(hidden, false, 'the opaque entry remains through the clear beat');
-  assert.equal(entryRoot.inert, true);
-  assert.equal(workspaceRoot.inert, true);
-  await pending;
-  assert.equal(hidden, true);
-  assert.equal(entryRoot.inert, false);
-  assert.equal(workspaceRoot.inert, false);
-  assert.deepEqual(workspaceAnimations, [], 'the workspace is revealed complete, without a second entrance');
-});
-
-test('handoff cuts straight to the finished workspace without a second entrance', async () => {
-  const nodes = new Map();
-  const calls = [];
-  const finishAnimations = [];
-  const makePiece = (name, selector) => {
-    const piece = {style:{}, getBoundingClientRect() { return {left:0, top:0, width:100, height:20}; },
-      animate(frames, options) {
-        calls.push([name, frames, options]);
-        return {finished:new Promise(resolve => finishAnimations.push(resolve)), cancel() {}};
-      }};
-    nodes.set(selector, piece);
-    return piece;
-  };
-  makePiece('entry-surface-animate', '.search-entry');
-  makePiece('entry-heading-animate', '.entry-heading');
-  makePiece('entry-hint-animate', '#entryKeywordHint');
-  makePiece('entry-submit-animate', '.entry-submit');
-  makePiece('entry-tags-animate', '.entry-tags');
-  makePiece('workspace-sidebar-animate', '#sidebar');
-  makePiece('workspace-papers-animate', '#papers');
-  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
-    querySelector(selector) { return nodes.get(selector) || null; },
-    animate() { return {finished:Promise.resolve(), cancel() {}}; }};
-  const workspaceRoot = {inert:false, hidden:true};
-  const pending = transitionEntryToWorkspace({entryRoot, workspaceRoot,
-    viewDocument:{querySelector(selector) { return nodes.get(selector) || null; }},
-    prepareWorkspace() { workspaceRoot.hidden = false; calls.push('prepare'); },
-    hide() { calls.push('hide'); }});
-  assert.equal(calls[0], 'prepare', 'the destination is prepared before any piece moves');
-  const scheduledBeforeCut = calls.filter(call => Array.isArray(call));
-  assert.deepEqual(scheduledBeforeCut.map(call => call[0]),
-    ['entry-heading-animate', 'entry-hint-animate', 'entry-tags-animate']);
-  assert.equal(calls.includes('hide'), false, 'workspace entrances never run behind the opaque entry');
-  for (const finish of finishAnimations) finish();
-  await new Promise(resolve => setTimeout(resolve, 1450));
-  assert.equal(calls.includes('hide'), true, 'the entry hides while the shared components still fly');
-  const workspaceCalls = calls.filter(call => Array.isArray(call) && call[0].startsWith('workspace'));
-  assert.deepEqual(workspaceCalls, [], 'the cut reveals the final page instead of re-loading it');
-  await pending;
-});
-
-test('a broken animation still cleans up inert state and hides the entry', async () => {
-  const nodes = new Map();
-  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
-    querySelector(selector) { return nodes.get(selector) || null; },
-    animate() { return {finished:Promise.reject(new Error('animation aborted')), cancel() {}}; }};
-  const workspaceRoot = {inert:false, classList:{add() {}, remove() {}}};
-  const piece = {style:{}, animate() { return {finished:Promise.resolve(), cancel() {}}; }};
-  nodes.set('.entry-keyword-row', piece);
-  nodes.set('.topbar .search', piece);
-  let hides = 0;
-  let prepares = 0;
-  try {
-    await transitionEntryToWorkspace({entryRoot, workspaceRoot,
-      viewDocument:{querySelector(selector) { return nodes.get(selector) || null; }},
-      prepareWorkspace() { prepares++; },
-      hide() { hides++; },
-    });
-  } catch (error) { /* Rejections surface to the controller's error path. */ }
-  assert.equal(prepares, 1);
-  assert.equal(hides, 1);
-  assert.equal(entryRoot.inert, false);
-  assert.equal(workspaceRoot.inert, false);
-});
-
-test('guidance modes animate their action button instead of hard-cutting', async () => {
-  const animated = [];
-  const piece = (name) => ({style:{}, animate() { animated.push(name); return {finished:Promise.resolve(), cancel() {}}; }});
-  const nodes = new Map([
-    ['.search-entry', piece('surface')],
-    ['.entry-heading', piece('heading')],
-    ['.entry-guidance-actions', piece('actions')],
-    ['.topbar .search', piece('ws-search')],
-    ['#sidebar', piece('ws-sidebar')],
-    ['#papers', piece('ws-papers')],
-  ]);
-  const entryRoot = {inert:false, classList:{add() {}, remove() {}},
-    querySelector(selector) { return nodes.get(selector) || null; }};
-  const workspaceRoot = {inert:false, classList:{add() {}, remove() {}}};
-  await transitionEntryToWorkspace({entryRoot, workspaceRoot,
-    viewDocument:{querySelector(selector) { return nodes.get(selector) || null; }},
-    prepareWorkspace() {},
-    hide() {},
-  });
-  assert.deepEqual(animated.slice(0, 2), ['heading', 'actions'], animated);
-});
-
-test('handoff choreographs the live entry pieces and reveals the finished workspace', async () => {
-  const pick = (left, top, width, height) => {
-    const element = {style:{}, getBoundingClientRect() { return {left, top, width, height}; },
-      animate(frames, options) { element.animateFrames = frames; element.animateOptions = options;
-        return {finished:Promise.resolve(), cancel() {}}; }};
-    return element;
-  };
-  const entrySurface = pick(240, 100, 800, 700);
-  const entrySearch = pick(240, 300, 716, 44);
-  const entrySubmit = pick(964, 300, 84, 44);
-  const entryTags = pick(240, 400, 800, 180);
-  const entryHeading = pick(240, 140, 660, 100);
-  const entryRoot = {
-    style:{},
-    querySelector(selector) { return ({'.search-entry':entrySurface, '[data-shared="search-field"]':entrySearch,
-      '.entry-submit':entrySubmit, '.entry-tags':entryTags, '.entry-heading':entryHeading})[selector] || null; },
-    inert:false,
-    classList:{add() {}, remove() {}},
-    animate() { return {finished:Promise.resolve(), cancel() {}}; },
-  };
-  const workspaceSearch = pick(272, 13, 560, 38);
-  const workspaceTags = pick(0, 64, 258, 656);
-  const workspacePapers = pick(258, 135, 1022, 585);
-  const workspaceRoot = {inert:false, classList:{add() {}, remove() {}}};
-  const viewDocument = {
-    querySelector(selector) { return ({'.topbar .search':workspaceSearch, '#sidebar':workspaceTags, '#papers':workspacePapers})[selector] || null; },
-    matchMedia:() => ({matches:false}),
-  };
-  let hides = 0;
-  let prepares = 0;
-  await transitionEntryToWorkspace({entryRoot, workspaceRoot, viewDocument,
-    prepareWorkspace() { prepares++; },
-    hide() { hides++; },
-  });
-  assert.equal(prepares, 1, 'the rendered workspace is prepared before the animation');
-  assert.equal(hides, 1);
-  // The field and its submit stay in the topbar; only the page copy and the
-  // tag grid leave before the in-place handoff.
-  assert.equal(entrySearch.animateFrames, undefined);
-  assert.equal(entrySubmit.animateFrames, undefined);
-  // The heading and hint clear first, so the flying field never crosses
-  // readable text; the tag area slides left while fading.
-  assert.equal(entryHeading.animateOptions.duration, 420);
-  assert.equal(entryHeading.animateFrames[0].opacity, 1);
-  assert.equal(entryHeading.animateFrames.at(-1).opacity, 0);
-  assert.equal(entryTags.animateOptions.delay, 420);
-  assert.equal(entryTags.animateFrames.at(-1).transform, 'translateX(-96px)');
-  // The workspace is already complete underneath: the cut must not restart the
-  // sidebar or the list with an entrance animation.
-  assert.equal(workspaceTags.animateFrames, undefined, 'the sidebar is not re-animated');
-  assert.equal(workspacePapers.animateFrames, undefined, 'the list is not re-loaded');
 });
 
 test('DOM submit and Enter events during one handoff commit only once and unlock once', async t => {

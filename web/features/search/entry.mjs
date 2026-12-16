@@ -4,10 +4,6 @@ import {createEntryState, resolveInitialDestination, validTagIds} from './entry-
 import {renderSearchField} from '../../ui/search-field.mjs';
 import {renderGroupCard} from '../../ui/group-card.mjs';
 import {renderTagChip} from '../../ui/tag-chip.mjs';
-import {
-  startSharedTransition, finishSharedTransition, captureSharedRects, pairGroupTransitions, pairTagTransitions,
-  GROUP_CARD_SELECTOR, TAG_SELECTOR, TAG_CHIP_SELECTOR,
-} from '../../ui/shared-transition.mjs';
 
 const MODE_COPY = {
   incompatible:{eyebrow:'版本不匹配', title:'本地服务版本与页面不匹配', description:'请重启 Colophon 或刷新页面后重试。'},
@@ -40,206 +36,197 @@ export function filterEntryTags(groups, query) {
     .filter(group => group.tags.length);
 }
 
-// The handoff is choreographed on the live DOM rather than on View Transition
-// snapshots: snapshots put the whole entry and the whole workspace on screen at
-// the same time, which double-exposes text and blurs the motion. Only a
-// display-only field and GroupCard shells cross views; the real forms and cards
-// keep their identities.
+// The handoff is one continuous printed-page gesture, choreographed on the live
+// DOM. Nothing is cloned and nothing travels between the two layouts, so the
+// hero field (716x44 in the page) and the bar field (560x38 in the masthead)
+// never share a frame and no width is ever interpolated. Both regions stay inert
+// until the motion settles.
 function transitionPieces(entryRoot, viewDocument) {
   const find = (root, selector) => {
     try { return root?.querySelector?.(selector) || null; } catch (error) { return null; }
   };
   return {
-    entrySurface:find(entryRoot, '.search-entry'),
-    entrySearch:find(entryRoot, '[data-shared="search-field"]'),
-    entrySubmit:find(entryRoot, '.entry-submit'),
-    entryHint:find(entryRoot, '#entryKeywordHint'),
-    entryTags:find(entryRoot, '.entry-tags'),
-    entryTray:find(entryRoot, '#entryTray'),
-    entryHeading:find(entryRoot, '.entry-heading'),
-    entryActions:find(entryRoot, '.entry-guidance-actions'),
-    workspaceSearch:find(viewDocument, '.topbar .search'),
-    workspaceSlot:find(viewDocument, '#workspaceSearchSlot'),
+    surface:find(entryRoot, '.search-entry'),
+    submit:find(entryRoot, '.entry-submit') || find(entryRoot, '.entry-guidance-actions .btn'),
+    topbar:find(viewDocument, '.topbar'),
+    topacts:find(viewDocument, '.topbar .topacts'),
+    slot:find(viewDocument, '#workspaceSearchSlot'),
   };
 }
 
 function runPiece(animations, element, frames, options) {
   if (typeof element?.animate !== 'function') return null;
-  const animation = element.animate(frames, options);
-  animations.push(animation);
-  return animation;
+  try {
+    const animation = element.animate(frames, options);
+    animations.push(animation);
+    return animation;
+  } catch (error) {
+    // Animation APIs can be unavailable in embedded browsers. The page swap is
+    // still valid without motion, so let the remaining pieces finish normally.
+    return null;
+  }
 }
 
-// Two beats, no page swap.
+function heightOf(element) {
+  const rect = element?.getBoundingClientRect?.();
+  return rect && Number.isFinite(rect.height) ? rect.height : 0;
+}
+
+// The hairline is the only mark that lives on both pages. It is drawn along the
+// masthead rule while the entry still holds, survives the cut, and recedes once
+// the workspace has taken over.
+function documentRule(viewDocument, topbar) {
+  if (!topbar?.appendChild || typeof viewDocument?.createElement !== 'function') return null;
+  const rule = viewDocument.createElement('span');
+  rule.className = 'entry-handoff-rule';
+  rule.setAttribute('aria-hidden', 'true');
+  topbar.appendChild(rule);
+  return rule;
+}
+
+// Four beats, one easing family, no page swap:
 //
-//   clear   The heading and hint leave first. Shared elements stay in place
-//           until readable text is gone, so their flight never crosses it.
-//   morph   The keyword field hands over in the topbar slot without moving;
-//           group cards and selected tags lift into the overlay and travel
-//           toward their workspace positions. The tag grid leaves on a short
-//           exit, then the empty paper sheet fades out; the workspace was
-//           rendered underneath before the motion started, so it is revealed
-//           around the moving components instead of being swapped in after
-//           they land.
-//
-// The entry is removed while the overlay still carries the components, never
-// after its cleanup. This keeps one continuous scene: the workspace surrounds
-// the motion, and no source field or entry layout can flash back at the cut.
-const CLEAR_MS = 420;
-const CONTENT_EXIT_MS = 200;
-const REVEAL_MS = 260;
-const SHARED_MS = 900;
-const SHARED_EASING = 'cubic-bezier(.45,0,.55,1)';
+//   press    The action that was clicked takes a short damped press, so the
+//            click answers before anything else moves.
+//   draw     A single vermilion hairline is drawn along the masthead rule, left
+//            to right. It is the cross-page gesture.
+//   lift     The entry copy rises a few pixels and fades while the sheet still
+//            holds, so no entry text cross-dissolves with the list behind it.
+//   dissolve The bare sheet fades onto the workspace, which was rendered
+//            underneath before the motion started and stays exactly still. Only
+//            the masthead catches up: the action cluster cross-fades through
+//            the cut and the field fades into the slot it now owns.
+const PRESS_MS = 170;
+const RULE_DELAY = 40;
+const RULE_MS = 340;
+const RULE_FADE_MS = 220;
+const CONTENT_DELAY = 60;
+const CONTENT_MS = 220;
+const ACTIONS_DELAY = 90;
+const ACTIONS_MS = 120;
+const PAGE_DELAY = 230;
+const PAGE_MS = 230;
+const CUT_AT = PAGE_DELAY + PAGE_MS;
+const SETTLE_MS = 300;
+const REVEAL_DELAY = 30;
+const REVEAL_MS = 240;
+const PRESS_EASING = 'cubic-bezier(.3,.9,.3,1)';
 const EXIT_EASING = 'cubic-bezier(.4,0,.2,1)';
+const RULE_EASING = 'cubic-bezier(.24,.6,.2,1)';
+const ENTER_EASING = 'cubic-bezier(.2,.7,.3,1)';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function exitChoreography(pieces, secondaryMs = SHARED_MS) {
-  const animations = [];
-  // Clear readable copy before any shared component starts moving.
-  runPiece(animations, pieces.entryHeading, [
-    {opacity:1, transform:'translateY(0)'},
-    {opacity:0, transform:'translateY(-14px)'},
-  ], {duration:CLEAR_MS, easing:'ease-out', fill:'both'});
-  runPiece(animations, pieces.entryHint, [{opacity:1}, {opacity:0}],
-    {duration:CLEAR_MS, easing:'ease-out', fill:'both'});
-  // Unpaired tags and the submit action leave while the shared elements travel.
-  runPiece(animations, pieces.entryTags, [
-    {opacity:1, transform:'translateX(0)'},
-    {opacity:0, transform:'translateX(-96px)'},
-  ], {duration:secondaryMs, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
-  // Guidance modes (import / organize) have buttons instead of a form; they
-  // leave to the left on the same timeline so no mode hard-cuts.
-  runPiece(animations, pieces.entryActions, [
-    {opacity:1, transform:'translateX(0)'},
-    {opacity:0, transform:'translateX(-96px)'},
-  ], {duration:secondaryMs, delay:CLEAR_MS, easing:EXIT_EASING, fill:'both'});
-  // The keyword field and its submit action stay in the topbar while the page
-  // copy clears; the field is handed over in place, so the submit is not slid
-  // out with the page content.
-  return animations;
+// A narrow masthead gives the entry one row and the workspace two, so the bar is
+// 46px shorter on the page being left. It grows into its final height across the
+// cut — the field lands in space that was already opening for it — instead of
+// jumping once the page has swapped.
+function settleMasthead(animations, pieces, {barFrom, appFrom, app}) {
+  const barTo = heightOf(pieces.topbar);
+  if (!barFrom || !barTo || Math.abs(barTo - barFrom) < 1) return;
+  runPiece(animations, pieces.topbar, [{height:barFrom + 'px'}, {height:barTo + 'px'}],
+    {duration:SETTLE_MS, easing:ENTER_EASING, fill:'none'});
+  const appTo = heightOf(app);
+  if (!appFrom || !appTo) return;
+  runPiece(animations, app, [{height:appFrom + 'px'}, {height:appTo + 'px'}],
+    {duration:SETTLE_MS, easing:ENTER_EASING, fill:'none'});
 }
 
-// The destination is rendered underneath before the motion. The entry leaves
-// while the overlay still carries the shared components, so one continuous
-// scene remains and no entry layout can flash back. Until the motion settles
-// both regions stay inert so a repeated submit or a stray focus cannot land in
-// a half-moved page.
+// The destination is rendered underneath before the motion and stays still while
+// the sheet above it dissolves. Until the gesture settles both regions stay inert
+// so a repeated submit or a stray focus cannot land in a half-finished page.
 export async function transitionEntryToWorkspace({entryRoot, workspaceRoot, hide, viewDocument = {},
   prepareWorkspace, reducedMotion = false} = {}) {
   entryRoot.inert = workspaceRoot.inert = true;
   entryRoot.classList?.add('entry-transitioning');
-  workspaceRoot?.classList?.add('entry-transition-target');
+  workspaceRoot?.classList?.add('entry-handoff');
   const pieces = transitionPieces(entryRoot, viewDocument);
-  const topbarRoot = viewDocument.querySelector?.('.topbar');
-  const hasSharedField = Boolean(pieces.entrySearch && pieces.workspaceSearch);
-  let fieldHandoff = null;
-  let groupTransition = [];
-  let tagTransition = [];
-  let animations = [];
-  let switched = false;
+  const animations = [];
   let prepared = false;
-  // Group identities and geometry must come from the painted entry before the
-  // workspace's synchronous render replaces the destination. Reduced motion does
-  // not need measurements and must not touch the hidden workspace.
-  const sourceGroups = reducedMotion ? [] : captureSharedRects(entryRoot, GROUP_CARD_SELECTOR);
-  // Capture only the tray's visible chips. TagOptions elsewhere on the entry
-  // share the same stable IDs but are not selected-tag transition sources.
-  const sourceTags = reducedMotion || !pieces.entryTray ? [] : captureSharedRects(pieces.entryTray, TAG_CHIP_SELECTOR);
-  const showWorkspace = () => {
+  let switched = false;
+  const prepare = () => {
     if (prepared) return;
     prepared = true;
     prepareWorkspace?.();
-    if (sourceGroups.length) {
-      groupTransition = pairGroupTransitions(sourceGroups,
-        captureSharedRects(workspaceRoot, GROUP_CARD_SELECTOR), {extraIds:[UNFILED]});
-    }
-    if (sourceTags.length) {
-      tagTransition = pairTagTransitions(sourceTags, captureSharedRects(workspaceRoot, TAG_SELECTOR));
-    }
   };
   const finish = () => {
     if (switched) return;
     switched = true;
-    showWorkspace();
+    prepare();
     hide();
   };
+  const rule = documentRule(viewDocument, pieces.topbar);
   try {
-    // The guard uses the surface, which exists in every entry mode. A guard on
-    // the search row alone would hard-cut the import / organize guidance pages.
-    if (typeof pieces.entrySurface?.animate !== 'function') {
+    // The guard uses the surface, which exists in every entry mode; a guard on
+    // the submit action alone would hard-cut the import / organize pages.
+    if (typeof pieces.surface?.animate !== 'function') {
       finish();
-      return {groupTransition, tagTransition};
+      return {groupTransition:[], tagTransition:[]};
     }
-    // Reduced motion is a direct handoff. The destination is already rendered;
+    // Reduced motion is a direct swap. The destination is already rendered, so
     // remove the entry and restore interactivity before the caller moves focus.
     if (reducedMotion) {
       finish();
-      return {groupTransition, tagTransition};
+      return {groupTransition:[], tagTransition:[]};
     }
-    // Beat 1: readable entry copy clears while the sheet stays fully opaque.
-    // The workspace is already rendered underneath, but it must not show
-    // through while the title and hint are still readable.
-    showWorkspace();
-    const exit = exitChoreography(pieces, hasSharedField ? CONTENT_EXIT_MS : SHARED_MS);
-    animations = exit;
-    await wait(CLEAR_MS);
+    prepare();
+    // Measured before the cut: a narrow masthead is one row shorter here than it
+    // is on the workspace, and the bar is grown into its final height afterwards.
+    const barFrom = heightOf(pieces.topbar);
+    const appFrom = heightOf(workspaceRoot);
 
-    // Beat 2: the shared components lift into the overlay and start moving.
-    // The tag grid exits on a short timeline while the flight is under way;
-    // once it is gone, the paper sheet fades and reveals the workspace
-    // already rendered underneath, instead of swapping pages after landing.
-    if (hasSharedField) {
-      // The workspace field stays hidden through the clear beat. Make it
-      // measurable only now, immediately before the layer hides both real
-      // fields and animates the entry field into the workspace topbar.
-      topbarRoot?.classList?.add('entry-transition-target');
-      // The submit action is not part of the field shell; it must not float
-      // over the in-place clone while the field hands over.
-      pieces.entrySubmit?.style?.setProperty?.('visibility', 'hidden', 'important');
-      // Both real fields are hidden by the layer until its clone lands. The
-      // result title, not the transient input, receives focus afterwards.
-      // The entry field starts in the combined search panel; the destination
-      // field remains in its stable topbar slot.
-      fieldHandoff = startSharedTransition({sourceRoot:entryRoot,
-        targetRoot:pieces.workspaceSlot || topbarRoot || workspaceRoot,
-        duration:SHARED_MS, easing:SHARED_EASING, reducedMotion:false, focusTarget:null,
-        groupPairs:groupTransition, tagPairs:tagTransition});
-      // Leave only the paper sheet before revealing the workspace: the tag grid
-      // finishes its quick exit first, so the list never cross-fades with entry
-      // content.
-      await wait(CONTENT_EXIT_MS);
-      runPiece(animations, entryRoot, [{opacity:1}, {opacity:0}],
-        {duration:REVEAL_MS, easing:'ease-out', fill:'both'});
-      await wait(REVEAL_MS);
-      // Cut now, not at landing: the overlay's completion will restore the real
-      // target field afterwards, and a still-mounted entry would flash its own
-      // field for a frame before disappearing.
-      finish();
-      for (const animation of animations) animation.cancel();
-      animations = [];
-      await Promise.all([
-        wait(Math.max(0, SHARED_MS - CONTENT_EXIT_MS - REVEAL_MS)),
-        fieldHandoff,
-      ]);
-    } else {
-      // Guidance modes have no shared field to carry the reveal; their action
-      // keeps leaving on the exit timeline and the entry cuts once it is done.
-      await wait(SHARED_MS);
-      finish();
-      for (const animation of animations) animation.cancel();
-      animations = [];
-    }
+    // Beat 1: the clicked action takes the press, so the click is answered
+    // before the page starts to move.
+    runPiece(animations, pieces.submit, [
+      {transform:'scale(1)'}, {transform:'scale(.955)'}, {transform:'scale(1)'},
+    ], {duration:PRESS_MS, easing:PRESS_EASING, fill:'none'});
+    // Beat 2: the hairline is drawn along the masthead rule.
+    const draw = runPiece(animations, rule, [
+      {transform:'scaleX(0)'}, {transform:'scaleX(1)'},
+    ], {duration:RULE_MS, delay:RULE_DELAY, easing:RULE_EASING, fill:'both'});
+    // Beat 3: the readable copy lifts and fades, so no entry text ever
+    // cross-dissolves with the list behind it.
+    runPiece(animations, pieces.surface, [
+      {opacity:1, transform:'translateY(0)'},
+      {opacity:0, transform:'translateY(-10px)'},
+    ], {duration:CONTENT_MS, delay:CONTENT_DELAY, easing:EXIT_EASING, fill:'both'});
+    // The masthead action cluster swaps between pages (browse out, export in);
+    // it fades through the cut instead of blinking.
+    const actionsOut = runPiece(animations, pieces.topacts, [{opacity:1}, {opacity:0}],
+      {duration:ACTIONS_MS, delay:ACTIONS_DELAY, easing:'ease-out', fill:'both'});
+    // Beat 4: only the bare sheet is left, so the paper itself dissolves onto the
+    // workspace already rendered underneath.
+    runPiece(animations, entryRoot, [{opacity:1}, {opacity:0}],
+      {duration:PAGE_MS, delay:PAGE_DELAY, easing:'ease-in', fill:'both'});
+
+    await wait(CUT_AT);
+    // The cut lands on the frame the sheet is gone. The workspace is complete
+    // underneath, so it is revealed rather than entered:
+    finish();
+    draw?.cancel?.();
+    actionsOut?.cancel?.();
+    settleMasthead(animations, pieces, {barFrom, appFrom, app:workspaceRoot});
+    // Only the masthead catches up: the cluster and the field fade in where they
+    // belong, and the hairline recedes on top of the page it led to.
+    runPiece(animations, pieces.topacts, [{opacity:0}, {opacity:1}],
+      {duration:REVEAL_MS, delay:REVEAL_DELAY, easing:ENTER_EASING, fill:'both'});
+    runPiece(animations, pieces.slot, [{opacity:0}, {opacity:1}],
+      {duration:REVEAL_MS, delay:REVEAL_DELAY, easing:ENTER_EASING, fill:'both'});
+    runPiece(animations, rule, [{opacity:1}, {opacity:0}],
+      {duration:RULE_FADE_MS, easing:'ease-out', fill:'both'});
+    await wait(REVEAL_DELAY + REVEAL_MS);
   } finally {
-    await finishSharedTransition();
-    for (const animation of animations) animation.cancel();
-    pieces.entrySubmit?.style?.removeProperty?.('visibility');
+    // A gesture that could not finish still has to land: the workspace is whole
+    // underneath, so the handoff completes and the entry is removed rather than
+    // left inert on screen.
+    finish();
+    for (const animation of animations) animation?.cancel?.();
+    rule?.remove?.();
     entryRoot.classList?.remove('entry-transitioning');
-    workspaceRoot?.classList?.remove('entry-transition-target');
-    topbarRoot?.classList?.remove('entry-transition-target');
+    workspaceRoot?.classList?.remove('entry-handoff');
     entryRoot.inert = workspaceRoot.inert = false;
   }
-  return {groupTransition, tagTransition};
+  return {groupTransition:[], tagTransition:[]};
 }
 
 export function createSearchEntry({root, library, escapeHTML:esc, hooks = {}}) {

@@ -33,6 +33,15 @@ def open_entry(page, path='/'):
     expect(page.locator('#app')).to_be_hidden()
 
 
+def assert_completed_handoff(page):
+    expect(page.locator('#resultsTitle')).to_be_focused()
+    expect(page.locator('#searchEntry')).to_be_hidden()
+    expect(page.locator('#app')).to_be_visible()
+    expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
+    expect(page.locator('.entry-handoff-rule')).to_have_count(0)
+    assert page.evaluate("document.querySelector('#app').inert") is False
+
+
 def submit_entry(page, keyword='', tags=(), exclude_tags=()):
     if keyword:
         page.locator('#entryKeyword').fill(keyword)
@@ -45,6 +54,154 @@ def submit_entry(page, keyword='', tags=(), exclude_tags=()):
     expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#app')).to_be_visible()
+
+
+def observe_handoff(page, selector='.entry-submit'):
+    page.evaluate('''() => {
+      window.handoffSamples = [];
+      window.handoffAnimations = [];
+      const started = performance.now();
+      const rect = element => {
+        if (!element) return null;
+        const box = element.getBoundingClientRect();
+        return {x:box.x, y:box.y, width:box.width, height:box.height};
+      };
+      const opacity = element => element ? parseFloat(getComputedStyle(element).opacity) : 0;
+      const describeTarget = element => element.id ? `#${element.id}` :
+        `${element.tagName.toLowerCase()}${typeof element.className === 'string' && element.className.trim()
+          ? '.' + element.className.trim().split(/\s+/).join('.') : ''}`;
+      const staticWorkspace = () => {
+        const app = document.querySelector('#app');
+        if (app.hidden) return {animations:[], elements:[]};
+        const roots = ['#sidebar', '#papers', '#papers .paper', '#filterzone'];
+        const elements = roots.flatMap(selector => [...app.querySelectorAll(selector)]).map(element => {
+          const style = getComputedStyle(element);
+          return {target:describeTarget(element), display:style.display, opacity:+style.opacity,
+            transform:style.transform, rect:rect(element)};
+        });
+        const animations = document.getAnimations().flatMap(animation => {
+          const target = animation.effect?.target;
+          if (!target?.closest?.('#sidebar, #papers, #filterzone')) return [];
+          return [{target:describeTarget(target), name:animation.animationName || '',
+            property:animation.transitionProperty || '', playState:animation.playState}];
+        });
+        return {animations, elements};
+      };
+      const sample = () => {
+        const entry = document.querySelector('#searchEntry');
+        const surface = entry.querySelector('.search-entry');
+        const app = document.querySelector('#app');
+        const topbar = document.querySelector('.topbar');
+        const slot = document.querySelector('#workspaceSearchSlot');
+        const source = entry.querySelector('.entry-keyword-row .search-field');
+        const target = slot.querySelector('.search-field');
+        const slotStyle = getComputedStyle(slot);
+        window.handoffSamples.push({
+          time:performance.now() - started,
+          entryHidden:entry.hidden,
+          entryOpacity:opacity(entry),
+          surfaceOpacity:opacity(surface),
+          sourceOpacity:entry.hidden ? 0 : opacity(entry) * opacity(surface),
+          targetOpacity:!app.hidden && slotStyle.visibility === 'visible' ? opacity(slot) : 0,
+          source:rect(source),
+          target:rect(target),
+          barHeight:rect(topbar)?.height,
+          appTop:rect(app)?.y,
+          workspace:staticWorkspace(),
+        });
+        if (performance.now() - started < 1550) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+      const nativeAnimate = Element.prototype.animate;
+      Element.prototype.animate = function(frames, options) {
+        const className = typeof this.className === 'string' ? this.className : this.className?.baseVal || '';
+        window.handoffAnimations.push({
+          target:this.id ? `#${this.id}` : className,
+          frames,
+          options,
+          entryInert:document.querySelector('#searchEntry').inert,
+          appInert:document.querySelector('#app').inert,
+        });
+        return nativeAnimate.call(this, frames, options);
+      };
+    }''')
+    page.locator(selector).click()
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
+    page.wait_for_timeout(350)
+    return page.evaluate('''() => ({samples:window.handoffSamples, animations:window.handoffAnimations})''')
+
+
+def assert_handoff_motion(result, width):
+    samples = result['samples']
+    animations = result['animations']
+    assert len(samples) >= 20, len(samples)
+    assert animations, animations
+    targets = [animation['target'] for animation in animations]
+    assert all(animation['entryInert'] and animation['appInert'] for animation in animations), animations
+    assert any('entry-submit' in target for target in targets), targets
+    assert any('entry-handoff-rule' in target for target in targets), targets
+    assert any('search-entry' in target for target in targets), targets
+    assert '#searchEntry' in targets, targets
+    assert any('#workspaceSearchSlot' in target for target in targets), targets
+    forbidden = ('search-field', 'group-card', 'tag-chip', 'sidebar', 'paper')
+    assert not any(any(token in target for token in forbidden) for target in targets), targets
+
+    action_out = next(animation for animation in animations
+                      if 'topacts' in animation['target'] and animation['frames'][0].get('opacity') == 1)
+    action_in = next(animation for animation in animations
+                     if 'topacts' in animation['target'] and animation['frames'][0].get('opacity') == 0)
+    field_in = next(animation for animation in animations
+                    if animation['target'] == '#workspaceSearchSlot')
+    assert action_out['options']['duration'] == 120 and action_out['options']['delay'] == 90, action_out
+    assert action_in['options']['duration'] == 240 and action_in['options']['delay'] == 30, action_in
+    assert field_in['options']['duration'] == 240 and field_in['options']['delay'] == 30, field_in
+
+    press = next(animation for animation in animations if 'entry-submit' in animation['target'])
+    assert press['options']['duration'] == 170, press
+    assert [frame.get('transform') for frame in press['frames']] == ['scale(1)', 'scale(.955)', 'scale(1)'], press
+    surface = next(animation for animation in animations if 'search-entry' in animation['target'])
+    assert surface['options']['duration'] == 220 and surface['options']['delay'] == 60, surface
+    assert surface['frames'][-1]['transform'] == 'translateY(-10px)', surface
+    sheet = next(animation for animation in animations if animation['target'] == '#searchEntry')
+    assert sheet['options']['delay'] + sheet['options']['duration'] == 460, sheet
+    assert sheet['frames'] == [{'opacity': 1}, {'opacity': 0}], sheet
+
+    assert not [sample for sample in samples
+                if sample['sourceOpacity'] > .03 and sample['targetOpacity'] > .03], samples
+    source_rects = [sample['source'] for sample in samples if sample['sourceOpacity'] > .1 and sample['source']]
+    if source_rects:
+        for key in ('x', 'width'):
+            assert max(rect[key] for rect in source_rects) - min(rect[key] for rect in source_rects) < 1.5, source_rects
+        assert max(rect['y'] for rect in source_rects) - min(rect['y'] for rect in source_rects) <= 12, source_rects
+    target_rects = [sample['target'] for sample in samples if sample['targetOpacity'] > .1 and sample['target']]
+    assert target_rects, samples
+    for key in ('x', 'y', 'width', 'height'):
+        assert max(rect[key] for rect in target_rects) - min(rect[key] for rect in target_rects) < 1.5, target_rects
+
+    cut = [sample for sample in samples if sample['entryHidden']]
+    assert cut, samples
+    workspace_samples = [sample['workspace'] for sample in samples if not sample['entryHidden']]
+    assert workspace_samples, samples
+    assert not [animation for state in workspace_samples for animation in state['animations']], workspace_samples
+    for state in workspace_samples:
+        for element in state['elements']:
+            if element['display'] == 'none':
+                continue
+            assert element['opacity'] == 1 and element['transform'] == 'none', element
+    if width <= 620:
+        heights = [sample['barHeight'] for sample in cut]
+        tops = [sample['appTop'] for sample in cut]
+        assert heights[0] < 65 and heights[-1] >= 100, heights
+        assert all(after >= before - 1 for before, after in zip(heights, heights[1:])), heights
+        assert all(abs(after - before) <= 16 for before, after in zip(heights, heights[1:])), heights
+        assert max(abs(top - height) for top, height in zip(tops, heights)) <= 2, (tops, heights)
+        assert any(animation['target'] == 'topbar' and animation['options']['duration'] == 300
+                   for animation in animations), animations
+        assert any(animation['target'] == '#app' and animation['options']['duration'] == 300
+                   for animation in animations), animations
+    else:
+        assert max(sample['barHeight'] for sample in cut) - min(sample['barHeight'] for sample in cut) < 1.5, cut
+        assert not any(animation['target'] in ('topbar', '#app') for animation in animations), animations
 
 
 def seed(page, files, suffix=''):
@@ -217,11 +374,11 @@ def check_search_ui(page):
     expect(card).to_have_attribute('data-shared', 'tag-group')
     expect(card).to_have_attribute('data-variant', 'wide')
     expect(card).to_have_attribute('data-count-mode', 'absolute')
-    # The topic card keeps the group colour on its marker and a neutral border.
+    # The topic card keeps its accent on the marker and uses a square hairline.
     expect(card).to_have_css('border-top-style', 'solid')
-    expect(card).to_have_css('border-top-color', 'rgb(232, 229, 220)')
+    expect(card).to_have_css('border-top-color', 'rgb(206, 197, 177)')
     expect(card).to_have_css('--gc', '#336699')
-    expect(card).to_have_css('border-radius', '10px')
+    expect(card).to_have_css('border-radius', '0px')
     group_id = card.get_attribute('data-shared-id')
     assert group_id
     expect(page.locator('#entryTagResults .entry-tag-group')).to_have_count(0)
@@ -236,7 +393,7 @@ def check_search_ui(page):
     expect(shared.locator('.tag-count')).to_have_text('3')
     expect(shared).to_have_attribute('data-shared', 'tag')
     expect(shared).to_have_attribute('data-shared-id', shared_id)
-    expect(shared).to_have_css('height', '29px')
+    expect(shared).to_have_css('height', '30px')
     exclude = page.locator(
         f'.group-card-options .tag-controls:has([data-id="{shared_id}"]) [data-act="entry-exclude-tag"]')
     expect(exclude).to_have_css('height', '24px')
@@ -443,7 +600,7 @@ def check_submissions(browser, base_url):
             for selected_id in selected_ids:
                 workspace_option = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{selected_id}"]')
                 expect(workspace_option).to_have_attribute('data-shared-id', selected_id)
-                expect(workspace_option).to_have_css('height', '30px')
+                expect(workspace_option).to_have_css('height', '28px')
             if selected_ids:
                 first_id = selected_ids[0]
                 toggle = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{first_id}"]')
@@ -478,32 +635,9 @@ def check_selected_tag_handoff(page, controller):
     page.locator(f'[data-act="entry-tag"][data-id="{included_id}"]').click()
     page.locator(f'[data-act="entry-exclude-tag"][data-id="{excluded_id}"]').click()
     expect(page.locator('#entryTray .tag-chip')).to_have_count(2)
-    page.evaluate('''() => {
-      window.tagSamples = [];
-      const original = Element.prototype.animate;
-      Element.prototype.animate = function(...args) {
-        const animation = original.apply(this, args);
-        if (this.hasAttribute('data-shared-tag-clone')) window.tagSamples.push({
-          id:this.dataset.sharedTagClone,
-          selection:this.dataset.selection,
-          duration:args[1].duration,
-          controls:this.querySelectorAll('button,input,select,textarea,a,[id],[tabindex],[data-act]').length,
-          sourceText:this.querySelector('.shared-tag-source-content').textContent,
-          targetText:this.querySelector('.shared-tag-target-content').textContent,
-          sourceVisibility:getComputedStyle(document.querySelector(`#entryTray [data-shared-id="${this.dataset.sharedTagClone}"]`)).visibility,
-          targetVisibility:getComputedStyle(document.querySelector(`#filterzone [data-shared-id="${this.dataset.sharedTagClone}"]`)).visibility,
-        });
-        return animation;
-      };
-    }''')
-    page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
-    samples = page.evaluate('window.tagSamples')
-    assert [sample['id'] for sample in samples] == [included_id, excluded_id], samples
-    assert [sample['selection'] for sample in samples] == ['include', 'exclude'], samples
-    assert all(sample['duration'] == 900 and sample['controls'] == 0 for sample in samples), samples
-    assert all(sample['sourceVisibility'] == sample['targetVisibility'] == 'hidden' for sample in samples), samples
-    assert samples[1]['sourceText'].startswith('− Beta') and samples[1]['targetText'].startswith('Beta'), samples
+    samples = observe_handoff(page)
+    assert_handoff_motion(samples, page.viewport_size['width'])
+    assert_completed_handoff(page)
     card = page.locator('#filterzone .group-card').filter(has=page.locator(f'[data-shared-id="{included_id}"]'))
     expect(card).to_have_attribute('data-expanded', 'true')
     included = page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{included_id}"]')
@@ -511,9 +645,8 @@ def check_selected_tag_handoff(page, controller):
     expect(included).to_have_attribute('data-selection', 'include')
     expect(excluded).to_have_attribute('data-selection', 'exclude')
     expect(page.locator(f'#filterzone [data-act="tag-exclude"][data-id="{excluded_id}"]')).to_have_attribute('aria-pressed', 'true')
-    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
     assert page.evaluate("document.querySelector('#app').inert") is False
-    print('Entry: selected include/exclude tags relocate into an expanded workspace group')
+    print('Entry: selected include/exclude tags remain applied across the static workspace reveal')
 
 
 def check_many_groups_handoff_geometry(page, controller):
@@ -528,96 +661,15 @@ def check_many_groups_handoff_geometry(page, controller):
     selected_group = next(group['id'] for group in tree['groups'] if group['name'] == 'Many group 6')
     for selected_id in selected:
         page.locator(f'[data-act="entry-tag"][data-id="{selected_id}"]').click()
-    source = page.evaluate('''async () => {
-        const transition = await import('/static/ui/shared-transition.mjs');
-        const visible = (root, selector) => transition.captureSharedRects(root, selector)
-            .filter(item => item.visible).map(item => item.id);
-        return {
-            groups:visible(document.querySelector('#searchEntry'), transition.GROUP_CARD_SELECTOR),
-            tags:visible(document.querySelector('#entryTray'), transition.TAG_CHIP_SELECTOR),
-            groupLimit:transition.MAX_REGULAR_GROUP_TRANSITIONS,
-        };
-    }''')
-    geometry = page.evaluate('''async () => {
-        document.querySelector('.entry-submit').click();
-        await new Promise(resolve => {
-          const waitForLayer = () => document.querySelector('[data-shared-transition-layer]')
-            ? resolve() : requestAnimationFrame(waitForLayer);
-          requestAnimationFrame(waitForLayer);
-        });
-        const layer = document.querySelector('[data-shared-transition-layer]');
-        for (const animation of layer.getAnimations({subtree:true})) {
-            animation.pause();
-            animation.currentTime = animation.effect.getTiming().duration;
-        }
-        const box = element => {
-            const rect = element.getBoundingClientRect();
-            return {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
-        };
-        // The workspace stays static after the cut; account for any transform
-        // only if one is present, and compare against the final layout position.
-        const targetBox = element => {
-            const result = box(element);
-            const matrix = new DOMMatrix(getComputedStyle(document.querySelector('#sidebar')).transform);
-            result.x -= matrix.m41;
-            return result;
-        };
-        const groups = [...layer.querySelectorAll('[data-shared-group-clone]')].map(clone => {
-            const id = clone.dataset.sharedGroupClone;
-            const target = document.querySelector(`#filterzone [data-shared="tag-group"][data-shared-id="${CSS.escape(id)}"]`);
-            const content = layer.querySelector(`[data-shared-group-content="${CSS.escape(id)}"]`);
-            return {id, shell:box(clone), target:targetBox(target),
-                header:box(content.querySelector('.group-card-header')),
-                targetHeader:targetBox(target.querySelector('.group-card-header')),
-                contentVisibility:[...content.querySelectorAll('*')].map(element => ({
-                    id:element.dataset.sharedId || null, visibility:getComputedStyle(element).visibility})),
-                hiddenCopies:[...content.querySelectorAll('[data-shared="tag"]')]
-                    .filter(element => getComputedStyle(element).visibility === 'hidden')
-                    .map(element => element.dataset.sharedId)};
-        });
-        const tags = [...layer.querySelectorAll('[data-shared-tag-clone]')].map(clone => {
-            const id = clone.dataset.sharedTagClone;
-            const target = document.querySelector(`#filterzone [data-shared="tag"][data-shared-id="${CSS.escape(id)}"]`);
-            return {id, name:box(clone.querySelector('.shared-tag-target-content .tag-name')),
-                target:targetBox(target.querySelector('.tag-name')),
-                visibility:[...clone.querySelectorAll('*')].map(element => getComputedStyle(element).visibility)};
-        });
-        return {groups, tags};
-    }''')
-    assert geometry['groups'], geometry
-    # Only cards visible in the entry scroller are eligible; overflow groups must
-    # not be pulled into the overlay merely to fill the six-card budget.
-    clone_group_ids = {group['id'] for group in geometry['groups']}
-    assert len(clone_group_ids) == len(geometry['groups']), geometry['groups']
-    assert clone_group_ids.issubset(source['groups']), (clone_group_ids, source)
-    regular = [group_id for group_id in source['groups'] if group_id != '@unfiled']
-    budget = len(regular[:source['groupLimit']]) + int('@unfiled' in source['groups'])
-    assert len(clone_group_ids) <= budget, (clone_group_ids, budget, source)
-    assert set(source['tags']) == set(selected), (source, selected)
-    for group in geometry['groups']:
-        for key, target_key in (('shell', 'target'), ('header', 'targetHeader')):
-            for axis in ('x', 'y', 'width', 'height'):
-                assert abs(group[key][axis] - group[target_key][axis]) < 1, group
-        assert all(item['visibility'] == 'visible' or item['id'] in selected for item in group['contentVisibility']), group
-        assert set(group['hiddenCopies']).issubset(selected), group
-    clone_tag_ids = {tag['id'] for tag in geometry['tags']}
-    assert clone_tag_ids and clone_tag_ids.issubset(selected), (clone_tag_ids, selected)
-    for tag in geometry['tags']:
-        for axis in ('x', 'y', 'width', 'height'):
-            assert abs(tag['name'][axis] - tag['target'][axis]) < 1, tag
-        assert all(value == 'visible' for value in tag['visibility']), tag
-    page.evaluate('''async () => {
-        const layer = document.querySelector('[data-shared-transition-layer]');
-        for (const animation of layer.getAnimations({subtree:true})) animation.finish();
-        await new Promise(resolve => requestAnimationFrame(resolve));
-    }''')
-    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
+    samples = observe_handoff(page)
+    assert_handoff_motion(samples, page.viewport_size['width'])
+    assert_completed_handoff(page)
     expect(page.locator('#groupsExpand')).to_have_attribute('aria-expanded', 'true')
     expect(page.locator('#filterzone .group-card')).to_have_count(9)
     for group_id in (selected_group, '@unfiled'):
         expect(page.locator(f'#filterzone [data-shared="tag-group"][data-shared-id="{group_id}"]')).to_have_attribute(
             'data-expanded', 'true')
-    print('Entry: overflow and unfiled selections expand; real group/tag geometry lands without jumps')
+    print('Entry: overflow and unfiled selections expand under a static workspace reveal')
 
 
 def check_homepage_defaults(page, controller):
@@ -637,191 +689,51 @@ def check_homepage_defaults(page, controller):
 
 
 def check_transition_and_focus(page, controller):
-    # Each block below spends the one-time startup entry, so each needs its own
-    # fresh server process to see the entry again.
     controller['restart']()
     page.goto('/')
     ready(page)
     page.locator('#entryKeyword').fill('Alpha')
     page.evaluate('''() => {
-      window.transitionSamples = [];
       window.handoffStartedAt = performance.now();
       window.handoffFocusedAt = null;
       document.addEventListener('focusin', event => {
         if (event.target.id === 'resultsTitle') window.handoffFocusedAt = performance.now();
       });
-      const original = Element.prototype.animate;
-      Element.prototype.animate = function(...args) {
-        const animation = original.apply(this, args);
-        const entry = document.querySelector('#searchEntry');
-        const overlay = document.querySelector('[data-shared-transition-layer]');
-        const sample = {
-          id:this.id || this.className,
-          entryInert:entry.inert,
-          entryHidden:entry.hidden,
-          options:args[1] || {},
-          frames:args[0],
-        };
-        if (overlay?.contains(this)) Object.assign(sample, {
-          shared:true,
-          cloneText:this.textContent,
-          cloneControls:this.querySelectorAll('input,button,select,textarea,a,[tabindex]').length,
-          sourceVisibility:getComputedStyle(document.querySelector('#searchEntry [data-shared="search-field"]')).visibility,
-          targetVisibility:getComputedStyle(document.querySelector('#workspaceSearchSlot [data-shared="search-field"]')).visibility,
-          targetValue:document.querySelector('#search').value,
-          targetFontSize:getComputedStyle(document.querySelector('#search')).fontSize,
-          targetHeight:getComputedStyle(document.querySelector('#search')).height,
-          valueFrames:(this.matches('.shared-field-value') ? this : this.querySelector('.shared-field-value'))
-            ?.getAnimations?.()[0]?.effect?.getKeyframes(),
-          topbarInert:document.querySelector('.topbar').hasAttribute('inert'),
-          overlayPointer:getComputedStyle(overlay).pointerEvents,
-        });
-        window.transitionSamples.push(sample);
-        return animation;
-      };
     }''')
-    page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
-    samples = page.evaluate('window.transitionSamples')
-    # Every animation starts while the entry is inert and still mounted, so the
-    # handoff cannot be interrupted and no focus lands in a half-moved page.
-    assert len(samples) > 0, samples
-    assert all(sample['entryInert'] for sample in samples), samples
-    shared = [sample for sample in samples if sample.get('shared')]
-    fields = [sample for sample in shared if sample['id'] == 'search-field']
-    assert fields, shared
-    field = fields[0]
-    assert field['topbarInert'] is True, field
-    # The central hero field settles into the compact workspace field without
-    # changing height or carrying the entry submit action into the topbar.
-    value_sample = next(sample for sample in shared if sample.get('valueFrames'))
-    value_last = value_sample['valueFrames'][-1]
-    assert value_last['fontSize'] == '12.5px' and 'height' not in value_last, value_sample
-    assert 'paddingInlineEnd' not in value_sample['valueFrames'][0] and 'paddingInlineEnd' not in value_last, value_sample
-    assert field['frames'][0]['transform'] != field['frames'][-1]['transform'], field
-    assert field['frames'][0]['width'] != field['frames'][-1]['width'], field
-    assert field['id'] == 'search-field', field
-    assert field['cloneControls'] == 0 and 'Alpha' in field['cloneText'], field
-    assert field['sourceVisibility'] == field['targetVisibility'] == 'hidden', field
-    assert field['targetValue'] == 'Alpha' and field['overlayPointer'] == 'none', field
-    assert field['options']['duration'] == 900, field
-    assert field['options']['easing'] == 'cubic-bezier(.45,0,.55,1)', field
-    assert [frame['width'] for frame in field['frames']][-1].endswith('px'), field
-    assert all('scale' not in frame['transform'] for frame in field['frames']), field
-    assert page.locator('#searchEntry [data-shared="search-field"]').count() == 0
+    result = observe_handoff(page)
+    assert_handoff_motion(result, page.viewport_size['width'])
+    assert_completed_handoff(page)
     expect(page.locator('#search')).to_have_value('Alpha')
-    # The shared motion itself lasts 0.9s; the entry and its tag grid leave
-    # before landing, and the finished workspace is revealed during the flight
-    # without an entrance afterwards.
-    latest = max(sample['options'].get('delay', 0) + sample['options'].get('duration', 0) for sample in samples)
-    assert 850 <= latest <= 1000, latest
-    focused_after = page.evaluate('window.handoffFocusedAt - window.handoffStartedAt')
-    assert 900 <= focused_after <= 3000, focused_after
-    assert page.evaluate("document.querySelector('#searchEntry').inert") is False
-    assert page.locator('#searchEntry').is_hidden()
-    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
+    elapsed = page.evaluate('window.handoffFocusedAt - window.handoffStartedAt')
+    assert 650 <= elapsed <= 1800, elapsed
 
-    # Cancelling the overlay still completes the real workspace handoff and
-    # restores both real fields, inert state and result-title focus.
-    controller['restart']()
-    page.goto('/')
-    ready(page)
-    page.evaluate("async () => { window.sharedLayer = await import('/static/ui/shared-transition.mjs'); }")
-    page.locator('#entryKeyword').fill('Alpha')
-    page.locator('.entry-submit').click()
-    page.evaluate('window.sharedLayer.finishSharedTransition()')
-    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
-    expect(page.locator('#searchEntry')).to_be_hidden()
-    expect(page.locator('[data-shared-transition-layer]')).to_have_count(0)
-    expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
-    expect(page.locator('#search')).to_have_value('Alpha')
-    assert page.evaluate("document.querySelector('#app').inert") is False
-
-    # The entry stays fully opaque while readable copy leaves; the tag grid then
-    # exits before the empty sheet fades, so the workspace never double-exposes.
-    # A fresh server process is needed because the startup entry is one-time.
-    controller['restart']()
-    page.goto('/')
-    ready(page)
-    page.locator('#entryKeyword').fill('Alpha')
-    page.evaluate('''() => {
-      window.opacitySamples = [];
-      const entry = document.querySelector('#searchEntry');
-      const sidebar = document.querySelector('#sidebar');
-      const papers = document.querySelector('#papers');
-      const t0 = performance.now();
-      const tick = () => {
-        const field = document.querySelector('#searchEntry [data-shared="search-field"]');
-        window.opacitySamples.push({
-          t:performance.now() - t0,
-          entry:+getComputedStyle(entry).opacity,
-          entryHidden:entry.hidden,
-          entryField:field ? getComputedStyle(field).visibility : 'absent',
-          overlay:Boolean(document.querySelector('[data-shared-transition-layer]')),
-          sidebar:+getComputedStyle(sidebar).opacity,
-          papers:+getComputedStyle(papers).opacity,
-        });
-        if (window.opacitySamples.length < 240) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    }''')
-    page.locator('.entry-submit').click()
-    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
-    opacity_samples = page.evaluate('window.opacitySamples')
-    # Readable entry copy is gone before the sheet fades: no double exposure.
-    clearing = [s for s in opacity_samples if 40 < s['t'] < 400]
-    assert clearing, opacity_samples
-    assert all(s['entry'] == 1 and not s['entryHidden'] for s in clearing), clearing
-    # The empty sheet fades while the shared components are still flying, so the
-    # workspace is revealed around them instead of swapped in after landing.
-    assert any(0 < s['entry'] < 1 for s in opacity_samples), opacity_samples
-    assert any(s['entryHidden'] and s['overlay'] for s in opacity_samples), opacity_samples
-    # Regression: the old cut removed the overlay first, restored the entry's
-    # field and left the entry mounted for a frame, which flashed the search box
-    # back before the list page appeared.
-    assert not any(not s['entryHidden'] and not s['overlay'] and s['t'] > 1000 for s in opacity_samples), opacity_samples
-    assert not any(not s['overlay'] and not s['entryHidden'] and s['t'] > 1000 for s in opacity_samples), opacity_samples
-    # The workspace is complete underneath from the moment the entry leaves.
-    cut_frames = [s for s in opacity_samples if s['entryHidden']]
-    assert cut_frames, opacity_samples
-    first_cut = cut_frames[0]
-    assert first_cut['sidebar'] > 0.95, first_cut
-    assert first_cut['papers'] > 0.95, first_cut
-    assert all(s['sidebar'] > 0.95 and s['papers'] > 0.95 for s in cut_frames), cut_frames
-
-    controller = page.context.browser.new_context(base_url=page.url, reduced_motion='reduce')
+    reduced_context = page.context.browser.new_context(base_url=page.url, reduced_motion='reduce')
     try:
-        reduced = controller.new_page()
+        reduced = reduced_context.new_page()
         open_entry(reduced)
         reduced.evaluate('''() => {
           window.transitionSamples = [];
           const nativeAnimate = Element.prototype.animate;
           Element.prototype.animate = function(...args) {
-            window.transitionSamples.push({
-              id:this.id || this.className,
-              frames:args[0],
-              options:args[1],
-            });
+            window.transitionSamples.push({frames:args[0], options:args[1]});
             return nativeAnimate.apply(this, args);
           };
         }''')
         reduced.locator('#entryKeyword').fill('Alpha')
         reduced.locator('.entry-submit').click()
         expect(reduced.locator('#resultsTitle')).to_be_focused(timeout=10000)
-        samples = reduced.evaluate('window.transitionSamples')
-        assert samples == [], samples
-        expect(reduced.locator('[data-shared-transition-layer]')).to_have_count(0)
-        expect(reduced.locator('.topbar [data-shared="search-field"]')).to_be_visible()
-        assert reduced.evaluate("document.querySelector('#app').inert") is False
+        assert reduced.evaluate('window.transitionSamples') == []
+        assert_completed_handoff(reduced)
+        expect(reduced.locator('#search')).to_have_value('Alpha')
     finally:
-        controller.close()
+        reduced_context.close()
 
     opener = page.locator('header [data-act="open-settings"]')
     opener.click()
     page.keyboard.press('Escape')
     expect(opener).to_be_focused()
     expect(page.locator('#resultsTitle')).to_be_visible()
-    print('Entry: inert handoff, opaque surface, reduced motion and settings focus passed')
+    print('Entry: inert handoff, still workspace, reduced motion and settings focus passed')
 
 
 def check_identity_and_group_fallbacks(page, controller):
@@ -842,31 +754,15 @@ def check_identity_and_group_fallbacks(page, controller):
     option.click()
     page.locator('#entryTagFilter').fill('')
     expect(page.locator(f'#entryTray [data-shared-id="{alpha_id}"]')).to_contain_text('Renamed Alpha')
-    page.evaluate('''() => {
-        window.renamedTagSamples = [];
-        const original = Element.prototype.animate;
-        Element.prototype.animate = function(...args) {
-            const animation = original.apply(this, args);
-            if (this.hasAttribute('data-shared-tag-clone')) window.renamedTagSamples.push({
-                id:this.dataset.sharedTagClone,
-                source:this.querySelector('.shared-tag-source-content').textContent,
-                target:this.querySelector('.shared-tag-target-content').textContent,
-            });
-            return animation;
-        };
-    }''')
-    submit_entry(page)
-    samples = page.evaluate('window.renamedTagSamples')
-    assert len(samples) == 1 and samples[0]['id'] == alpha_id, samples
-    assert 'Renamed Alpha' in samples[0]['source'] and 'Renamed Alpha' in samples[0]['target'], samples
+    result = observe_handoff(page)
+    assert_handoff_motion(result, page.viewport_size['width'])
+    assert_completed_handoff(page)
     expect(page.locator(f'#filterzone [data-act="tag-toggle"][data-id="{alpha_id}"]')).to_have_attribute(
         'data-selection', 'include')
     expect(page.locator('#papers .paper')).to_have_count(2)
-    assert page.locator('[data-shared-transition-layer]').count() == 0
-    print('Entry: renamed tag keeps stable identity through the real handoff')
+    print('Entry: renamed tag keeps stable identity through the static workspace reveal')
 
-    # An empty filed group must not become a transition target. The sole
-    # unfiled card remains a valid single-group handoff.
+    # Empty filed groups stay omitted while the sole unfiled group remains usable.
     import_layout(page, 'single-unfiled', [{'id': 'empty-group', 'name': 'Empty group'}],
                   [{'id': 'only-tag', 'name': 'Only tag', 'group_id': None}])
     controller['restart']()
@@ -875,21 +771,12 @@ def check_identity_and_group_fallbacks(page, controller):
     expect(page.locator('#entryTagResults .group-card')).to_have_attribute('data-shared-id', '@unfiled')
     only_tag_id = tag_id(page, 'Only tag')
     page.locator(f'[data-act="entry-tag"][data-id="{only_tag_id}"]').click()
-    page.evaluate('''() => {
-        window.groupSamples = [];
-        const original = Element.prototype.animate;
-        Element.prototype.animate = function(...args) {
-            const animation = original.apply(this, args);
-            if (this.hasAttribute('data-shared-group-clone')) window.groupSamples.push(this.dataset.sharedGroupClone);
-            return animation;
-        };
-    }''')
-    submit_entry(page)
-    assert page.evaluate('window.groupSamples') == ['@unfiled']
+    result = observe_handoff(page)
+    assert_handoff_motion(result, page.viewport_size['width'])
+    assert_completed_handoff(page)
     expect(page.locator('#filterzone [data-shared="tag-group"]')).to_have_count(1)
     expect(page.locator('#filterzone [data-shared="tag-group"]')).to_have_attribute('data-shared-id', '@unfiled')
-    assert page.locator('[data-shared-transition-layer]').count() == 0
-    print('Entry: empty filed group is omitted and single unfiled group has an explicit handoff')
+    print('Entry: empty filed group is omitted and the unfiled group remains selectable')
 
     # No tagged papers select guidance, not a broken search transition.
     import_layout(page, 'no-groups', [], [])
@@ -901,7 +788,7 @@ def check_identity_and_group_fallbacks(page, controller):
     expect(page.locator('#organizeTitle')).to_be_focused(timeout=10000)
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('#app')).to_be_visible()
-    assert page.locator('[data-shared-transition-layer]').count() == 0
+    expect(page.locator('.entry-handoff-rule')).to_have_count(0)
     assert page.evaluate("document.querySelector('#app').inert") is False
     print('Entry: no groups falls back to organize with focus and cleanup intact')
 
@@ -927,7 +814,7 @@ def check_repeated_submit_and_animation_failures(page, files, controller):
     expect(page.locator('#searchEntry')).to_be_hidden()
     assert page.evaluate('window.resultFocuses') == 1
     expect(page.locator('#papers .paper')).to_have_count(2)
-    assert page.locator('[data-shared-transition-layer]').count() == 0
+    expect(page.locator('.entry-handoff-rule')).to_have_count(0)
     print('Entry: repeated DOM submit/Enter commits and focuses once')
 
     controller['restart']()
@@ -938,10 +825,8 @@ def check_repeated_submit_and_animation_failures(page, files, controller):
         const original = Element.prototype.animate;
         Element.prototype.animate = function(...args) {
             const animation = original.apply(this, args);
-            if (this.hasAttribute('data-shared-transition-layer') || this.closest('[data-shared-transition-layer]')) {
-                animation.cancel();
-                window.cancelledAnimations++;
-            }
+            animation.cancel();
+            window.cancelledAnimations++;
             return animation;
         };
     }''')
@@ -951,47 +836,27 @@ def check_repeated_submit_and_animation_failures(page, files, controller):
     expect(page.locator('#searchEntry')).to_be_hidden()
     expect(page.locator('.topbar [data-shared="search-field"]')).to_be_visible()
     expect(page.locator('#search')).to_have_value('Alpha')
-    assert page.locator('[data-shared-transition-layer]').count() == 0
+    expect(page.locator('.entry-handoff-rule')).to_have_count(0)
     assert page.evaluate("document.querySelector('#app').inert") is False
-    print('Entry: cancelled WAAPI animations settle to a usable focused workspace')
+    print('Entry: cancelled WAAPI animations still settle to a usable workspace')
 
     controller['restart']()
     open_entry(page)
     page.locator('#entryKeyword').fill('Alpha')
     page.evaluate('''() => {
         window.animationFailures = 0;
-        const original = Element.prototype.animate;
-        window.restoreAnimate = () => { Element.prototype.animate = original; };
         Element.prototype.animate = function(...args) {
-            if (this.matches('.entry-heading')) {
-                window.animationFailures++;
-                throw new Error('animation fixture failure');
-            }
-            return original.apply(this, args);
+            window.animationFailures++;
+            throw new Error('animation fixture failure');
         };
     }''')
     page.locator('.entry-submit').click()
-    expect(page.locator('#toast')).to_contain_text('进入工作区失败，请重试')
-    expect(page.locator('#searchEntry')).to_be_visible()
-    focus_state = page.evaluate('''() => ({
-        active:document.activeElement?.id || document.activeElement?.tagName,
-        activeFocus:document.activeElement?.dataset?.entryFocus || null,
-        entryInert:document.querySelector('#searchEntry').inert,
-        entryInertAttribute:document.querySelector('#searchEntry').hasAttribute('inert'),
-        appHidden:document.querySelector('#app').hidden,
-    })''')
-    assert focus_state['activeFocus'] == 'submit', focus_state
-    expect(page.locator('.entry-submit')).to_be_focused()
-    expect(page.locator('#entryKeyword')).to_have_value('Alpha')
-    expect(page.locator('.entry-submit')).to_be_enabled()
-    assert page.evaluate('window.animationFailures') == 1
-    assert page.locator('[data-shared-transition-layer]').count() == 0
-    assert page.evaluate("document.querySelector('#searchEntry').inert") is False
-    assert page.evaluate("document.querySelector('#app').inert") is False
-    page.evaluate('window.restoreAnimate()')
-    submit_entry(page)
+    expect(page.locator('#resultsTitle')).to_be_focused(timeout=10000)
+    assert page.evaluate('window.animationFailures') > 0
+    assert_completed_handoff(page)
     expect(page.locator('#papers .paper')).to_have_count(2)
-    print('Entry: animation exception restores draft/focus and allows a successful retry')
+    expect(page.locator('#toast')).to_have_text('')
+    print('Entry: unavailable WAAPI falls back to a usable static workspace')
 
 
 def check_responsive(page, controller):
@@ -1022,7 +887,7 @@ def check_resources(page, resources):
     for path in ('features/search/entry.mjs', 'features/search/entry-state.mjs', 'features/search/entry.css',
                  'features/search/workspace.mjs', 'ui/search-field.mjs', 'ui/search-field.css',
                  'ui/tag-option.mjs', 'ui/tag-option.css', 'ui/tag-chip.mjs', 'ui/tag-chip.css',
-                 'ui/group-card.mjs', 'ui/group-card.css', 'ui/shared-transition.mjs'):
+                 'ui/group-card.mjs', 'ui/group-card.css'):
         assert path in resources, path
         status, mime = resources[path]
         assert status == 200, (path, status)

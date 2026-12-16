@@ -8,14 +8,10 @@
   color:var(--ink);
 }
 #searchEntry[hidden], #app[hidden] { display:none !important; }
-/* The entry keyword field is rendered into the topbar's search slot, exactly
-   where the workspace field lives. Only one slot is visible at a time, so the
-   search box keeps its position across the handoff instead of flying between
-   the page and the bar. */
+/* The masthead field and the entry form are alternatives, never a pair: only one
+   of them is on screen at any moment, so the handoff never interpolates between
+   a 716px page field and a 560px bar field. */
 :root[data-entry-active="true"] #workspaceSearchSlot { visibility:hidden; }
-/* During the handoff the destination field must be measurable; the shared
-   layer hides both real field shells in the same task, so nothing flashes. */
-:root[data-entry-active="true"] .topbar.entry-transition-target #workspaceSearchSlot { visibility:visible; }
 
 .search-entry {
   width:min(980px, 100%);
@@ -195,20 +191,20 @@
   .search-entry { padding-top:clamp(44px, 7vh, 80px); }
 }
 
-/* The handoff is choreographed on the live DOM in entry.mjs; no View
-   Transition snapshots are involved, so nothing here needs view-transition
-   pseudo-elements. These rules only hold the stacking of the two surfaces
-   during the motion. */
+/* The handoff is choreographed on the live DOM in entry.mjs. Both surfaces are
+   laid out side by side for the length of the gesture, so the entry is lifted
+   out of the flow while it dissolves and the finished workspace sits underneath
+   without reflowing. */
 #searchEntry.entry-transitioning {
   position:fixed;
   inset:var(--bar-height) 0 0;
   z-index:2;
 }
-#app.entry-transition-target { position:relative; z-index:1; }
+#app.entry-handoff { position:relative; z-index:1; }
 
 @media (prefers-reduced-motion:reduce) {
   #searchEntry.entry-transitioning,
-  #app.entry-transition-target {
+  #app.entry-handoff {
     position:static;
     inset:auto;
     z-index:auto;
