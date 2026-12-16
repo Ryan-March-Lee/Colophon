@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python below 3.11 cannot read the lock file.
+    tomllib = None
 
 from app import API_REVISION
 from app.main import app
@@ -26,12 +32,64 @@ from scripts.generate_api_types import (
 )
 
 
+GENERATOR_DEPENDENCIES = ("fastapi", "pydantic", "starlette")
+
+
+def locked_generator_versions():
+    """The OpenAPI-shaping dependency versions pinned by uv.lock."""
+    if tomllib is None:
+        return None
+    try:
+        lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    versions = {}
+    for package in lock.get("package", []):
+        if package.get("name") in GENERATOR_DEPENDENCIES and package.get("version"):
+            versions[package["name"]] = package["version"]
+    return versions or None
+
+
+def generator_environment_notes():
+    """Why this interpreter cannot authoritatively check the committed artifacts."""
+    notes = []
+    expected = locked_generator_versions()
+    if expected:
+        for name, version in expected.items():
+            try:
+                installed = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                notes.append(f"{name} is not installed")
+            else:
+                if installed != version:
+                    notes.append(f"{name} {installed} is not the locked {version}")
+    else:
+        notes.append("the uv.lock dependency set could not be read")
+    if sys.version_info < (3, 13):
+        notes.append(f"Python {sys.version.split()[0]} is below the required 3.13")
+    return notes
+
+
+# The committed OpenAPI artifact is byte-for-byte output of the uv-locked
+# dependency set. An interpreter with other FastAPI/Pydantic versions produces a
+# slightly different document (`format: binary` on multipart fields), so the
+# artifact check only runs where it can be authoritative.
+GENERATOR_ENVIRONMENT_NOTES = generator_environment_notes()
+requires_locked_environment = unittest.skipIf(
+    bool(GENERATOR_ENVIRONMENT_NOTES),
+    "The committed OpenAPI artifact tracks the uv-locked dependency set; run the tests with "
+    f"`uv run python -m unittest discover -s tests`. ({'; '.join(GENERATOR_ENVIRONMENT_NOTES)})",
+)
+
+
 class GeneratedApiTypesTests(unittest.TestCase):
+    @requires_locked_environment
     def test_committed_artifacts_match_the_live_openapi_document(self):
         artifacts = render_artifacts(app.openapi(), API_REVISION)
         self.assertEqual(set(artifacts), {OPENAPI_PATH, TYPES_PATH, REVISION_PATH})
         self.assertEqual(check_artifacts(artifacts), [])
 
+    @requires_locked_environment
     def test_generation_is_byte_for_byte_reproducible(self):
         first = render_artifacts(app.openapi(), API_REVISION)
         second = render_artifacts(app.openapi(), API_REVISION)
@@ -183,6 +241,7 @@ class GeneratedApiTypesTests(unittest.TestCase):
                 set(),
             )
 
+    @requires_locked_environment
     def test_cli_check_does_not_touch_the_configured_library(self):
         with tempfile.TemporaryDirectory(prefix="colophon-types-test-") as directory:
             library = Path(directory) / "library"
