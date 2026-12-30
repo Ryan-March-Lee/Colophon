@@ -85,6 +85,7 @@ class ImportShareResponseContractTests(unittest.TestCase):
         result = {
             "token": "b" * 64, "added": 1, "merged": 2, "hasNotes": True,
             "conflicts": [{"title": "Existing paper", "reason": "DOI 已存在"}],
+            "pdfs": 3, "pdfsAttached": 2,
         }
         with TemporaryDirectory() as directory:
             source = Path(directory) / "share.colophon.json"

@@ -459,6 +459,9 @@ class ShareImportOut(BaseModel):
     merged: int = Field(ge=0)
     conflicts: list[ShareConflictOut]
     hasNotes: bool
+    # 含原文件的压缩包：pdfs 为清单里的原文件数，pdfsAttached 为确认导入后实际挂载数。
+    pdfs: int = Field(default=0, ge=0)
+    pdfsAttached: int = Field(default=0, ge=0)
 
 
 class FSEntryOut(BaseModel):
@@ -492,6 +495,7 @@ class ShareExportIn(BaseModel):
     item_ids: list[str] = Field(min_length=1, max_length=sharing.MAX_ITEMS)
     groups: bool = False
     notes: bool = False
+    files: bool = False
 
 
 class ShareImportIn(BaseModel):

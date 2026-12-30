@@ -100,7 +100,7 @@ def _fs_roots() -> list[dict]:
 )
 def fs_list(path: str | None = None, kind: Literal["pdf", "share"] = "pdf") -> dict:
     """应用内导入窗的目录列表：按导入类型列文件，不列隐藏项。"""
-    suffix = sharing.SUFFIX if kind == "share" else ".pdf"
+    suffixes = (sharing.SUFFIX, sharing.ARCHIVE_SUFFIX) if kind == "share" else (".pdf",)
     if not path:
         return {
             "path": "",
@@ -127,7 +127,7 @@ def fs_list(path: str | None = None, kind: Literal["pdf", "share"] = "pdf") -> d
                     if entry.is_dir(follow_symlinks=False):
                         dirs.append({"name": entry.name, "path": entry.path})
                     elif entry.is_file(follow_symlinks=False) and (
-                        entry.name.lower().endswith(suffix)
+                        entry.name.lower().endswith(suffixes)
                     ):
                         files.append({"name": entry.name, "path": entry.path})
                 except OSError:

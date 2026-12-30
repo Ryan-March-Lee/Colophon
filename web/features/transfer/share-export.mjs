@@ -19,7 +19,7 @@ export function createShareExport({dialog, imports, escapeHTML:esc, isOnline, no
     if(snapshot.sort === 'queue') sortOptions.unshift(['queue','队列顺序']);
     shareView = {
       ...snapshot, anchor, mode:'select', busy:false, message:'',
-      selected:new Set(), groups:false, notes:false,
+      selected:new Set(), groups:false, notes:false, files:false,
       yearDraft:{from:String(from ?? ''), to:String(to ?? '')}, sortOptions,
     };
     dialog.open(panel);
@@ -94,12 +94,22 @@ export function createShareExport({dialog, imports, escapeHTML:esc, isOnline, no
         '<div class="importfoot"><span class="importsum" id="shareCount" role="status"></span>' +
         '<button class="btn primary" data-act="share-confirm">下一步</button></div>';
     }else{
+      const withFiles = Boolean(shareView.files);
+      const fileCount = withFiles
+        ? [...selected].filter(id => shareView.papers.some(paper => paper.id === id && paper.hasFile)).length
+        : 0;
       body = '<div class="share-body share-options"><p>导出 ' + selected.size + ' 篇文献，包含文献信息和标签。</p>' +
-        '<div>分享包不包含 PDF、正文或星标。</div>' +
+        '<div>' + (withFiles
+          ? '将连同本地已有的 PDF 原文一起打包导出，请确认你有权分享这些文件。'
+          : '分享包不包含 PDF、正文或星标。') + '</div>' +
+        '<label><input type="checkbox" id="shareFiles"' + (shareView.files ? ' checked' : '') + (busy ? ' disabled' : '') + '> 连同文献 PDF 原文一起导出（.colophon.zip）</label>' +
+        (withFiles ? '<p class="share-file-note">' + (fileCount
+          ? '已选 ' + fileCount + ' 篇有本地 PDF，将一并打包；其余文献只导出信息。'
+          : '已选文献都没有本地 PDF，只会导出文献信息。') + '</p>' : '') +
         '<label><input type="checkbox" id="shareGroups"' + (shareView.groups ? ' checked' : '') + (busy ? ' disabled' : '') + '> 包含标签分组</label>' +
         '<label><input type="checkbox" id="shareNotes"' + (shareView.notes ? ' checked' : '') + (busy ? ' disabled' : '') + '> 包含我的笔记</label></div>' +
         '<div class="importfoot"><button class="btn" data-act="share-back"' + (busy ? ' disabled' : '') + '>返回选择</button>' +
-        '<button class="btn primary" data-act="share-download"' + (busy ? ' disabled' : '') + '>' + (busy ? '正在导出…' : '导出分享包') + '</button></div>';
+        '<button class="btn primary" data-act="share-download"' + (busy ? ' disabled' : '') + '>' + (busy ? '正在导出…' : withFiles ? '导出压缩包' : '导出分享包') + '</button></div>';
     }
     modal.classList.add('open');
     const variant = mode === 'select' ? ' share-export-card' : '';
@@ -195,8 +205,9 @@ export function createShareExport({dialog, imports, escapeHTML:esc, isOnline, no
       paintShareCount();
       return;
     }
-    if(id === 'shareGroups' || id === 'shareNotes'){
-      shareView[id === 'shareGroups' ? 'groups' : 'notes'] = checked;
+    if(id === 'shareGroups' || id === 'shareNotes' || id === 'shareFiles'){
+      shareView[id === 'shareGroups' ? 'groups' : id === 'shareNotes' ? 'notes' : 'files'] = checked;
+      if(id === 'shareFiles') renderShareModal();
       return;
     }
     if(id === 'shareScope') shareView.scope = value;
@@ -243,13 +254,13 @@ export function createShareExport({dialog, imports, escapeHTML:esc, isOnline, no
     try{
       if(shareView.notes) await Promise.all([...shareView.selected].map(savePendingPatch));
       const blob = await imports.exportShare({
-        item_ids:[...shareView.selected], groups:shareView.groups, notes:shareView.notes,
+        item_ids:[...shareView.selected], groups:shareView.groups, notes:shareView.notes, files:shareView.files,
       });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       const timestamp = new Date().toISOString().replaceAll(':','-');
-      link.download = 'Colophon-文献分享包-' + timestamp + '.colophon.json';
+      link.download = 'Colophon-文献分享包-' + timestamp + (shareView.files ? '.colophon.zip' : '.colophon.json');
       document.body.append(link);
       link.click();
       link.remove();

@@ -1,6 +1,8 @@
+import io
 import json
 import sqlite3
 import unittest
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -146,3 +148,38 @@ class SharePackageTests(unittest.TestCase):
         self.assertEqual(self.transfer(data)["added"], 1)
         self.assertEqual(self.transfer(data)["merged"], 1)
         self.assertEqual(len(repo.list_items(self.local)), 2)
+
+    def test_archive_carries_and_attaches_the_pdf(self):
+        pdf = self.pdf()
+        item_id = self.seed(self.source, self.source_path, pdf)
+        with patch.object(repo, "LIBRARY", self.source_path):
+            archive = sharing.export_archive(self.source, [item_id], False, False)
+        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+            names = bundle.namelist()
+            self.assertEqual(names[0], sharing.ARCHIVE_MANIFEST)
+            self.assertEqual(names[1], f"{sharing.ARCHIVE_PDF_DIR}/{item_id}.pdf")
+            self.assertEqual(bundle.read(names[1]), pdf)
+            manifest = json.loads(bundle.read(sharing.ARCHIVE_MANIFEST))
+        self.assertEqual(manifest["items"][0]["file"], f"{sharing.ARCHIVE_PDF_DIR}/{item_id}.pdf")
+        self.assertEqual(manifest["items"][0]["file_name"], "original.pdf")
+
+        archive_path = Path(self.source_path).parent / "sample.colophon.zip"
+        archive_path.write_bytes(archive)
+        with patch.object(repo, "LIBRARY", self.local_path):
+            preview = sharing.import_archive(self.local, archive_path)
+            self.assertEqual(preview["added"], 1)
+            self.assertEqual(preview["pdfs"], 1)
+            self.assertEqual(preview["pdfsAttached"], 0)
+            self.assertEqual(repo.list_items(self.local), [])
+            report = sharing.import_archive(self.local, archive_path, preview["token"])
+            self.assertEqual(report["added"], 1)
+            self.assertEqual(report["pdfsAttached"], 1)
+            item, = repo.list_items(self.local)
+            self.assertTrue(item["hasFile"])
+
+    def test_archive_without_manifest_is_rejected(self):
+        archive_path = Path(self.source_path).parent / "broken.colophon.zip"
+        with zipfile.ZipFile(archive_path, "w") as bundle:
+            bundle.writestr("notes.txt", "not a share package")
+        with self.assertRaisesRegex(ValueError, "分享清单"):
+            sharing.import_archive(self.local, archive_path)

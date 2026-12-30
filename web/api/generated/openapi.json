@@ -2274,6 +2274,11 @@
       },
       "ShareExportIn": {
         "properties": {
+          "files": {
+            "default": false,
+            "title": "Files",
+            "type": "boolean"
+          },
           "groups": {
             "default": false,
             "title": "Groups",
@@ -2347,6 +2352,18 @@
           "merged": {
             "minimum": 0.0,
             "title": "Merged",
+            "type": "integer"
+          },
+          "pdfs": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pdfs",
+            "type": "integer"
+          },
+          "pdfsAttached": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pdfsattached",
             "type": "integer"
           },
           "token": {

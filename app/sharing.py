@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import re
 import sqlite3
+import zipfile
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -16,8 +18,13 @@ from .identity import arxiv_key, doi_key
 
 FORMAT = "colophon-library-share"
 SUFFIX = ".colophon.json"
+ARCHIVE_SUFFIX = ".colophon.zip"
+ARCHIVE_MANIFEST = "share.json"
+ARCHIVE_PDF_DIR = "pdf"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_ITEMS = 10000
+# 一个条目一篇原文件，加上清单，再留一点余量。
+MAX_ARCHIVE_ENTRIES = MAX_ITEMS * 2 + 16
 Key = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")]
 Name = Annotated[str, Field(min_length=1, max_length=120, pattern=r"\S")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -55,6 +62,9 @@ class ShareItem(ShareModel):
     tag_ids: list[Key] = Field(default_factory=list)
     pdf_hashes: list[Digest] = Field(default_factory=list)
     note: str | None = None
+    # 连同原文件导出时，指向压缩包内的 PDF 条目；原文件名只用于本地展示。
+    file: str | None = Field(default=None, max_length=255)
+    file_name: str | None = Field(default=None, max_length=255)
 
 
 class SharePackage(ShareModel):
@@ -79,7 +89,10 @@ def _color(value: str) -> str:
     return value if re.fullmatch(r"#[0-9a-fA-F]{6}", value or "") else ""
 
 
-def export_package(conn: sqlite3.Connection, ids: list[str], groups: bool, notes: bool) -> bytes:
+def _export_payload(
+    conn: sqlite3.Connection, ids: list[str], groups: bool, notes: bool, include_files: bool,
+) -> tuple[dict, list[tuple[str, Path]]]:
+    """装配分享清单；需要原文件时同时返回压缩包条目与本地路径。"""
     ids = list(dict.fromkeys(ids))
     rows = {row["id"]: row for row in conn.execute("SELECT * FROM item WHERE deleted_at IS NULL")}
     if any(item_id not in rows for item_id in ids):
@@ -106,6 +119,7 @@ def export_package(conn: sqlite3.Connection, ids: list[str], groups: bool, notes
         payload["groups"] = [dict(row) for row in conn.execute(
             "SELECT id, name, color FROM tag_group WHERE deleted_at IS NULL ORDER BY position, rowid"
         ) if row["id"] in groups_used]
+    attachments: list[tuple[str, Path]] = []
     for paper in papers:
         row = rows[paper["id"]]
         item_id = paper["id"]
@@ -120,13 +134,39 @@ def export_package(conn: sqlite3.Connection, ids: list[str], groups: bool, notes
         record.update(id=origin["share_id"] if origin else item_id, authors=paper["authors"],
                       orgs=paper["tags"]["org"], url=_public_url(row["url"]),
                       tag_ids=paper["topicIds"], pdf_hashes=[h["sha256"] for h in hashes])
+        if include_files:
+            found = repo.get_item_file(conn, item_id)
+            if found:
+                arcname = f"{ARCHIVE_PDF_DIR}/{record['id']}.pdf"
+                record.update(file=arcname, file_name=found["name"])
+                attachments.append((arcname, found["path"]))
         if notes:
             record["note"] = row["note_md"]
         payload["items"].append(record)
+    return payload, attachments
+
+
+def export_package(conn: sqlite3.Connection, ids: list[str], groups: bool, notes: bool) -> bytes:
+    payload, _ = _export_payload(conn, ids, groups, notes, False)
     data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
     if len(data) > MAX_BYTES:
         raise ValueError("分享包超过 32 MB，请减少选择的文献或不包含个人笔记")
     return data
+
+
+def export_archive(conn: sqlite3.Connection, ids: list[str], groups: bool, notes: bool) -> bytes:
+    """连同原文件导出：ZIP 内放分享清单与本地 PDF，PDF 从磁盘流式写入。"""
+    payload, attachments = _export_payload(conn, ids, groups, notes, True)
+    manifest = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+    if len(manifest) > MAX_BYTES:
+        raise ValueError("分享包信息超过 32 MB，请减少选择的文献或不包含个人笔记")
+    archive = io.BytesIO()
+    # PDF 本身已压缩，直接存储即可，也避免重复压缩大文件。
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED, allowZip64=True) as bundle:
+        bundle.writestr(ARCHIVE_MANIFEST, manifest)
+        for arcname, path in attachments:
+            bundle.write(path, arcname)
+    return archive.getvalue()
 
 
 def read_package(data: bytes) -> SharePackage:
@@ -308,3 +348,66 @@ def import_package(conn: sqlite3.Connection, data: bytes, expected: str | None =
             "merged": sum(r["status"] == "merged" for r in records),
             "conflicts": [{"title": r["title"], "reason": r["reason"]} for r in records if r["status"] == "conflict"],
             "hasNotes": any(bool(item.note) for item in package.items)}
+
+
+def _archive_manifest(bundle: zipfile.ZipFile) -> bytes:
+    try:
+        return bundle.read(ARCHIVE_MANIFEST)
+    except KeyError as exc:
+        raise ValueError("压缩包缺少文献分享清单") from exc
+
+
+def _attach_archive_pdfs(
+    conn: sqlite3.Connection,
+    bundle: zipfile.ZipFile,
+    package: SharePackage,
+    attachable: dict[str, str],
+) -> int:
+    """分享包入库后，把 ZIP 内的原文件挂到已匹配的本地条目上。"""
+    attached = 0
+    for item in package.items:
+        arcname = attachable.get(item.id)
+        if not arcname:
+            continue
+        link = conn.execute(
+            "SELECT item_id FROM shared_item_key WHERE share_id = ? ORDER BY rowid LIMIT 1", (item.id,)
+        ).fetchone()
+        if not link:
+            # 冲突条目没有稳定映射，不强挂文件。
+            continue
+        try:
+            data = bundle.read(arcname)
+        except (KeyError, OSError, zipfile.BadZipFile):
+            continue
+        name = item.file_name or Path(arcname).name or f"{item.id}.pdf"
+        outcome = repo.attach_pdf(conn, link["item_id"], name, data)
+        if outcome.get("status") == "attached":
+            attached += 1
+    return attached
+
+
+def import_archive(conn: sqlite3.Connection, path: Path, expected: str | None = None) -> dict:
+    """导入连同原文件的 ZIP 分享包：先预览，确认后再挂载 PDF。"""
+    if not path.name.lower().endswith(ARCHIVE_SUFFIX):
+        raise ValueError("请选择 .colophon.zip 文献分享包")
+    try:
+        bundle = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise ValueError("无法读取分享包：需要有效的 Colophon 压缩包") from exc
+    with bundle:
+        entries = bundle.namelist()
+        if len(entries) > MAX_ARCHIVE_ENTRIES:
+            raise ValueError("分享包包含过多条目，可能不是有效的 Colophon 压缩包")
+        data = _archive_manifest(bundle)
+        package = read_package(data)
+        attachable: dict[str, str] = {}
+        for item in package.items:
+            if not item.file:
+                continue
+            if item.file not in entries:
+                raise ValueError("压缩包缺少文献原文件，可能已损坏")
+            attachable[item.id] = item.file
+        result = import_package(conn, data, expected)
+        result["pdfs"] = len(attachable)
+        result["pdfsAttached"] = 0 if expected is None else _attach_archive_pdfs(conn, bundle, package, attachable)
+        return result

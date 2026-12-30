@@ -72,8 +72,10 @@ export function createShareImport({dialog, browser, pdfImport, imports, escapeHT
     }
     close();
     await refreshLibrary();
-    const shown = onImported?.({imported:data.added + data.merged, added:data.added, merged:data.merged, conflicts:data.conflicts});
-    if(!shown) notify('分享包已导入：新增 ' + data.added + ' 篇，合并 ' + data.merged + ' 篇，跳过冲突 ' + data.conflicts.length + ' 篇');
+    const shown = onImported?.({imported:data.added + data.merged, added:data.added, merged:data.merged,
+      conflicts:data.conflicts, pdfsAttached:data.pdfsAttached || 0});
+    const pdfNote = data.pdfsAttached ? '；已挂载 ' + data.pdfsAttached + ' 篇原文件' : '';
+    if(!shown) notify('分享包已导入：新增 ' + data.added + ' 篇，合并 ' + data.merged + ' 篇，跳过冲突 ' + data.conflicts.length + ' 篇' + pdfNote);
     else if(data.conflicts.length) notify('跳过冲突 ' + data.conflicts.length + ' 篇');
   }
 
@@ -86,7 +88,7 @@ export function createShareImport({dialog, browser, pdfImport, imports, escapeHT
     const variant = choosing ? ' share-choice-card' : '';
     const body = choosing ? '<div class="share-choice">' +
       '<button data-act="share-browse" data-kind="pdf"><span class="share-choice-icon">' + transferIcon('folder') + '</span><strong>PDF 或文件夹</strong><small>本地 PDF</small></button>' +
-      '<button data-act="share-browse" data-kind="share"><span class="share-choice-icon">' + transferIcon('package') + '</span><strong>文献分享包</strong><small>.colophon.json</small></button></div>' :
+      '<button data-act="share-browse" data-kind="share"><span class="share-choice-icon">' + transferIcon('package') + '</span><strong>文献分享包</strong><small>.colophon.json / .colophon.zip</small></button></div>' :
       renderPreview(disabled);
     root.classList.add('open');
     root.innerHTML = '<div class="modal-card import-card' + variant + '" role="dialog" aria-modal="true" aria-labelledby="shareTitle" tabindex="-1">' +
@@ -96,9 +98,10 @@ export function createShareImport({dialog, browser, pdfImport, imports, escapeHT
   }
 
   function renderPreview(disabled){
-    const {path, busy, message, preview:{added, merged, conflicts, hasNotes}} = view;
+    const {path, busy, message, preview:{added, merged, conflicts, hasNotes, pdfs}} = view;
     return '<div class="share-body"><p>' + esc(path.split(/[\\/]/).at(-1)) + '</p><p>新增 ' + added + ' 篇 · 合并 ' + merged +
       ' 篇 · 跳过冲突 ' + conflicts.length + ' 篇</p>' + (hasNotes ? '<p>此分享包含有个人笔记，仅填充本地空笔记。</p>' : '') +
+      (pdfs ? '<p>此分享包含有 ' + pdfs + ' 篇文献原文件，确认导入后会自动挂到对应文献。</p>' : '') +
       (conflicts.length ? '<ul class="share-conflicts">' + conflicts.map(rec => '<li>' + esc(rec.title + '：' + rec.reason) + '</li>').join('') + '</ul>' : '') + '</div>' +
       '<div class="importfoot"><button class="btn" data-act="share-browse" data-kind="share"' + disabled + '>重新选文件</button>' +
       (message ? '<button class="btn" data-act="share-repreview"' + disabled + '>重新预览</button>' : '') +

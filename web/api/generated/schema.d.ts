@@ -659,6 +659,7 @@ export interface ShareConflictOut {
 }
 
 export interface ShareExportIn {
+  files?: boolean;
   groups?: boolean;
   item_ids: Array<string>;
   notes?: boolean;
@@ -674,6 +675,8 @@ export interface ShareImportOut {
   conflicts: Array<ShareConflictOut>;
   hasNotes: boolean;
   merged: number;
+  pdfs?: number;
+  pdfsAttached?: number;
   token: string;
 }
 

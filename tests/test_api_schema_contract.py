@@ -26,7 +26,7 @@ REQUEST_FIELDS = {
     "MetadataRefreshIn": {"candidate", "token"},
     "FetchQueueIn": {"limit", "itemId"},
     "ImportPathsIn": {"paths", "folder"},
-    "ShareExportIn": {"item_ids", "groups", "notes"},
+    "ShareExportIn": {"item_ids", "groups", "notes", "files"},
     "ShareImportIn": {"path", "token"},
     "AISettingsIn": {
         "baseUrl", "model", "apiKey", "clearKey", "contextTokens", "pdfMode",
@@ -73,7 +73,7 @@ RESPONSE_FIELDS = {
     "ImportResultsOut": {"total", "imported", "attached", "duplicates", "errors", "results"},
     "AttachPdfExistsOut": {"status", "item_id"},
     "ShareConflictOut": {"title", "reason"},
-    "ShareImportOut": {"token", "added", "merged", "conflicts", "hasNotes"},
+    "ShareImportOut": {"token", "added", "merged", "conflicts", "hasNotes", "pdfs", "pdfsAttached"},
     "FSEntryOut": {"name", "path"},
     "FSRootOut": {"name", "path", "kind"},
     "FSListOut": {"path", "parent", "roots", "dirs", "files", "truncated"},
